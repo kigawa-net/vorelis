@@ -1,0 +1,56 @@
+package net.kigawa.vorelis.worker
+
+import net.kigawa.vorelis.persistence.DatabaseConfig
+import net.kigawa.vorelis.storage.s3.S3StorageConfig
+import java.nio.file.Path
+import java.time.Duration
+import java.util.UUID
+
+data class WorkerLoopConfig(
+    val owner: String,
+    val parallelism: Int = 4,
+    val leaseDuration: Duration = Duration.ofSeconds(30),
+    val pollInterval: Duration = Duration.ofSeconds(1),
+    val claimLimit: Int = 4,
+    val shutdownTimeout: Duration = Duration.ofSeconds(30),
+) {
+    init {
+        require(owner.isNotBlank() && owner.length <= 255) { "Invalid worker owner" }
+        require(parallelism > 0 && claimLimit > 0) { "Parallelism and claim limit must be positive" }
+        require(leaseDuration.toMillis() >= 3) { "Lease duration must be at least 3 ms" }
+        require(pollInterval.toMillis() > 0 && shutdownTimeout.toMillis() > 0) {
+            "Poll interval and shutdown timeout must be positive"
+        }
+    }
+}
+
+class WorkerConfig(
+    val database: DatabaseConfig,
+    val storage: S3StorageConfig,
+    val spoolDir: Path,
+    val loop: WorkerLoopConfig,
+) {
+    companion object {
+        fun fromEnvironment(environment: Map<String, String> = System.getenv()): WorkerConfig {
+            fun <T : Any> read(name: String, default: T, parse: (String) -> T?): T =
+                environment[name]?.let { requireNotNull(parse(it)) { "Invalid $name" } } ?: default
+
+            val hostname = environment["HOSTNAME"]?.take(180) ?: "worker"
+            return WorkerConfig(
+                database = DatabaseConfig.fromEnvironment(environment),
+                storage = S3StorageConfig.fromEnvironment(environment),
+                spoolDir = Path.of(environment["VORELIS_SPOOL_DIR"] ?: "./spool"),
+                loop = WorkerLoopConfig(
+                    owner = "$hostname-${ProcessHandle.current().pid()}-${UUID.randomUUID()}",
+                    parallelism = read("VORELIS_WORKER_PARALLELISM", 4, String::toIntOrNull),
+                    leaseDuration = Duration.ofMillis(read("VORELIS_WORKER_LEASE_MS", 30_000L, String::toLongOrNull)),
+                    pollInterval = Duration.ofMillis(read("VORELIS_WORKER_POLL_MS", 1_000L, String::toLongOrNull)),
+                    claimLimit = read("VORELIS_WORKER_CLAIM_LIMIT", 4, String::toIntOrNull),
+                    shutdownTimeout = Duration.ofMillis(
+                        read("VORELIS_WORKER_SHUTDOWN_MS", 30_000L, String::toLongOrNull),
+                    ),
+                ),
+            )
+        }
+    }
+}

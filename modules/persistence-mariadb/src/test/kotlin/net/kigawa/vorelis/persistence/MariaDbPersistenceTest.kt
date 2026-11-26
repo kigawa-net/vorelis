@@ -232,6 +232,42 @@ class MariaDbPersistenceTest {
     }
 
     @Test
+    fun `renew extends an active lease only for the current owner and attempt`() {
+        val enqueued = enqueue("renew")
+        val first = queue.claim("worker-a", lease).single()
+        assertFalse(queue.renewLease(first.copy(owner = "worker-b"), lease))
+        assertEquals(first.leaseUntil, queue.find(enqueued.id)?.leaseUntil)
+        assertTrue(queue.renewLease(first, lease.multipliedBy(2)))
+        val extended = checkNotNull(queue.find(enqueued.id)?.leaseUntil)
+        assertTrue(extended > first.leaseUntil!!)
+        assertTrue(queue.renewLease(first, Duration.ofMillis(1)))
+        assertEquals(extended, queue.find(enqueued.id)?.leaseUntil)
+
+        expireLeases()
+        assertFalse(queue.renewLease(first, lease))
+        val reclaimed = queue.claim("worker-a", lease).single()
+        assertEquals(2, reclaimed.attempts)
+        assertFalse(queue.renewLease(first, lease))
+        assertTrue(queue.renewLease(reclaimed, lease.multipliedBy(2)))
+    }
+
+    @Test
+    fun `permanent failure checks ownership and ends the job on its first attempt`() {
+        val enqueued = enqueue("permanent")
+        val first = queue.claim("worker-a", lease).single()
+        assertFalse(queue.failPermanently(first.copy(owner = "worker-b"), "not owned"))
+        assertFalse(queue.failPermanently(first.copy(attempts = 0), "stale attempt"))
+        assertTrue(queue.failPermanently(first, "Unsupported job type"))
+        val failed = checkNotNull(queue.find(enqueued.id))
+        assertEquals(JobStatus.FAILED, failed.status)
+        assertEquals("Unsupported job type", failed.lastError)
+        assertEquals(1, failed.attempts)
+        assertNull(failed.owner)
+        assertNull(failed.leaseUntil)
+        assertTrue(queue.claim("worker-b", lease).isEmpty())
+    }
+
+    @Test
     fun `an expired final attempt becomes failed and does not block the next job`() {
         val exhausted = enqueue("exhausted", start, maxAttempts = 1)
         val next = enqueue("next", start.plusSeconds(1))

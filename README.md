@@ -11,12 +11,14 @@ Phase 02 では MariaDB の永続化基盤とジョブキュー、音声セグ�
 - 音声結合の設計: [docs/adr/0002-audio-mixing.md](docs/adr/0002-audio-mixing.md)
 - 永続化とジョブキューの設計: [docs/adr/0003-persistence-and-job-queue.md](docs/adr/0003-persistence-and-job-queue.md)
 - セグメントの保存と転送の設計: [docs/adr/0004-storage-layout.md](docs/adr/0004-storage-layout.md)
+- ジョブワーカーの設計: [docs/adr/0005-worker-loop.md](docs/adr/0005-worker-loop.md)
 - 保存形式: [docs/specs/opuspack-v0.md](docs/specs/opuspack-v0.md)
 
 ## 構成
 
 ```
 apps/spike-bot/   受信スパイク（JDA + JDAVE）
+apps/worker/      永続キューの UPLOAD_SEGMENT ジョブを処理
 modules/audio-codec/  OpusPack の読み書きと Ogg Opus 出力
 modules/audio-ffmpeg/ FFmpeg を使った話者別音声のミックス
 modules/persistence-mariadb/  MariaDB の録音メタデータ永続化とジョブキュー
@@ -79,6 +81,45 @@ Docker が利用できない環境では S3 統合テストをスキップする
 
 ```bash
 JAVA_HOME=/usr/lib/jvm/java-25-openjdk-amd64 ./gradlew :modules:storage-api:test :modules:storage-local:test :modules:storage-s3:test
+```
+
+## ジョブワーカー
+
+作成済みの MariaDB データベースと S3 バケットを指定し、スプールを書き込むプロセスと
+同じディレクトリを参照できる状態で起動する。キューにはスプールへの保存が完了した
+セグメントを `UPLOAD_SEGMENT` として登録する。ペイロードは `{"objectKey":"<key>"}`。
+
+| 環境変数 | 用途・既定値 |
+| --- | --- |
+| `VORELIS_DB_NAME`, `VORELIS_DB_USER`, `VORELIS_DB_PASSWORD` | 必須。DB 名、ユーザー、パスワード |
+| `VORELIS_DB_HOST`, `VORELIS_DB_PORT` | DB 接続先。既定は `localhost`、`3306` |
+| `VORELIS_S3_BUCKET` | 必須。保存先のバケット |
+| `VORELIS_S3_REGION` または `AWS_REGION` | いずれか必須。S3 リージョン |
+| `VORELIS_S3_ENDPOINT` | 任意。S3 互換サービスのエンドポイント |
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` | 環境変数で AWS 認証情報を指定する場合。トークンは一時資格情報で使用 |
+| `VORELIS_SPOOL_DIR` | スプールのルート。既定は `./spool` |
+| `VORELIS_WORKER_PARALLELISM` | ワーカーあたりの同時実行数。既定は `4` |
+| `VORELIS_WORKER_CLAIM_LIMIT` | 1 回に取得する上限。既定は `4` |
+| `VORELIS_WORKER_LEASE_MS` | リース期間（ミリ秒）。既定は `30000` |
+| `VORELIS_WORKER_POLL_MS` | キューが空のときのポーリング間隔（ミリ秒）。既定は `1000` |
+| `VORELIS_WORKER_SHUTDOWN_MS` | 終了時に実行中の処理を待つ時間（ミリ秒）。既定は `30000` |
+
+```bash
+JAVA_HOME=/usr/lib/jvm/java-25-openjdk-amd64 ./gradlew :apps:worker:run
+```
+
+サービスとして実行する場合は、配布用スクリプトを使うとワーカーの JVM が直接
+SIGTERM・SIGINT を受け取れる。
+
+```bash
+JAVA_HOME=/usr/lib/jvm/java-25-openjdk-amd64 ./gradlew :apps:worker:installDist
+JAVA_HOME=/usr/lib/jvm/java-25-openjdk-amd64 apps/worker/build/install/worker/bin/worker
+```
+
+ワーカーの統合テストは Docker 上で MariaDB 11.8 と LocalStack 4.9.2 を同時に起動する。
+
+```bash
+JAVA_HOME=/usr/lib/jvm/java-25-openjdk-amd64 ./gradlew :apps:worker:test
 ```
 
 ## 実接続（未検証）

@@ -1,0 +1,164 @@
+package net.kigawa.vorelis.worker
+
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import net.kigawa.vorelis.persistence.Job
+import net.kigawa.vorelis.persistence.JobLeaseQueue
+import org.slf4j.LoggerFactory
+import kotlinx.coroutines.Job as CoroutineJob
+
+class WorkerLoop(
+    private val queue: JobLeaseQueue,
+    handlers: Collection<JobHandler>,
+    private val config: WorkerLoopConfig,
+) {
+    private val logger = LoggerFactory.getLogger(WorkerLoop::class.java)
+    private val handlersByType = handlers.associateBy { it.type }
+    private val stopRequested = CompletableDeferred<Unit>()
+    private val heartbeatMillis = config.leaseDuration.toMillis() / 3
+
+    init {
+        require(handlersByType.size == handlers.size) { "Duplicate job handler type" }
+    }
+
+    fun requestShutdown() {
+        stopRequested.complete(Unit)
+    }
+
+    suspend fun run(): Unit = coroutineScope {
+        val consumer = launch { consume() }
+        stopRequested.await()
+        val drained = withTimeoutOrNull(config.shutdownTimeout.toMillis()) { consumer.join() }
+        if (drained == null) {
+            logger.warn("Worker shutdown timed out. Cancelling unfinished jobs")
+            consumer.cancel()
+        }
+    }
+
+    private suspend fun consume(): Unit = coroutineScope {
+        val active = mutableSetOf<CoroutineJob>()
+        val finished = Channel<Unit>(Channel.CONFLATED)
+
+        suspend fun waitForWork() {
+            select<Unit> {
+                stopRequested.onAwait { }
+                finished.onReceive { }
+            }
+        }
+
+        while (!stopRequested.isCompleted) {
+            active.removeAll { it.isCompleted }
+            val limit = minOf(config.claimLimit, config.parallelism - active.size)
+            if (limit == 0) {
+                waitForWork()
+                continue
+            }
+
+            val claimed = try {
+                withContext(Dispatchers.IO) {
+                    if (stopRequested.isCompleted) emptyList()
+                    else queue.claim(config.owner, config.leaseDuration, limit)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                logger.warn("Job claim failed ({})", failure.javaClass.simpleName)
+                emptyList()
+            }
+            if (claimed.isEmpty()) {
+                withTimeoutOrNull(config.pollInterval.toMillis()) { stopRequested.await() }
+                continue
+            }
+
+            // A claim that was already in progress at shutdown is part of the drain.
+            for (job in claimed) {
+                val task = launch(Dispatchers.Default) { process(job) }
+                active.add(task)
+                task.invokeOnCompletion { finished.trySend(Unit) }
+            }
+        }
+    }
+
+    private suspend fun process(job: Job) {
+        val handler = handlersByType[job.type]
+        if (handler == null) {
+            recordResult(job, "Unsupported job type", permanent = true)
+            return
+        }
+
+        // Keep the heartbeat until the handler exits, then wait for any in-flight renewal
+        // before attempting to write the result.
+        coroutineScope {
+            val processing = currentCoroutineContext().job
+            val handlerFinished = CompletableDeferred<Unit>()
+            val heartbeat = launch(Dispatchers.IO) {
+                while (withTimeoutOrNull(heartbeatMillis) { handlerFinished.await() } == null) {
+                    if (handlerFinished.isCompleted) break
+                    val renewed = try {
+                        queue.renewLease(job, config.leaseDuration)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (failure: Exception) {
+                        logger.warn("Lease renewal failed for job {} ({})", job.id, failure.javaClass.simpleName)
+                        processing.cancel()
+                        return@launch
+                    }
+                    if (!renewed) {
+                        logger.warn("Lost lease for job {}", job.id)
+                        processing.cancel()
+                        return@launch
+                    }
+                }
+            }
+
+            var error: String? = null
+            var permanent = false
+            try {
+                handler.handle(job)
+            } catch (_: InvalidJobPayloadException) {
+                error = "Invalid job payload"
+                permanent = true
+            } catch (failure: Exception) {
+                currentCoroutineContext().ensureActive()
+                error = "Job handler failed (${failure.javaClass.simpleName})"
+            } finally {
+                handlerFinished.complete(Unit)
+            }
+            heartbeat.join()
+            recordResult(job, error, permanent)
+        }
+    }
+
+    private suspend fun recordResult(job: Job, error: String?, permanent: Boolean) {
+        try {
+            withContext(Dispatchers.IO) {
+                ensureActive()
+                val updated = when {
+                    error == null -> queue.complete(job)
+                    permanent -> queue.failPermanently(job, error)
+                    else -> queue.fail(job, error)
+                }
+                if (!updated) {
+                    logger.warn("Could not record result for job {} because its lease is no longer active", job.id)
+                } else if (error != null) {
+                    logger.warn("Job {}: {}", job.id, error)
+                }
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            logger.warn("Could not record result for job {} ({})", job.id, failure.javaClass.simpleName)
+        }
+    }
+}

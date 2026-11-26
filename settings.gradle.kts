@@ -10,6 +10,7 @@ dependencyResolutionManagement {
 
 rootProject.name = "vorelis"
 include(":apps:spike-bot")
+include(":apps:worker")
 include(":modules:audio-codec")
 include(":modules:audio-ffmpeg")
 include(":modules:persistence-mariadb")

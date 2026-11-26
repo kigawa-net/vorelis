@@ -53,7 +53,15 @@ data class Job(
     val lastError: String?,
 )
 
-class JobQueue internal constructor(private val database: Database) {
+interface JobLeaseQueue {
+    fun claim(owner: String, leaseDuration: Duration, limit: Int = 1): List<Job>
+    fun renewLease(job: Job, duration: Duration): Boolean
+    fun complete(job: Job): Boolean
+    fun fail(job: Job, error: String): Boolean
+    fun failPermanently(job: Job, error: String): Boolean
+}
+
+class JobQueue internal constructor(private val database: Database) : JobLeaseQueue {
     /** The original job, including its payload and schedule, wins on duplicate keys. */
     fun enqueue(
         type: String,
@@ -86,7 +94,7 @@ class JobQueue internal constructor(private val database: Database) {
         Jobs.selectAll().where { Jobs.id eq id }.singleOrNull()?.toJob()
     }
 
-    fun claim(owner: String, leaseDuration: Duration, limit: Int = 1): List<Job> {
+    override fun claim(owner: String, leaseDuration: Duration, limit: Int): List<Job> {
         require(owner.isNotBlank() && owner.length <= 255) { "Owner must be 1–255 characters" }
         require(limit > 0) { "Claim limit must be positive" }
         val leaseMillis = leaseDuration.toMillis()
@@ -135,8 +143,20 @@ class JobQueue internal constructor(private val database: Database) {
         }
     }
 
+    /** Extends a live claim to at least the given duration from the database clock. */
+    override fun renewLease(job: Job, duration: Duration): Boolean {
+        val millis = duration.toMillis()
+        require(millis > 0) { "Lease duration must be at least one millisecond" }
+        val leaseEnd = CustomFunction(
+            "GREATEST", JavaLocalDateTimeColumnType(), Jobs.leaseUntil, utcAfterMillis(millis),
+        )
+        return transaction(database) {
+            Jobs.update({ activeLease(job) }) { it.update(leaseUntil, leaseEnd) } == 1
+        }
+    }
+
     /** Returns false for a stale or expired claim. */
-    fun complete(job: Job): Boolean = transaction(database) {
+    override fun complete(job: Job): Boolean = transaction(database) {
         Jobs.update({ activeLease(job) }) {
             it[status] = JobStatus.COMPLETED
             it[owner] = null
@@ -146,7 +166,7 @@ class JobQueue internal constructor(private val database: Database) {
     }
 
     /** Returns false for a stale or expired claim. */
-    fun fail(job: Job, error: String): Boolean = transaction(database) {
+    override fun fail(job: Job, error: String): Boolean = transaction(database) {
         val current = Jobs.select(Jobs.maxAttempts).where { activeLease(job) }.forUpdate().singleOrNull()
             ?: return@transaction false
         val retry = job.attempts < current[Jobs.maxAttempts]
@@ -160,6 +180,16 @@ class JobQueue internal constructor(private val database: Database) {
                 val delaySeconds = minOf(3600L, 5L shl (job.attempts - 1).coerceAtMost(10))
                 it.update(runAt, utcAfterMillis(delaySeconds * 1000))
             }
+        } == 1
+    }
+
+    /** Returns false for a stale or expired claim. */
+    override fun failPermanently(job: Job, error: String): Boolean = transaction(database) {
+        Jobs.update({ activeLease(job) }) {
+            it[status] = JobStatus.FAILED
+            it[owner] = null
+            it[leaseUntil] = null
+            it[lastError] = error
         } == 1
     }
 

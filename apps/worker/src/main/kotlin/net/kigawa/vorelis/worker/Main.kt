@@ -1,0 +1,50 @@
+package net.kigawa.vorelis.worker
+
+import kotlinx.coroutines.runBlocking
+import net.kigawa.vorelis.persistence.MariaDbPersistence
+import net.kigawa.vorelis.storage.local.LocalSpool
+import net.kigawa.vorelis.storage.s3.S3SegmentStorage
+import org.slf4j.LoggerFactory
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.system.exitProcess
+
+fun main() {
+    val logger = LoggerFactory.getLogger("net.kigawa.vorelis.worker.Main")
+    val stopped = CountDownLatch(1)
+    val runtime = Runtime.getRuntime()
+    var shutdownHook: Thread? = null
+    var exitCode = 0
+    try {
+        val config = WorkerConfig.fromEnvironment()
+        MariaDbPersistence.open(config.database).use { persistence ->
+            S3SegmentStorage.open(config.storage).use { storage ->
+                val handler = UploadSegmentHandler(LocalSpool(config.spoolDir), storage)
+                val loop = WorkerLoop(persistence.jobs, listOf(handler), config.loop)
+                val shutdown = Thread({
+                    loop.requestShutdown()
+                    if (!stopped.await(config.loop.shutdownTimeout.toMillis(), TimeUnit.MILLISECONDS)) {
+                        logger.warn("Worker did not stop within the shutdown timeout")
+                    }
+                }, "vorelis-worker-shutdown")
+                runtime.addShutdownHook(shutdown)
+                shutdownHook = shutdown
+                logger.info("Worker started")
+                runBlocking { loop.run() }
+            }
+        }
+    } catch (failure: Exception) {
+        logger.error("Worker stopped due to an error ({})", failure.javaClass.simpleName)
+        exitCode = 1
+    } finally {
+        stopped.countDown()
+        shutdownHook?.let {
+            try {
+                runtime.removeShutdownHook(it)
+            } catch (_: IllegalStateException) {
+                // The JVM is already executing its shutdown hooks.
+            }
+        }
+    }
+    if (exitCode != 0) exitProcess(exitCode)
+}
