@@ -58,6 +58,7 @@ class MariaDbPersistence private constructor(
     val participants = ParticipantRepository(database)
     val tracks = TrackRepository(database)
     val segments = SegmentRepository(database)
+    val exports = ExportRepository(database)
     val gaps = GapRepository(database)
     val jobs = JobQueue(database)
 

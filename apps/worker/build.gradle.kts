@@ -27,6 +27,7 @@ sourceSets.configureEach {
 
 dependencies {
     implementation(project(":modules:persistence-mariadb"))
+    implementation(project(":modules:audio-ffmpeg"))
     implementation(project(":modules:storage-s3"))
     implementation(libs.kotlinx.coroutines)
     implementation(libs.kotlinx.serialization.json)
@@ -34,6 +35,7 @@ dependencies {
     runtimeOnly(libs.slf4j.simple)
 
     testImplementation(libs.testcontainers.mariadb)
+    testImplementation(project(":modules:audio-codec"))
     testImplementation(libs.testcontainers.localstack)
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)

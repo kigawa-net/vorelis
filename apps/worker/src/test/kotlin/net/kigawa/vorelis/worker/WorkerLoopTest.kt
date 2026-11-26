@@ -7,19 +7,18 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
 import net.kigawa.vorelis.persistence.Job
 import net.kigawa.vorelis.persistence.JobLeaseQueue
 import net.kigawa.vorelis.persistence.JobStatus
 import net.kigawa.vorelis.persistence.JobTypes
-import net.kigawa.vorelis.storage.local.LocalSpool
-import net.kigawa.vorelis.storage.s3.S3SegmentStorage
-import net.kigawa.vorelis.storage.s3.S3StorageConfig
+import net.kigawa.vorelis.persistence.RecordingSession
+import net.kigawa.vorelis.persistence.RecordingStatus
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.io.TempDir
-import java.nio.file.Path
 import java.time.Duration
 import java.time.Instant
 import java.util.UUID
@@ -57,12 +56,17 @@ class WorkerLoopTest {
     }
 
     @Test
-    fun `invalid upload payloads fail permanently`(@TempDir root: Path) = runBlocking {
-        val storageConfig = S3StorageConfig("unused", "us-east-1")
-        S3SegmentStorage.open(storageConfig).use { storage ->
-            val handler = UploadSegmentHandler(LocalSpool(root), storage)
-            for (payload in listOf("null", "{}", """{"objectKey":42}""", """{"objectKey":"invalid"}""")) {
-                val job = job().copy(payload = Json.parseToJsonElement(payload))
+    fun `invalid recording payloads fail permanently for both job types`() = runBlocking {
+        val handlers = listOf(
+            FinalizeRecordingHandler({ error("Unexpected session lookup") }, { error("Unexpected transition") },
+                { _, _ -> error("Unexpected enqueue") }),
+            MixAudioHandler({ error("Unexpected session lookup") }, { error("Unexpected transition") },
+                { error("Unexpected mix") }),
+        )
+        for (handler in handlers) {
+            for (payload in listOf("null", "[]", "{}", """{"sessionId":42}""", """{"sessionId":null}""",
+                """{"sessionId":"invalid"}""", """{"sessionId":"1-1-1-1-1"}""")) {
+                val job = job(handler.type).copy(payload = Json.parseToJsonElement(payload))
                 val queue = FakeQueue(job)
                 runOneClaim(queue, handler)
                 assertEquals(
@@ -71,6 +75,65 @@ class WorkerLoopTest {
                 )
             }
         }
+    }
+
+    @Test
+    fun `missing recording sessions fail permanently for both job types`() = runBlocking {
+        val handlers = listOf(
+            FinalizeRecordingHandler({ null }, { error("Unexpected transition") }, { _, _ -> error("Unexpected enqueue") }),
+            MixAudioHandler({ null }, { error("Unexpected transition") }, { error("Unexpected mix") }),
+        )
+        for (handler in handlers) {
+            val job = recordingJob(handler.type, UUID.randomUUID())
+            val queue = FakeQueue(job)
+            runOneClaim(queue, handler)
+            assertEquals(
+                listOf(Settlement(job.id, JobStatus.FAILED, "Recording session not found")),
+                queue.settlements.toList(),
+            )
+        }
+    }
+
+    @Test
+    fun `completed recording sessions acknowledge both jobs without side effects`() = runBlocking {
+        val session = recordingSession(RecordingStatus.COMPLETED)
+        val handlers = listOf(
+            FinalizeRecordingHandler({ session }, { error("Unexpected transition") }, { _, _ -> error("Unexpected enqueue") }),
+            MixAudioHandler({ session }, { error("Unexpected transition") }, { error("Unexpected mix") }),
+        )
+        for (handler in handlers) {
+            val job = recordingJob(handler.type, session.id)
+            val queue = FakeQueue(job)
+            runOneClaim(queue, handler)
+            assertEquals(listOf(Settlement(job.id, JobStatus.COMPLETED)), queue.settlements.toList())
+        }
+    }
+
+    @Test
+    fun `finalize replay queues a mix after the processing transition has already committed`() = runBlocking {
+        val session = recordingSession(RecordingStatus.PROCESSING)
+        val job = recordingJob(JobTypes.FINALIZE_RECORDING, session.id)
+        val queue = FakeQueue(job)
+        val enqueued = mutableListOf<Pair<UUID, kotlinx.serialization.json.JsonElement>>()
+        val handler = FinalizeRecordingHandler({ session }, { error("Unexpected transition") }) { id, payload ->
+            enqueued.add(id to payload)
+        }
+        runOneClaim(queue, handler)
+        assertEquals(listOf(session.id to job.payload), enqueued)
+        assertEquals(listOf(Settlement(job.id, JobStatus.COMPLETED)), queue.settlements.toList())
+    }
+
+    @Test
+    fun `mix succeeds if another worker completed the session before its transition`() = runBlocking {
+        var session = recordingSession(RecordingStatus.PROCESSING)
+        val job = recordingJob(JobTypes.MIX_AUDIO, session.id)
+        val queue = FakeQueue(job)
+        val handler = MixAudioHandler({ session }, { false }) {
+            assertEquals(session, it)
+            session = session.copy(status = RecordingStatus.COMPLETED)
+        }
+        runOneClaim(queue, handler)
+        assertEquals(listOf(Settlement(job.id, JobStatus.COMPLETED)), queue.settlements.toList())
     }
 
     @Test
@@ -163,6 +226,13 @@ class WorkerLoopTest {
             config.owner, Instant.MAX, 1, 5, null,
         )
     }
+
+    private fun recordingSession(status: RecordingStatus) =
+        RecordingSession(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), status, Instant.EPOCH, null, null)
+
+    private fun recordingJob(type: String, sessionId: UUID) = job(type).copy(
+        payload = buildJsonObject { put("sessionId", JsonPrimitive(sessionId.toString())) },
+    )
 
     private data class Settlement(val id: UUID, val status: JobStatus, val error: String? = null)
 

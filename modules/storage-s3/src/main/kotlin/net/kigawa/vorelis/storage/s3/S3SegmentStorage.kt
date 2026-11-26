@@ -14,6 +14,7 @@ import aws.smithy.kotlin.runtime.http.HttpStatusCode
 import aws.smithy.kotlin.runtime.http.response.HttpResponse
 import aws.smithy.kotlin.runtime.net.url.Url
 import kotlinx.coroutines.CancellationException
+import net.kigawa.vorelis.storage.api.ExportKey
 import net.kigawa.vorelis.storage.api.ObjectKey
 import java.io.IOException
 import java.time.Duration
@@ -22,29 +23,50 @@ import kotlin.time.toKotlinDuration
 class S3StorageException(val operation: String, val key: ObjectKey, cause: Exception) :
     IOException("S3 $operation failed for $key", cause)
 
+class S3ExportStorageException(val operation: String, val key: ExportKey, cause: Exception) :
+    IOException("S3 $operation failed for $key", cause)
+
 class S3SegmentStorage internal constructor(
     private val client: S3Client,
     private val bucket: String,
 ) : AutoCloseable {
     suspend fun put(key: ObjectKey, bytes: ByteArray, contentType: String = DEFAULT_CONTENT_TYPE) =
         perform("put", key) {
-            upload(key, bytes, contentType, ifNoneMatch = null)
+            upload(key.toString(), bytes, contentType, ifNoneMatch = null)
         }
 
-    suspend fun putIfAbsent(key: ObjectKey, bytes: ByteArray, contentType: String = DEFAULT_CONTENT_TYPE) =
+    suspend fun put(key: ExportKey, bytes: ByteArray, contentType: String = DEFAULT_CONTENT_TYPE) =
+        perform({ S3ExportStorageException("put", key, it) }) {
+            upload(key.toString(), bytes, contentType, ifNoneMatch = null)
+        }
+
+    suspend fun putIfAbsent(key: ObjectKey, bytes: ByteArray, contentType: String = DEFAULT_CONTENT_TYPE): Unit =
         perform("putIfAbsent", key) {
-            try {
-                upload(key, bytes, contentType, ifNoneMatch = "*")
-            } catch (failure: S3Exception) {
-                if (failure.status != HttpStatusCode.PreconditionFailed) throw failure
+            uploadIfAbsent(key.toString(), bytes, contentType)
+        }
+
+    /** Returns the size of the stored object, including when a previous attempt already wrote it. */
+    suspend fun putIfAbsent(key: ExportKey, bytes: ByteArray, contentType: String = DEFAULT_CONTENT_TYPE): Long =
+        perform({ S3ExportStorageException("putIfAbsent", key, it) }) {
+            if (uploadIfAbsent(key.toString(), bytes, contentType)) {
+                bytes.size.toLong()
+            } else {
+                val request = HeadObjectRequest {
+                    bucket = this@S3SegmentStorage.bucket
+                    this.key = key.toString()
+                }
+                checkNotNull(client.headObject(request).contentLength)
             }
         }
 
     suspend fun get(key: ObjectKey): ByteArray = perform("get", key) {
-        client.getObject(getRequest(key)) { response ->
-            checkNotNull(response.body) { "Missing S3 response body" }.toByteArray()
-        }
+        download(key.toString())
     }
+
+    suspend fun get(key: ExportKey): ByteArray =
+        perform({ S3ExportStorageException("get", key, it) }) {
+            download(key.toString())
+        }
 
     suspend fun exists(key: ObjectKey): Boolean = perform("exists", key) {
         try {
@@ -74,15 +96,24 @@ class S3SegmentStorage internal constructor(
         require(duration >= Duration.ofSeconds(1) && duration <= Duration.ofDays(7)) {
             "Presigned GET duration must be between 1 second and 7 days"
         }
-        client.presignGetObject(getRequest(key), duration.toKotlinDuration()).url.toString()
+        client.presignGetObject(getRequest(key.toString()), duration.toKotlinDuration()).url.toString()
     }
 
     override fun close() = client.close()
 
-    private suspend fun upload(key: ObjectKey, bytes: ByteArray, contentType: String, ifNoneMatch: String?) {
+    private suspend fun uploadIfAbsent(key: String, bytes: ByteArray, contentType: String): Boolean =
+        try {
+            upload(key, bytes, contentType, ifNoneMatch = "*")
+            true
+        } catch (failure: S3Exception) {
+            if (failure.status != HttpStatusCode.PreconditionFailed) throw failure
+            false
+        }
+
+    private suspend fun upload(key: String, bytes: ByteArray, contentType: String, ifNoneMatch: String?) {
         val request = PutObjectRequest {
             bucket = this@S3SegmentStorage.bucket
-            this.key = key.toString()
+            this.key = key
             this.contentType = contentType
             body = ByteStream.fromBytes(bytes)
             this.ifNoneMatch = ifNoneMatch
@@ -90,18 +121,25 @@ class S3SegmentStorage internal constructor(
         client.putObject(request)
     }
 
-    private fun getRequest(key: ObjectKey) = GetObjectRequest {
+    private suspend fun download(key: String): ByteArray = client.getObject(getRequest(key)) { response ->
+        checkNotNull(response.body) { "Missing S3 response body" }.toByteArray()
+    }
+
+    private fun getRequest(key: String) = GetObjectRequest {
         bucket = this@S3SegmentStorage.bucket
-        this.key = key.toString()
+        this.key = key
     }
 
     private inline fun <T> perform(operation: String, key: ObjectKey, action: () -> T): T =
+        perform({ S3StorageException(operation, key, it) }, action)
+
+    private inline fun <T> perform(wrap: (Exception) -> IOException, action: () -> T): T =
         try {
             action()
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
-            throw S3StorageException(operation, key, failure)
+            throw wrap(failure)
         }
 
     private val S3Exception.status: HttpStatusCode?

@@ -17,6 +17,7 @@ import org.testcontainers.mariadb.MariaDBContainer
 import java.sql.Connection
 import java.sql.DriverManager
 import java.sql.ResultSet
+import java.sql.SQLException
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDateTime
@@ -89,6 +90,37 @@ class MariaDbPersistenceTest {
     }
 
     @Test
+    fun `export registration retains the original row and uses case-sensitive object keys`() {
+        val session = session(211u)
+        val otherSession = session(212u)
+        val key = "211/1211/${session.id}/exports/mixed.ogg"
+        val saved = persistence.exports.register(session.id, "ogg", key, 42)
+        assertEquals(session.id, saved.sessionId)
+        assertNull(saved.trackId)
+        assertEquals("ogg", saved.format)
+        assertEquals(key, saved.objectKey)
+        assertEquals(42L, saved.bytes)
+        assertEquals(saved, persistence.exports.register(session.id, "ogg", key, 100))
+        assertEquals(saved, persistence.exports.register(session.id, "opus", key, 100))
+        assertEquals(listOf(saved), persistence.exports.listBySession(session.id))
+        assertTrue(persistence.exports.listBySession(otherSession.id).isEmpty())
+
+        val duplicate = assertThrows(SQLException::class.java) {
+            execute("""
+                INSERT INTO recording_exports (id, session_id, format, object_key, bytes)
+                SELECT UNHEX(REPLACE(UUID(), '-', '')), session_id, format, object_key, bytes
+                FROM recording_exports WHERE object_key = '$key'
+            """.trimIndent())
+        }
+        assertEquals(1062, duplicate.errorCode)
+
+        val caseVariant = persistence.exports.register(session.id, "ogg", key.replace("mixed", "Mixed"), 9)
+        assertEquals(setOf(saved, caseVariant), persistence.exports.listBySession(session.id).toSet())
+        val otherExport = persistence.exports.register(otherSession.id, "ogg", key, 11)
+        assertEquals(listOf(otherExport), persistence.exports.listBySession(otherSession.id))
+    }
+
+    @Test
     fun `upsert guild and channel then create transition and list session`() {
         val guild = persistence.guilds.upsert(ULong.MAX_VALUE, "initial guild")
         val channel = persistence.channels.upsert(guild.id, ULong.MAX_VALUE - 1u, "initial channel")
@@ -138,21 +170,32 @@ class MariaDbPersistenceTest {
     }
 
     @Test
-    fun `duplicate segment registration retains one row and original metadata`() {
+    fun `segments list by session and sequence with track users and original metadata`() {
         val session = session(203u)
+        val otherSession = session(204u)
         val track = persistence.tracks.upsert(session.id, userId, 7u)
-        val segment = SegmentMetadata(session.id, track.id, 1, "tracks/1.opuspack", 12, 1024, 0, 240)
+        val otherTrack = persistence.tracks.upsert(session.id, 42u, 8u)
+        val unrelatedTrack = persistence.tracks.upsert(otherSession.id, userId, 7u)
+        val first = SegmentMetadata(session.id, track.id, 1, "tracks/1.opuspack", 12, 1024, 0, 240)
+        val second = SegmentMetadata(session.id, otherTrack.id, 2, "tracks/2.opuspack", 8, 768, 120, 280)
+        val last = first.copy(seqNo = 10, objectKey = "tracks/10.opuspack", startMillis = 240, endMillis = 480)
 
-        val id = persistence.segments.register(segment)
-        assertEquals(id, persistence.segments.register(segment.copy(objectKey = "different", bytes = 5)))
-        assertEquals(1L, count("SELECT COUNT(*) FROM recording_segments"))
+        assertTrue(persistence.segments.listBySession(session.id).isEmpty())
+        persistence.segments.register(last)
+        persistence.segments.register(second)
+        val id = persistence.segments.register(first)
+        persistence.segments.register(first.copy(sessionId = otherSession.id, trackId = unrelatedTrack.id))
+        assertEquals(id, persistence.segments.register(first.copy(objectKey = "different", bytes = 5)))
         assertEquals(
-            segment.objectKey to segment.bytes,
-            query("SELECT object_key, bytes FROM recording_segments") {
-                check(it.next())
-                it.getString(1) to it.getLong(2)
-            },
+            listOf(
+                StoredSegment(userId, 1, "tracks/1.opuspack", 1024, 0, 240, 12),
+                StoredSegment(42u, 2, "tracks/2.opuspack", 768, 120, 280, 8),
+                StoredSegment(userId, 10, "tracks/10.opuspack", 1024, 240, 480, 12),
+            ),
+            persistence.segments.listBySession(session.id),
         )
+        assertEquals(first.objectKey, persistence.segments.findObjectKey(session.id, track.id, first.seqNo))
+        assertNull(persistence.segments.findObjectKey(session.id, otherTrack.id, first.seqNo))
     }
 
     @Test

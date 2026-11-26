@@ -5,6 +5,7 @@ import org.jetbrains.exposed.v1.core.SortOrder
 import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.isNull
+import org.jetbrains.exposed.v1.core.innerJoin
 import org.jetbrains.exposed.v1.core.less
 import org.jetbrains.exposed.v1.core.or
 import org.jetbrains.exposed.v1.jdbc.Database
@@ -115,9 +116,11 @@ class TrackRepository internal constructor(private val database: Database) {
         }
         Tracks.selectAll().where {
             (Tracks.sessionId eq sessionId) and (Tracks.userId eq userId) and (Tracks.ssrc eq ssrc)
-        }.single().let {
-            RecordingTrack(it[Tracks.id], it[Tracks.sessionId], it[Tracks.userId], it[Tracks.ssrc], it[Tracks.lastSeqNo])
-        }
+        }.single().toTrack()
+    }
+
+    fun find(id: UUID): RecordingTrack? = transaction(database) {
+        Tracks.selectAll().where { Tracks.id eq id }.singleOrNull()?.toTrack()
     }
 
     fun updateLastSequence(trackId: UUID, seqNo: Long): Boolean = transaction(database) {
@@ -128,6 +131,10 @@ class TrackRepository internal constructor(private val database: Database) {
             it[lastSeqNo] = seqNo
         } == 1
     }
+
+    private fun ResultRow.toTrack() = RecordingTrack(
+        this[Tracks.id], this[Tracks.sessionId], this[Tracks.userId], this[Tracks.ssrc], this[Tracks.lastSeqNo],
+    )
 }
 
 data class SegmentMetadata(
@@ -141,7 +148,34 @@ data class SegmentMetadata(
     val endMillis: Long,
 )
 
+data class StoredSegment(
+    val userId: ULong,
+    val seqNo: Long,
+    val objectKey: String,
+    val bytes: Long,
+    val startMillis: Long,
+    val endMillis: Long,
+    val packetCount: Long,
+)
+
 class SegmentRepository internal constructor(private val database: Database) {
+    fun listBySession(sessionId: UUID): List<StoredSegment> = transaction(database) {
+        Segments.innerJoin(Tracks, { Segments.trackId }, { Tracks.id })
+            .select(Tracks.userId, Segments.seqNo, Segments.objectKey, Segments.bytes,
+                Segments.startMillis, Segments.endMillis, Segments.packetCount)
+            .where { Segments.sessionId eq sessionId }
+            .orderBy(Segments.seqNo to SortOrder.ASC, Segments.id to SortOrder.ASC)
+            .map {
+                StoredSegment(it[Tracks.userId], it[Segments.seqNo], it[Segments.objectKey], it[Segments.bytes],
+                    it[Segments.startMillis], it[Segments.endMillis], it[Segments.packetCount])
+            }
+    }
+
+    fun findObjectKey(sessionId: UUID, trackId: UUID, seqNo: Long): String? = transaction(database) {
+        Segments.select(Segments.objectKey).where { segmentIdentity(sessionId, trackId, seqNo) }
+            .singleOrNull()?.get(Segments.objectKey)
+    }
+
     /** Returns the existing ID on retry and preserves the original metadata. */
     fun register(segment: SegmentMetadata): UUID = transaction(database) {
         Segments.upsert(onUpdate = { it[Segments.id] = Segments.id }) {
@@ -155,11 +189,12 @@ class SegmentRepository internal constructor(private val database: Database) {
             it[startMillis] = segment.startMillis
             it[endMillis] = segment.endMillis
         }
-        Segments.select(Segments.id).where {
-            (Segments.sessionId eq segment.sessionId) and (Segments.trackId eq segment.trackId) and
-                (Segments.seqNo eq segment.seqNo)
-        }.single()[Segments.id]
+        Segments.select(Segments.id).where { segmentIdentity(segment.sessionId, segment.trackId, segment.seqNo) }
+            .single()[Segments.id]
     }
+
+    private fun segmentIdentity(sessionId: UUID, trackId: UUID, seqNo: Long) =
+        (Segments.sessionId eq sessionId) and (Segments.trackId eq trackId) and (Segments.seqNo eq seqNo)
 }
 
 class GapRepository internal constructor(private val database: Database) {

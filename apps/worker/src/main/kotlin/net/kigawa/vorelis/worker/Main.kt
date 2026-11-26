@@ -19,8 +19,13 @@ fun main() {
         val config = WorkerConfig.fromEnvironment()
         MariaDbPersistence.open(config.database).use { persistence ->
             S3SegmentStorage.open(config.storage).use { storage ->
-                val handler = UploadSegmentHandler(LocalSpool(config.spoolDir), storage)
-                val loop = WorkerLoop(persistence.jobs, listOf(handler), config.loop)
+                val spool = LocalSpool(config.spoolDir)
+                val handlers = listOf(
+                    UploadSegmentHandler(spool, storage, persistence),
+                    FinalizeRecordingHandler(persistence.sessions, persistence.jobs),
+                    MixAudioHandler(persistence, storage),
+                )
+                val loop = WorkerLoop(persistence.jobs, handlers, config.loop)
                 val shutdown = Thread({
                     loop.requestShutdown()
                     if (!stopped.await(config.loop.shutdownTimeout.toMillis(), TimeUnit.MILLISECONDS)) {

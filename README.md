@@ -18,7 +18,7 @@ Phase 02 では MariaDB の永続化基盤とジョブキュー、音声セグ�
 
 ```
 apps/spike-bot/   受信スパイク（JDA + JDAVE）
-apps/worker/      永続キューの UPLOAD_SEGMENT ジョブを処理
+apps/worker/      セグメント転送、録音の確定、ミックスのジョブを処理
 modules/audio-codec/  OpusPack の読み書きと Ogg Opus 出力
 modules/audio-ffmpeg/ FFmpeg を使った話者別音声のミックス
 modules/persistence-mariadb/  MariaDB の録音メタデータ永続化とジョブキュー
@@ -74,6 +74,7 @@ JAVA_HOME=/usr/lib/jvm/java-25-openjdk-amd64 ./gradlew :modules:persistence-mari
 
 `SpoolUploader.uploadPending()` は S3 への保存を確認したセグメントをスプールから削除する。
 失敗した転送はスプールに残り、次回の呼び出しで再試行できる。
+録音ワーカー用のスプールでは、S3 保存と DB 登録をまとめて行う `UPLOAD_SEGMENT` を使う。
 
 S3 統合テストには Docker が必要。Testcontainers が `localstack/localstack:4.9.2` を起動し、
 実ファイルの転送、署名付き URL の HTTP GET、条件付き PUT、部分失敗後の再試行を検証する。
@@ -87,7 +88,25 @@ JAVA_HOME=/usr/lib/jvm/java-25-openjdk-amd64 ./gradlew :modules:storage-api:test
 
 作成済みの MariaDB データベースと S3 バケットを指定し、スプールを書き込むプロセスと
 同じディレクトリを参照できる状態で起動する。キューにはスプールへの保存が完了した
-セグメントを `UPLOAD_SEGMENT` として登録する。ペイロードは `{"objectKey":"<key>"}`。
+セグメントを `UPLOAD_SEGMENT` として登録する。ペイロードの 5 項目はすべて必須。
+
+```json
+{"objectKey":"<key>","trackId":"<uuid>","startMillis":0,"endMillis":0,"packetCount":0}
+```
+
+ワーカーは S3 に条件付き PUT を行い、`recording_segments` に登録してから
+スプールファイルを削除する。
+
+録音終了後は、全 `UPLOAD_SEGMENT` ジョブの完了を確認し、セッションを `FINALIZING` にして
+`FINALIZE_RECORDING` を投入する。
+ペイロードは `{"sessionId":"<uuid>"}`。ワーカーはセッションを `PROCESSING` に移し、
+`MIX_AUDIO` は `recording_segments` を基に S3 から全話者の OpusPack を取得し、
+FFmpeg で 1 本の Ogg Opus にまとめる。
+出力を S3 の `<guild>/<channel>/<session>/exports/mixed.ogg` に保存し、DB の
+`recording_exports` に登録してからセッションを `COMPLETED` にする。
+
+ミックスを担当するワーカーでは `ffmpeg` を PATH に置く。
+再試行時の動作と制約は [ADR 0006](docs/adr/0006-finalize-and-mix.md) を参照。
 
 | 環境変数 | 用途・既定値 |
 | --- | --- |
@@ -117,6 +136,7 @@ JAVA_HOME=/usr/lib/jvm/java-25-openjdk-amd64 apps/worker/build/install/worker/bi
 ```
 
 ワーカーの統合テストは Docker 上で MariaDB 11.8 と LocalStack 4.9.2 を同時に起動する。
+ミックスの統合テストには `ffmpeg` と `ffprobe` も必要。
 
 ```bash
 JAVA_HOME=/usr/lib/jvm/java-25-openjdk-amd64 ./gradlew :apps:worker:test

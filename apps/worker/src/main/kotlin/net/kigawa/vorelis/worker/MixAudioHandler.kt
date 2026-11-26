@@ -1,0 +1,84 @@
+package net.kigawa.vorelis.worker
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.withContext
+import net.kigawa.vorelis.ffmpeg.FfmpegMixer
+import net.kigawa.vorelis.persistence.Job
+import net.kigawa.vorelis.persistence.JobTypes
+import net.kigawa.vorelis.persistence.MariaDbPersistence
+import net.kigawa.vorelis.persistence.RecordingSession
+import net.kigawa.vorelis.persistence.RecordingStatus.COMPLETED
+import net.kigawa.vorelis.persistence.RecordingStatus.PROCESSING
+import net.kigawa.vorelis.storage.api.ExportKey
+import net.kigawa.vorelis.storage.api.ObjectKey
+import net.kigawa.vorelis.storage.s3.S3SegmentStorage
+import org.slf4j.LoggerFactory
+import java.nio.file.Files
+import java.util.UUID
+import kotlin.coroutines.coroutineContext
+import kotlin.io.path.ExperimentalPathApi
+import kotlin.io.path.deleteRecursively
+
+class MixAudioHandler internal constructor(
+    private val findSession: (UUID) -> RecordingSession?,
+    private val transitionToCompleted: (UUID) -> Boolean,
+    private val mixAndStore: suspend (RecordingSession) -> Unit,
+) : JobHandler {
+    constructor(persistence: MariaDbPersistence, storage: S3SegmentStorage) : this(
+        persistence.sessions::find,
+        { persistence.sessions.transition(it, PROCESSING, COMPLETED) },
+        { session -> mixAndStore(session, persistence, storage) },
+    )
+
+    override val type = JobTypes.MIX_AUDIO
+
+    override suspend fun handle(job: Job): Unit = withContext(Dispatchers.IO) {
+        val id = job.recordingSessionId()
+        val session = findSession(id) ?: throw RecordingSessionNotFoundException()
+        if (session.status == COMPLETED) return@withContext
+        check(session.status == PROCESSING) { "Recording session is not ready to mix" }
+
+        mixAndStore(session)
+        ensureActive()
+        check(transitionToCompleted(id) || findSession(id)?.status == COMPLETED) {
+            "Recording session could not be completed"
+        }
+    }
+
+    private companion object {
+        val logger = LoggerFactory.getLogger(MixAudioHandler::class.java)
+
+        @OptIn(ExperimentalPathApi::class)
+        suspend fun mixAndStore(
+            session: RecordingSession,
+            persistence: MariaDbPersistence,
+            storage: S3SegmentStorage,
+        ) {
+            val guild = checkNotNull(persistence.guilds.find(session.guildId))
+            val channel = checkNotNull(persistence.channels.find(session.channelId))
+            val key = ExportKey(guild.discordId, channel.discordId, session.id, "mixed.ogg")
+            val users = persistence.segments.listBySession(session.id).groupBy { it.userId }
+
+            val temp = Files.createTempDirectory("vorelis-mix-job-")
+            AutoCloseable { temp.deleteRecursively() }.use {
+                val packs = users.map { (userId, segments) ->
+                    segments.mapIndexed { index, segment ->
+                        coroutineContext.ensureActive()
+                        val file = temp.resolve("$userId-$index.opuspack")
+                        Files.write(file, storage.get(ObjectKey.parse(segment.objectKey)))
+                    }
+                }
+                val output = temp.resolve("mixed.ogg")
+                val result = runInterruptible { FfmpegMixer.mix(packs, output) }
+                val bytes = Files.readAllBytes(output)
+                coroutineContext.ensureActive()
+                val storedBytes = storage.putIfAbsent(key, bytes, "audio/ogg")
+                coroutineContext.ensureActive()
+                persistence.exports.register(session.id, "ogg", key.toString(), storedBytes)
+                logger.info("Mixed session {} (users={}, packets={}, silent={})", session.id, result.users, result.packets, result.silent)
+            }
+        }
+    }
+}

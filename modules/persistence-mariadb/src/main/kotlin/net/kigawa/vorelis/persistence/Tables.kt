@@ -64,6 +64,15 @@ internal object Gaps : UuidTable("recording_gaps") {
     val endMillis = long("end_millis")
 }
 
+internal object Exports : UuidTable("recording_exports") {
+    val sessionId = reference("session_id", Sessions.id)
+    val trackId = reference("track_id", Tracks.id).nullable()
+    val format = varchar("format", 32)
+    val objectKey = varchar("object_key", 1024)
+    val bytes = long("bytes")
+    val createdAt = datetime("created_at").databaseGenerated()
+}
+
 internal object Jobs : UuidTable("processing_jobs") {
     val type = varchar("type", 64)
     val payload = text("payload")

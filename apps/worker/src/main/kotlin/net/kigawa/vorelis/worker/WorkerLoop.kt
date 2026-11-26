@@ -129,6 +129,12 @@ class WorkerLoop(
             } catch (_: InvalidJobPayloadException) {
                 error = "Invalid job payload"
                 permanent = true
+            } catch (_: RecordingSessionNotFoundException) {
+                error = "Recording session not found"
+                permanent = true
+            } catch (failure: MissingSpooledSegmentException) {
+                error = failure.message
+                permanent = true
             } catch (failure: Exception) {
                 currentCoroutineContext().ensureActive()
                 error = "Job handler failed (${failure.javaClass.simpleName})"

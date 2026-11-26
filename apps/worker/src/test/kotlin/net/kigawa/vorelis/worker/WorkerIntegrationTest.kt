@@ -3,16 +3,24 @@ package net.kigawa.vorelis.worker
 import aws.sdk.kotlin.runtime.auth.credentials.StaticCredentialsProvider
 import aws.sdk.kotlin.services.s3.S3Client
 import aws.sdk.kotlin.services.s3.model.CreateBucketRequest
+import aws.sdk.kotlin.services.s3.model.ListObjectsV2Request
 import aws.smithy.kotlin.runtime.net.url.Url
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import net.kigawa.vorelis.audio.OpusPackWriter
+import net.kigawa.vorelis.audio.RecordedPacket
 import net.kigawa.vorelis.persistence.DatabaseConfig
+import net.kigawa.vorelis.persistence.Job
 import net.kigawa.vorelis.persistence.JobLeaseQueue
 import net.kigawa.vorelis.persistence.JobStatus
 import net.kigawa.vorelis.persistence.JobTypes
 import net.kigawa.vorelis.persistence.MariaDbPersistence
+import net.kigawa.vorelis.persistence.RecordingStatus
+import net.kigawa.vorelis.storage.api.ExportKey
 import net.kigawa.vorelis.storage.api.ObjectKey
 import net.kigawa.vorelis.storage.local.LocalSpool
 import net.kigawa.vorelis.storage.s3.S3SegmentStorage
@@ -31,11 +39,21 @@ import org.junit.jupiter.api.io.TempDir
 import org.testcontainers.DockerClientFactory
 import org.testcontainers.localstack.LocalStackContainer
 import org.testcontainers.mariadb.MariaDBContainer
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.nio.file.Files
 import java.nio.file.Path
 import java.sql.DriverManager
 import java.time.Duration
 import java.time.Instant
 import java.util.UUID
+import java.util.concurrent.TimeUnit
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.sin
 
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class WorkerIntegrationTest {
@@ -57,12 +75,7 @@ class WorkerIntegrationTest {
             DatabaseConfig(mariaDb.host, mariaDb.getMappedPort(3306), mariaDb.databaseName, mariaDb.username, mariaDb.password),
         )
         s3Config = S3StorageConfig("vorelis-worker-segments", "us-east-1", localStack.endpoint.toString())
-        S3Client {
-            endpointUrl = Url.parse(checkNotNull(s3Config.endpoint))
-            region = s3Config.region
-            forcePathStyle = s3Config.forcePathStyle
-            credentialsProvider = credentials
-        }.use { client ->
+        s3Client().use { client ->
             runBlocking { client.createBucket(CreateBucketRequest { bucket = s3Config.bucket }) }
         }
     }
@@ -94,10 +107,15 @@ class WorkerIntegrationTest {
         val jobs = contents.keys.map(::enqueue)
 
         S3SegmentStorage.open(s3Config, credentials).use { storage ->
-            runOneClaim(UploadSegmentHandler(spool, storage))
+            // Recover an attempt that already performed the conditional PUT.
+            storage.putIfAbsent(first, contents.getValue(first))
+            runOneClaim(UploadSegmentHandler(spool, storage, persistence))
             for ((key, bytes) in contents) assertArrayEquals(bytes, storage.get(key))
         }
         assertTrue(spool.list().isEmpty())
+        val segments = persistence.segments.listBySession(first.sessionId)
+        assertEquals(contents.keys.map(ObjectKey::toString), segments.map { it.objectKey })
+        assertEquals(listOf(2L, 2L), segments.map { it.bytes })
         for (job in jobs) assertEquals(JobStatus.COMPLETED, persistence.jobs.find(job.id)?.status)
     }
 
@@ -110,11 +128,13 @@ class WorkerIntegrationTest {
         val job = enqueue(key)
 
         S3SegmentStorage.open(s3Config, credentials).use { storage ->
-            val handler = UploadSegmentHandler(spool, storage)
+            val handler = UploadSegmentHandler(spool, storage, persistence)
             val firstDelivery = persistence.jobs.claim("interrupted-worker", Duration.ofMinutes(1)).single()
             handler.handle(firstDelivery)
             assertTrue(spool.list().isEmpty())
             assertArrayEquals(original, storage.get(key))
+            val registered = persistence.segments.listBySession(key.sessionId)
+            assertEquals(original.size.toLong(), registered.single().bytes)
 
             // Replay after the first worker wrote to S3 and exited before completing the job.
             execute("UPDATE processing_jobs SET lease_until = UTC_TIMESTAMP(3) - INTERVAL 1 SECOND")
@@ -127,6 +147,7 @@ class WorkerIntegrationTest {
 
             handler.handle(completed)
             assertArrayEquals(original, storage.get(key))
+            assertEquals(registered, persistence.segments.listBySession(key.sessionId))
         }
     }
 
@@ -139,7 +160,7 @@ class WorkerIntegrationTest {
         val job = enqueue(key)
 
         S3SegmentStorage.open(s3Config.copy(bucket = "vorelis-missing-bucket"), credentials).use { storage ->
-            runOneClaim(UploadSegmentHandler(spool, storage))
+            runOneClaim(UploadSegmentHandler(spool, storage, persistence))
         }
 
         val pending = checkNotNull(persistence.jobs.find(job.id))
@@ -150,22 +171,334 @@ class WorkerIntegrationTest {
         assertNull(pending.owner)
         assertNull(pending.leaseUntil)
         assertArrayEquals(bytes, spool.read(key))
+        assertTrue(persistence.segments.listBySession(key.sessionId).isEmpty())
     }
 
-    private suspend fun runOneClaim(handler: JobHandler) {
+    @Test
+    fun `invalid upload metadata and mismatched or missing tracks fail permanently`(@TempDir root: Path) = runBlocking {
+        val spool = LocalSpool(root)
+        val key = newKey()
+        spool.write(key, byteArrayOf(1))
+        val track = persistence.tracks.upsert(key.sessionId, key.userId, 1u)
+        val wrongUser = persistence.tracks.upsert(key.sessionId, key.userId + 1u, 1u)
+        val wrongSession = persistence.tracks.upsert(recordingKey().sessionId, key.userId, 1u)
+        val valid = uploadPayload(key, track.id, 0, 20, 1)
+        val malformed = listOf("null", "[]", "{}", """{"objectKey":42}""", """{"objectKey":"invalid"}""")
+        val invalid = malformed.map(Json::parseToJsonElement) + valid.keys.map { JsonObject(valid - it) } + listOf(
+            JsonObject(valid + ("objectKey" to JsonPrimitive("invalid"))),
+            JsonObject(valid + ("trackId" to JsonPrimitive("1-1-1-1-1"))),
+            JsonObject(valid + ("startMillis" to JsonPrimitive(-1))),
+            JsonObject(valid + ("endMillis" to JsonPrimitive(-1))),
+            JsonObject(valid + ("packetCount" to JsonPrimitive(-1))),
+            uploadPayload(key, UUID.randomUUID(), 0, 20, 1),
+            uploadPayload(key, wrongUser.id, 0, 20, 1),
+            uploadPayload(key, wrongSession.id, 0, 20, 1),
+        )
+        S3SegmentStorage.open(s3Config, credentials).use { storage ->
+            val handler = UploadSegmentHandler(spool, storage, persistence)
+            for ((index, payload) in invalid.withIndex()) {
+                val job = persistence.jobs.enqueue(JobTypes.UPLOAD_SEGMENT, payload, "invalid-$index")
+                runOneClaim(handler)
+                assertPermanentFailure(job, "Invalid job payload")
+            }
+            assertTrue(!storage.exists(key))
+        }
+        assertEquals(key, spool.list().single().key)
+        assertTrue(persistence.segments.listBySession(key.sessionId).isEmpty())
+    }
+
+    @Test
+    fun `missing unregistered spool segment fails even when S3 already has the object`(@TempDir root: Path) = runBlocking {
+        val spool = LocalSpool(root)
+        val key = newKey()
+        val job = enqueue(key)
+        S3SegmentStorage.open(s3Config, credentials).use { storage ->
+            storage.putIfAbsent(key, byteArrayOf(1))
+            runOneClaim(UploadSegmentHandler(spool, storage, persistence))
+        }
+        assertPermanentFailure(job, "Segment is missing from the spool and has no matching registration")
+        assertTrue(persistence.segments.listBySession(key.sessionId).isEmpty())
+    }
+
+    @Test
+    fun `mix includes both speakers after upload deletes all spool files and replay preserves export`(@TempDir root: Path) = runBlocking {
+        assumeTrue(commandAvailable("ffmpeg") && commandAvailable("ffprobe"), "ffmpeg and ffprobe are required")
+        val spool = LocalSpool(root.resolve("spool"))
+        val key = recordingKey()
+        assertTrue(persistence.sessions.transition(key.sessionId, RecordingStatus.IDLE, RecordingStatus.RECORDING))
+        val uploads = writeTone(spool, key, root, user = 3u, frequency = 440, delayMillis = 0) +
+            writeTone(spool, key, root, user = 4u, frequency = 880, delayMillis = 500)
+        assertEquals(4, spool.list().size)
+
+        S3SegmentStorage.open(s3Config, credentials).use { storage ->
+            assertEquals(uploads.map { it.id }.toSet(),
+                runOneClaim(UploadSegmentHandler(spool, storage, persistence)).map { it.id }.toSet())
+            for (upload in uploads) assertEquals(JobStatus.COMPLETED, persistence.jobs.find(upload.id)?.status)
+            assertTrue(spool.list().isEmpty())
+            val segments = persistence.segments.listBySession(key.sessionId)
+            assertEquals(setOf(3uL, 4uL), segments.map { it.userId }.toSet())
+            assertEquals(listOf(2L, 2L, 1_000_000L, 1_000_000L), segments.map { it.seqNo })
+            assertEquals(100L, segments.sumOf { it.packetCount })
+            for (segment in segments) {
+                assertEquals(segment.bytes, storage.get(ObjectKey.parse(segment.objectKey)).size.toLong())
+            }
+
+            assertTrue(persistence.sessions.transition(key.sessionId, RecordingStatus.RECORDING, RecordingStatus.FINALIZING))
+            val finalize = enqueueFinalize(key)
+            val handlers = recordingHandlers(storage)
+            assertEquals(finalize.id, runOneClaim(*handlers).single().id)
+            assertEquals(JobStatus.COMPLETED, persistence.jobs.find(finalize.id)?.status)
+            assertEquals(RecordingStatus.PROCESSING, persistence.sessions.find(key.sessionId)?.status)
+            val mix = runOneClaim(*handlers).single()
+            assertEquals(JobTypes.MIX_AUDIO, mix.type)
+            assertEquals("MIX_AUDIO:${key.sessionId}", mix.idempotencyKey)
+            assertEquals(finalize.payload, mix.payload)
+            assertEquals(JobStatus.COMPLETED, persistence.jobs.find(mix.id)?.status)
+
+            val original = storage.get(key)
+            val output = Files.write(root.resolve("downloaded.ogg"), original)
+            val metadata = probe(root, output)
+            assertEquals("opus", metadata["codec_name"])
+            assertEquals(1.5, metadata.getValue("duration").toDouble(), 0.025)
+            assertMixedTones(root, output)
+            val rows = persistence.exports.listBySession(key.sessionId)
+            val export = rows.single()
+            assertEquals(key.toString(), export.objectKey)
+            assertEquals("ogg", export.format)
+            assertNull(export.trackId)
+            assertEquals(original.size.toLong(), export.bytes)
+            assertEquals(RecordingStatus.COMPLETED, persistence.sessions.find(key.sessionId)?.status)
+
+            // Redeliver both jobs through the real queue as expired claims.
+            execute("""
+                UPDATE processing_jobs
+                SET status = 'RUNNING', owner = 'interrupted-worker',
+                    lease_until = UTC_TIMESTAMP(3) - INTERVAL 1 SECOND
+                WHERE type IN ('FINALIZE_RECORDING', 'MIX_AUDIO')
+            """.trimIndent())
+            assertEquals(setOf(finalize.id, mix.id), runOneClaim(*handlers).map { it.id }.toSet())
+            for (id in listOf(finalize.id, mix.id)) {
+                val replayed = checkNotNull(persistence.jobs.find(id))
+                assertEquals(JobStatus.COMPLETED, replayed.status)
+                assertEquals(2, replayed.attempts)
+            }
+            // Reprocess with the session still in PROCESSING, as after a failure before the final state update.
+            assertTrue(persistence.sessions.transition(key.sessionId, RecordingStatus.COMPLETED, RecordingStatus.PROCESSING))
+            handlers.single { it.type == JobTypes.MIX_AUDIO }.handle(mix)
+            assertArrayEquals(original, storage.get(key))
+            assertEquals(rows, persistence.exports.listBySession(key.sessionId))
+            assertEquals(RecordingStatus.COMPLETED, persistence.sessions.find(key.sessionId)?.status)
+            s3Client().use { client ->
+                val objects = client.listObjectsV2(ListObjectsV2Request {
+                    bucket = s3Config.bucket
+                    prefix = key.toString().substringBeforeLast('/') + "/"
+                })
+                assertEquals(listOf(key.toString()), objects.contents.orEmpty().map { it.key })
+                println("ffprobe $metadata, recording_exports=${rows.size}, s3_objects=${objects.keyCount}")
+            }
+        }
+    }
+
+    @Test
+    fun `mix upload failure retries and a session without registered segments exports silence`(@TempDir root: Path) = runBlocking {
+        assumeTrue(commandAvailable("ffmpeg") && commandAvailable("ffprobe"), "ffmpeg and ffprobe are required")
+        val key = recordingKey()
+        assertTrue(persistence.sessions.transition(key.sessionId, RecordingStatus.IDLE, RecordingStatus.FINALIZING))
+        enqueueFinalize(key)
+        val mix = S3SegmentStorage.open(s3Config.copy(bucket = "vorelis-missing-bucket"), credentials).use { storage ->
+            val handlers = recordingHandlers(storage)
+            runOneClaim(*handlers)
+            runOneClaim(*handlers).single()
+        }
+        val pending = checkNotNull(persistence.jobs.find(mix.id))
+        assertEquals(JobStatus.PENDING, pending.status)
+        assertEquals("Job handler failed (S3ExportStorageException)", pending.lastError)
+        assertEquals(RecordingStatus.PROCESSING, persistence.sessions.find(key.sessionId)?.status)
+        assertTrue(persistence.exports.listBySession(key.sessionId).isEmpty())
+
+        execute("UPDATE processing_jobs SET run_at = UTC_TIMESTAMP(3) WHERE type = 'MIX_AUDIO'")
+        S3SegmentStorage.open(s3Config, credentials).use { storage ->
+            assertEquals(mix.id, runOneClaim(*recordingHandlers(storage)).single().id)
+            val output = Files.write(root.resolve("silent.ogg"), storage.get(key))
+            val metadata = probe(root, output)
+            assertEquals("opus", metadata["codec_name"])
+            // Ogg duration includes the Opus encoder pre-skip in addition to the 20 ms of PCM.
+            assertEquals(0.02, metadata.getValue("duration").toDouble(), 0.008)
+            println("ffprobe empty mix $metadata")
+        }
+        assertEquals(JobStatus.COMPLETED, persistence.jobs.find(mix.id)?.status)
+        assertEquals(RecordingStatus.COMPLETED, persistence.sessions.find(key.sessionId)?.status)
+        assertEquals(1, persistence.exports.listBySession(key.sessionId).size)
+    }
+
+    private suspend fun runOneClaim(vararg handlers: JobHandler): List<Job> {
         lateinit var loop: WorkerLoop
+        lateinit var claimed: List<Job>
         val queue = object : JobLeaseQueue by persistence.jobs {
             override fun claim(owner: String, leaseDuration: Duration, limit: Int) =
-                persistence.jobs.claim(owner, leaseDuration, limit).also { loop.requestShutdown() }
+                persistence.jobs.claim(owner, leaseDuration, limit).also {
+                    claimed = it
+                    loop.requestShutdown()
+                }
         }
-        loop = WorkerLoop(queue, listOf(handler), WorkerLoopConfig(owner = "integration-worker"))
+        loop = WorkerLoop(queue, handlers.toList(), WorkerLoopConfig(owner = "integration-worker"))
         withTimeout(30_000) { loop.run() }
+        return claimed
     }
 
-    private fun enqueue(key: ObjectKey) = persistence.jobs.enqueue(
-        JobTypes.UPLOAD_SEGMENT, buildJsonObject { put("objectKey", JsonPrimitive(key.toString())) },
-        key.toString(), runAt = Instant.EPOCH,
+    private fun recordingHandlers(storage: S3SegmentStorage) = arrayOf(
+        FinalizeRecordingHandler(persistence.sessions, persistence.jobs),
+        MixAudioHandler(persistence, storage),
     )
+
+    private fun recordingKey(): ExportKey {
+        val guild = persistence.guilds.upsert(ULong.MAX_VALUE, "Guild")
+        val channel = persistence.channels.upsert(guild.id, 2u, "Channel")
+        val session = persistence.sessions.create(guild.id, channel.id)
+        return ExportKey(guild.discordId, channel.discordId, session.id, "mixed.ogg")
+    }
+
+    private fun enqueueFinalize(key: ExportKey) = persistence.jobs.enqueue(
+        JobTypes.FINALIZE_RECORDING,
+        buildJsonObject { put("sessionId", JsonPrimitive(key.sessionId.toString())) },
+        "FINALIZE_RECORDING:${key.sessionId}",
+        runAt = Instant.EPOCH,
+    )
+
+    private fun s3Client() = S3Client {
+        endpointUrl = Url.parse(checkNotNull(s3Config.endpoint))
+        region = s3Config.region
+        forcePathStyle = s3Config.forcePathStyle
+        credentialsProvider = credentials
+    }
+
+    private fun writeTone(
+        spool: LocalSpool, key: ExportKey, root: Path, user: ULong, frequency: Int, delayMillis: Long,
+    ): List<Job> {
+        val ogg = root.resolve("$user.ogg")
+        runCommand(
+            root, "ffmpeg", "-v", "error", "-f", "lavfi",
+            "-i", "sine=frequency=$frequency:sample_rate=48000:duration=1",
+            "-c:a", "libopus", "-frame_duration", "20", ogg.toString(),
+        )
+        // Skip the Opus headers and any encoder padding beyond the 50 audio frames.
+        val payloads = readOggPackets(ogg).drop(2).take(50)
+        assertEquals(50, payloads.size)
+        return payloads.chunked(25).withIndex().toList().asReversed().map { (part, packets) ->
+            val bytes = ByteArrayOutputStream()
+            OpusPackWriter(bytes).use { writer ->
+                packets.forEachIndexed { offset, payload ->
+                    val index = part * 25 + offset
+                    writer.append(RecordedPacket(user.toLong(), user.toInt(), index, index * 960, delayMillis + index * 20, 0, payload))
+                }
+            }
+            val segment = if (part == 0) 2 else 1_000_000
+            val segmentKey = ObjectKey(key.guildId, key.channelId, key.sessionId, user, segment)
+            spool.write(segmentKey, bytes.toByteArray())
+            val start = delayMillis + part * 500
+            enqueue(segmentKey, start, start + packets.size * 20, packets.size.toLong())
+        }
+    }
+
+    private fun assertMixedTones(root: Path, output: Path) {
+        val decoded = root.resolve("mixed.pcm")
+        runCommand(root, "ffmpeg", "-v", "error", "-i", output.toString(),
+            "-ac", "1", "-ar", "48000", "-f", "f32le", decoded.toString())
+        val pcm = ByteBuffer.wrap(Files.readAllBytes(decoded)).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer()
+
+        // Correlate a 200 ms window with the expected tone frequency.
+        fun amplitude(startMillis: Int, frequency: Int): Double {
+            val sampleCount = 9_600
+            var real = 0.0
+            var imaginary = 0.0
+            for (index in 0 until sampleCount) {
+                val phase = 2 * PI * frequency * index / 48_000
+                val sample = pcm.get(startMillis * 48 + index)
+                real += sample * cos(phase)
+                imaginary += sample * sin(phase)
+            }
+            return 2 * hypot(real, imaginary) / sampleCount
+        }
+
+        assertTrue(amplitude(150, 440) > 0.02, "First speaker before overlap")
+        assertTrue(amplitude(650, 440) > 0.02, "First speaker during overlap")
+        assertTrue(amplitude(650, 880) > 0.02, "Second speaker during overlap")
+        assertTrue(amplitude(1_150, 880) > 0.02, "Second speaker after overlap")
+    }
+
+    private fun readOggPackets(path: Path): List<ByteArray> = buildList {
+        val buffer = ByteBuffer.wrap(Files.readAllBytes(path))
+        val packet = ByteArrayOutputStream()
+        while (buffer.hasRemaining()) {
+            val header = ByteArray(27).also(buffer::get)
+            assertEquals("OggS", header.decodeToString(0, 4))
+            val segments = ByteArray(header[26].toInt() and 0xff).also(buffer::get)
+            for (segment in segments) {
+                val size = segment.toInt() and 0xff
+                packet.write(ByteArray(size).also(buffer::get))
+                if (size < 255) {
+                    add(packet.toByteArray())
+                    packet.reset()
+                }
+            }
+        }
+        assertEquals(0, packet.size())
+    }
+
+    private fun probe(root: Path, output: Path): Map<String, String> = runCommand(
+        root, "ffprobe", "-v", "error", "-select_streams", "a:0",
+        "-show_entries", "stream=codec_name,duration", "-of", "default=noprint_wrappers=1", output.toString(),
+    ).lineSequence().filter { '=' in it }.associate { it.substringBefore('=') to it.substringAfter('=') }
+
+    private fun commandAvailable(command: String): Boolean {
+        val process = try {
+            ProcessBuilder(command, "-version").redirectOutput(ProcessBuilder.Redirect.DISCARD)
+                .redirectError(ProcessBuilder.Redirect.DISCARD).start()
+        } catch (_: IOException) {
+            return false
+        }
+        return try {
+            process.waitFor(10, TimeUnit.SECONDS) && process.exitValue() == 0
+        } finally {
+            if (process.isAlive) process.destroyForcibly().onExit().join()
+        }
+    }
+
+    private fun runCommand(root: Path, vararg command: String): String {
+        val stdout = root.resolve("command.stdout")
+        val stderr = root.resolve("command.stderr")
+        val process = ProcessBuilder(*command).redirectOutput(stdout.toFile()).redirectError(stderr.toFile()).start()
+        try {
+            assertTrue(process.waitFor(30, TimeUnit.SECONDS), "${command.first()} timed out")
+            assertEquals(0, process.exitValue()) { Files.readString(stderr) }
+            return Files.readString(stdout)
+        } finally {
+            if (process.isAlive) process.destroyForcibly().onExit().join()
+        }
+    }
+
+    private fun enqueue(key: ObjectKey, start: Long = 0, end: Long = 0, packets: Long = 0): Job {
+        val track = persistence.tracks.upsert(key.sessionId, key.userId, 1u)
+        return persistence.jobs.enqueue(
+            JobTypes.UPLOAD_SEGMENT, uploadPayload(key, track.id, start, end, packets),
+            key.toString(), runAt = Instant.EPOCH,
+        )
+    }
+
+    private fun uploadPayload(key: ObjectKey, trackId: UUID, start: Long, end: Long, packets: Long) = buildJsonObject {
+        put("objectKey", JsonPrimitive(key.toString()))
+        put("trackId", JsonPrimitive(trackId.toString()))
+        put("startMillis", JsonPrimitive(start))
+        put("endMillis", JsonPrimitive(end))
+        put("packetCount", JsonPrimitive(packets))
+    }
+
+    private fun assertPermanentFailure(job: Job, error: String) {
+        val failed = checkNotNull(persistence.jobs.find(job.id))
+        assertEquals(JobStatus.FAILED, failed.status)
+        assertEquals(1, failed.attempts)
+        assertEquals(error, failed.lastError)
+    }
 
     private fun execute(sql: String) {
         DriverManager.getConnection(mariaDb.jdbcUrl, mariaDb.username, mariaDb.password).use { connection ->
@@ -173,5 +506,8 @@ class WorkerIntegrationTest {
         }
     }
 
-    private fun newKey() = ObjectKey(1u, 2u, UUID.randomUUID(), 3u, 1)
+    private fun newKey(): ObjectKey {
+        val recording = recordingKey()
+        return ObjectKey(recording.guildId, recording.channelId, recording.sessionId, 3u, 1)
+    }
 }
