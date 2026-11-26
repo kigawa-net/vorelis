@@ -10,3 +10,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "vorelis"
 include(":apps:spike-bot")
+include(":modules:audio-codec")

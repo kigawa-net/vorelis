@@ -1,6 +1,6 @@
-package net.kigawa.vorelis.spike
+package net.kigawa.vorelis.audio
 
-internal data class RecordedPacket(
+data class RecordedPacket(
     val userId: Long,
     val ssrc: Int,
     val sequence: Int,

@@ -7,6 +7,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
 import net.dv8tion.jda.api.audio.AudioReceiveHandler
 import net.dv8tion.jda.api.audio.OpusPacket
+import net.kigawa.vorelis.audio.RecordedPacket
 import org.slf4j.Logger
 
 internal class RecordingReceiveHandler(

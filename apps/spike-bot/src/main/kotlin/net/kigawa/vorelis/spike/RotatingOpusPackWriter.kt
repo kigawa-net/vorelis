@@ -6,6 +6,9 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
 import java.util.Locale
+import net.kigawa.vorelis.audio.OpusPackFormat
+import net.kigawa.vorelis.audio.OpusPackWriter
+import net.kigawa.vorelis.audio.RecordedPacket
 
 internal class RotatingOpusPackWriter(private val sessionDirectory: Path) : Closeable {
     private data class Segment(val number: Int, val startedAtMillis: Long, val writer: OpusPackWriter)
@@ -34,7 +37,7 @@ internal class RotatingOpusPackWriter(private val sessionDirectory: Path) : Clos
             throw failure
         }
         segments[packet.userId] = Segment(number, packet.sessionMillis, writer)
-        return OpusPackWriter.FILE_HEADER_BYTES + writer.append(packet)
+        return OpusPackFormat.FILE_HEADER_BYTES + writer.append(packet)
     }
 
     override fun close() {

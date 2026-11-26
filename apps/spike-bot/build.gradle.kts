@@ -26,6 +26,7 @@ sourceSets.configureEach {
 }
 
 dependencies {
+    implementation(project(":modules:audio-codec"))
     implementation(libs.jda)
     implementation(libs.jdave.api)
     implementation(libs.kotlinx.coroutines)

@@ -1,26 +1,25 @@
-package net.kigawa.vorelis.spike
+package net.kigawa.vorelis.audio
 
 import java.io.Closeable
 import java.io.DataOutputStream
 import java.io.OutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import java.nio.charset.StandardCharsets
 import java.util.zip.CRC32
 
-internal class OpusPackWriter(output: OutputStream) : Closeable {
+class OpusPackWriter(output: OutputStream) : Closeable {
     private val data = DataOutputStream(output)
-    private val header = ByteBuffer.allocate(36).order(ByteOrder.BIG_ENDIAN)
+    private val header = ByteBuffer.allocate(OpusPackFormat.RECORD_HEADER_BYTES).order(ByteOrder.BIG_ENDIAN)
     private val crc = CRC32()
 
     init {
-        data.write("VOPK".toByteArray(StandardCharsets.US_ASCII))
-        data.writeByte(0)
+        data.writeInt(OpusPackFormat.MAGIC)
+        data.writeByte(OpusPackFormat.VERSION)
     }
 
     fun append(packet: RecordedPacket): Int {
         require(packet.sequence in 0..0xffff)
-        require(packet.payload.size <= 0xffff)
+        require(packet.payload.size <= OpusPackFormat.MAX_PAYLOAD_BYTES)
 
         header.clear()
         header.putLong(packet.userId)
@@ -37,12 +36,8 @@ internal class OpusPackWriter(output: OutputStream) : Closeable {
         data.write(header.array())
         data.write(packet.payload)
         data.writeInt(crc.value.toInt())
-        return header.capacity() + packet.payload.size + Int.SIZE_BYTES
+        return OpusPackFormat.RECORD_OVERHEAD_BYTES + packet.payload.size
     }
 
     override fun close() = data.close()
-
-    companion object {
-        const val FILE_HEADER_BYTES = 5
-    }
 }

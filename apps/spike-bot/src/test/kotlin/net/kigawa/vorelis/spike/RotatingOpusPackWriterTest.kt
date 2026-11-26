@@ -2,6 +2,7 @@ package net.kigawa.vorelis.spike
 
 import java.nio.file.Files
 import java.nio.file.Path
+import net.kigawa.vorelis.audio.RecordedPacket
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir

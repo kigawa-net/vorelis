@@ -3,6 +3,7 @@ package net.kigawa.vorelis.spike
 import club.minnced.discord.jdave.ffi.LibDave
 import club.minnced.discord.jdave.interop.JDaveSessionFactory
 import java.nio.file.Files
+import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.util.concurrent.CountDownLatch
 import kotlinx.coroutines.CompletableDeferred
@@ -23,6 +24,7 @@ import net.dv8tion.jda.api.hooks.ListenerAdapter
 import net.dv8tion.jda.api.requests.GatewayIntent
 import net.dv8tion.jda.api.utils.MemberCachePolicy
 import net.dv8tion.jda.api.utils.cache.CacheFlag
+import net.kigawa.vorelis.audio.OpusPackToOgg
 import org.slf4j.LoggerFactory
 
 private val log = LoggerFactory.getLogger("net.kigawa.vorelis.spike")
@@ -32,10 +34,20 @@ fun main(args: Array<String>) {
         println("DAVE native loaded (max protocol version: ${checkDaveNative()})")
         return
     }
+    if (args.firstOrNull() == "--mux") {
+        require(args.size == 3) { "Usage: --mux <session-dir> <output.ogg>" }
+        val result = OpusPackToOgg.convert(sessionPacks(Path.of(args[1])), Path.of(args[2]))
+        println(
+            "records=${result.writtenRecords} skipped=${result.skippedRecords} " +
+                "crcMismatches=${result.crcMismatches} truncated=${result.truncatedRecords}",
+        )
+        return
+    }
 
     val token = System.getenv("VORELIS_TOKEN")?.takeIf { it.isNotBlank() }
     if (token == null) {
-        println("Usage: Set VORELIS_TOKEN, VORELIS_GUILD_ID, and VORELIS_CHANNEL_ID to record, or pass --check-dave.")
+        println("Usage: Set VORELIS_TOKEN, VORELIS_GUILD_ID, and VORELIS_CHANNEL_ID to record.")
+        println("Offline commands: --check-dave or --mux <session-dir> <output.ogg>")
         return
     }
     val guildId = requiredId("VORELIS_GUILD_ID")
@@ -55,6 +67,17 @@ fun main(args: Array<String>) {
     } finally {
         finished.countDown()
         runCatching { runtime.removeShutdownHook(hook) }
+    }
+}
+
+private fun sessionPacks(directory: Path): List<Path> {
+    val users = try {
+        Files.list(directory).use { paths -> paths.filter { Files.isDirectory(it) }.sorted().toList() }
+    } catch (_: NoSuchFileException) {
+        return emptyList()
+    }
+    return users.flatMap { user ->
+        Files.newDirectoryStream(user, "*.opuspack").use { paths -> paths.filter { Files.isRegularFile(it) }.sorted() }
     }
 }
 

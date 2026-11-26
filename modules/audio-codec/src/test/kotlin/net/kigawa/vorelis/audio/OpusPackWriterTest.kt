@@ -1,9 +1,11 @@
-package net.kigawa.vorelis.spike
+package net.kigawa.vorelis.audio
 
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.util.HexFormat
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
 
 class OpusPackWriterTest {
@@ -26,5 +28,12 @@ class OpusPackWriterTest {
                 "11 12 13 14 15 16 17 18 91 92 93 94 95 96 97 98 00 03 fe ed 01 a8 86 b6 8d",
         )
         assertArrayEquals(expected, output.toByteArray())
+
+        OpusPackReader(ByteArrayInputStream(expected)).use { reader ->
+            val decoded = (reader.read() as OpusPackReader.Record.Packet).value
+            assertEquals(packet, decoded.copy(payload = packet.payload))
+            assertArrayEquals(packet.payload, decoded.payload)
+            assertNull(reader.read())
+        }
     }
 }
