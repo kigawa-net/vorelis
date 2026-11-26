@@ -115,9 +115,10 @@ class WorkerLoopTest {
         val job = recordingJob(JobTypes.FINALIZE_RECORDING, session.id)
         val queue = FakeQueue(job)
         val enqueued = mutableListOf<Pair<UUID, kotlinx.serialization.json.JsonElement>>()
-        val handler = FinalizeRecordingHandler({ session }, { error("Unexpected transition") }) { id, payload ->
-            enqueued.add(id to payload)
-        }
+        val handler = FinalizeRecordingHandler(
+            { session }, { error("Unexpected transition") },
+            enqueueMix = { id, payload -> enqueued.add(id to payload) },
+        )
         runOneClaim(queue, handler)
         assertEquals(listOf(session.id to job.payload), enqueued)
         assertEquals(listOf(Settlement(job.id, JobStatus.COMPLETED)), queue.settlements.toList())

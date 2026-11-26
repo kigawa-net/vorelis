@@ -51,6 +51,7 @@ data class Job(
     val attempts: Int,
     val maxAttempts: Int,
     val lastError: String?,
+    val sessionId: UUID? = null,
 )
 
 interface JobLeaseQueue {
@@ -69,6 +70,7 @@ class JobQueue internal constructor(private val database: Database) : JobLeaseQu
         idempotencyKey: String,
         runAt: Instant? = null,
         maxAttempts: Int = 5,
+        sessionId: UUID? = null,
     ): Job {
         require(type.isNotBlank()) { "Job type must not be blank" }
         require(maxAttempts > 0) { "maxAttempts must be positive" }
@@ -79,6 +81,7 @@ class JobQueue internal constructor(private val database: Database) : JobLeaseQu
             Jobs.upsert(onUpdate = { it[Jobs.id] = Jobs.id }) {
                 it[id] = UUID.randomUUID()
                 it[Jobs.type] = type
+                it[Jobs.sessionId] = sessionId
                 it[Jobs.payload] = Json.encodeToString(JsonElement.serializer(), payload)
                 it[Jobs.idempotencyKey] = key
                 it[status] = JobStatus.PENDING
@@ -92,6 +95,13 @@ class JobQueue internal constructor(private val database: Database) : JobLeaseQu
 
     fun find(id: UUID): Job? = transaction(database) {
         Jobs.selectAll().where { Jobs.id eq id }.singleOrNull()?.toJob()
+    }
+
+    fun hasOutstanding(sessionId: UUID, type: String): Boolean = transaction(database) {
+        !Jobs.select(Jobs.id).where {
+            (Jobs.sessionId eq sessionId) and (Jobs.type eq type) and
+                (Jobs.status inList listOf(JobStatus.PENDING, JobStatus.RUNNING))
+        }.limit(1).empty()
     }
 
     override fun claim(owner: String, leaseDuration: Duration, limit: Int): List<Job> {
@@ -201,7 +211,7 @@ class JobQueue internal constructor(private val database: Database) : JobLeaseQu
         this[Jobs.id], this[Jobs.type], Json.parseToJsonElement(this[Jobs.payload]),
         this[Jobs.idempotencyKey].decodeToString(), this[Jobs.status], this[Jobs.runAt].toUtcInstant(),
         this[Jobs.owner], this[Jobs.leaseUntil]?.toUtcInstant(), this[Jobs.attempts],
-        this[Jobs.maxAttempts], this[Jobs.lastError],
+        this[Jobs.maxAttempts], this[Jobs.lastError], this[Jobs.sessionId],
     )
 
     private fun utcAfterMillis(millis: Long) = CustomFunction(

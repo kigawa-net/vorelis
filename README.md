@@ -17,6 +17,7 @@ Phase 02 では MariaDB の永続化基盤とジョブキュー、音声セグ�
 ## 構成
 
 ```
+apps/bot/         指定した VC を録音し、転送と確定のジョブを投入
 apps/spike-bot/   受信スパイク（JDA + JDAVE）
 apps/worker/      セグメント転送、録音の確定、ミックスのジョブを処理
 modules/audio-codec/  OpusPack の読み書きと Ogg Opus 出力
@@ -84,6 +85,37 @@ Docker が利用できない環境では S3 統合テストをスキップする
 JAVA_HOME=/usr/lib/jvm/java-25-openjdk-amd64 ./gradlew :modules:storage-api:test :modules:storage-local:test :modules:storage-s3:test
 ```
 
+## 録音 bot
+
+MariaDB と、ワーカーが読み書きできる共有スプールを用意する。Discord 側では bot を対象サーバーに
+招待し、対象ボイスチャンネルの閲覧と接続を許可する。起動後に指定した VC に参加して録音を開始する。
+
+| 環境変数 | 用途・既定値 |
+| --- | --- |
+| `VORELIS_TOKEN` | 必須。Discord bot トークン |
+| `VORELIS_GUILD_ID`, `VORELIS_CHANNEL_ID` | 必須。Discord のサーバー ID と VC の ID |
+| `VORELIS_DB_NAME`, `VORELIS_DB_USER`, `VORELIS_DB_PASSWORD` | 必須。DB 名、ユーザー、パスワード |
+| `VORELIS_DB_HOST`, `VORELIS_DB_PORT` | DB 接続先。既定は `localhost`、`3306` |
+| `VORELIS_SPOOL_DIR` | スプールのルート。既定は `./spool`。bot と worker で同じディレクトリを指定 |
+| `VORELIS_SEGMENT_SECONDS` | セグメントの長さ（正の整数秒）。既定は `60` |
+
+環境変数を設定してリポジトリのルートから起動する。
+
+```bash
+JAVA_HOME=/usr/lib/jvm/java-25-openjdk-amd64 ./gradlew :apps:bot:run
+```
+
+サービスとして起動する場合は、配布用スクリプトで JVM が直接 SIGTERM・SIGINT を受け取れる。
+停止時は受信を止め、残りの音声をスプールへ保存してから確定ジョブを投入する。
+
+```bash
+JAVA_HOME=/usr/lib/jvm/java-25-openjdk-amd64 ./gradlew :apps:bot:installDist
+JAVA_HOME=/usr/lib/jvm/java-25-openjdk-amd64 apps/bot/build/install/bot/bin/bot
+```
+
+録音パイプラインは Discord に接続せず、テストパケットと Docker 上の MariaDB 11.8 で検証できる。
+セグメント境界と運用上の制約は [ADR 0007](docs/adr/0007-bot-recording-pipeline.md) を参照。
+
 ## ジョブワーカー
 
 作成済みの MariaDB データベースと S3 バケットを指定し、スプールを書き込むプロセスと
@@ -97,9 +129,10 @@ JAVA_HOME=/usr/lib/jvm/java-25-openjdk-amd64 ./gradlew :modules:storage-api:test
 ワーカーは S3 に条件付き PUT を行い、`recording_segments` に登録してから
 スプールファイルを削除する。
 
-録音終了後は、全 `UPLOAD_SEGMENT` ジョブの完了を確認し、セッションを `FINALIZING` にして
-`FINALIZE_RECORDING` を投入する。
-ペイロードは `{"sessionId":"<uuid>"}`。ワーカーはセッションを `PROCESSING` に移し、
+録音終了後、bot は最後の `UPLOAD_SEGMENT` を投入し、セッションを `FINALIZING` にして
+`FINALIZE_RECORDING` を投入する。ペイロードは `{"sessionId":"<uuid>"}`。
+ワーカーは同じセッションのアップロードが `PENDING` または `RUNNING` の間はバックオフし、
+該当ジョブがなくなるとセッションを `PROCESSING` に移して `MIX_AUDIO` を投入する。
 `MIX_AUDIO` は `recording_segments` を基に S3 から全話者の OpusPack を取得し、
 FFmpeg で 1 本の Ogg Opus にまとめる。
 出力を S3 の `<guild>/<channel>/<session>/exports/mixed.ogg` に保存し、DB の
@@ -142,7 +175,7 @@ JAVA_HOME=/usr/lib/jvm/java-25-openjdk-amd64 apps/worker/build/install/worker/bi
 JAVA_HOME=/usr/lib/jvm/java-25-openjdk-amd64 ./gradlew :apps:worker:test
 ```
 
-## 実接続（未検証）
+## 受信スパイクの実接続（未検証）
 
 ```bash
 VORELIS_TOKEN=... VORELIS_GUILD_ID=123 VORELIS_CHANNEL_ID=456 \

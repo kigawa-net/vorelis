@@ -2,9 +2,14 @@ package net.kigawa.vorelis.persistence
 
 import com.zaxxer.hikari.HikariConfig
 import com.zaxxer.hikari.HikariDataSource
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import org.flywaydb.core.Flyway
 import org.jetbrains.exposed.v1.jdbc.Database
 import org.jetbrains.exposed.v1.jdbc.transactions.TransactionManager
+import org.jetbrains.exposed.v1.jdbc.transactions.transaction
+import java.time.Instant
+import java.util.UUID
 
 class DatabaseConfig(
     val host: String,
@@ -61,6 +66,29 @@ class MariaDbPersistence private constructor(
     val exports = ExportRepository(database)
     val gaps = GapRepository(database)
     val jobs = JobQueue(database)
+
+    fun startRecording(sessionId: UUID, startedAt: Instant): Boolean = transaction(database) {
+        if (!sessions.transition(sessionId, RecordingStatus.CONNECTING, RecordingStatus.RECORDING)) {
+            return@transaction false
+        }
+        check(sessions.setStartedAt(sessionId, startedAt))
+        true
+    }
+
+    fun finalizeRecording(sessionId: UUID, endedAt: Instant, maxAttempts: Int): Boolean = transaction(database) {
+        if (!sessions.transition(sessionId, RecordingStatus.RECORDING, RecordingStatus.FINALIZING)) {
+            return@transaction false
+        }
+        check(sessions.setEndedAt(sessionId, endedAt))
+        jobs.enqueue(
+            JobTypes.FINALIZE_RECORDING,
+            buildJsonObject { put("sessionId", sessionId.toString()) },
+            "${JobTypes.FINALIZE_RECORDING}:$sessionId",
+            maxAttempts = maxAttempts,
+            sessionId = sessionId,
+        )
+        true
+    }
 
     override fun close() {
         TransactionManager.closeAndUnregister(database)

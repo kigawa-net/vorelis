@@ -74,6 +74,7 @@ internal object Exports : UuidTable("recording_exports") {
 }
 
 internal object Jobs : UuidTable("processing_jobs") {
+    val sessionId = javaUUID("session_id").nullable()
     val type = varchar("type", 64)
     val payload = text("payload")
     val idempotencyKey = binary("idempotency_key", 512)

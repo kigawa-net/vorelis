@@ -28,6 +28,7 @@ import net.kigawa.vorelis.storage.s3.S3StorageConfig
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
@@ -331,6 +332,59 @@ class WorkerIntegrationTest {
         assertEquals(1, persistence.exports.listBySession(key.sessionId).size)
     }
 
+    @Test
+    fun `finalize backs off while a session upload is pending and queues mix after completion`(@TempDir root: Path) =
+        runBlocking {
+            val key = newKey()
+            val sessionId = key.sessionId
+            val track = persistence.tracks.upsert(sessionId, key.userId, 1u)
+            val spool = LocalSpool(root)
+            spool.write(key, byteArrayOf(1, 2))
+            val upload = persistence.jobs.enqueue(
+                JobTypes.UPLOAD_SEGMENT, uploadPayload(key, track.id, 0, 0, 1),
+                "UPLOAD_SEGMENT:$key", runAt = Instant.now().plusSeconds(3600), sessionId = sessionId,
+            )
+            assertTrue(persistence.sessions.transition(sessionId, RecordingStatus.IDLE, RecordingStatus.FINALIZING))
+            val finalize = enqueueFinalize(ExportKey(key.guildId, key.channelId, sessionId, "mixed.ogg"))
+            val handler = FinalizeRecordingHandler(persistence.sessions, persistence.jobs)
+
+            assertTrue(persistence.jobs.hasOutstanding(sessionId, JobTypes.UPLOAD_SEGMENT))
+            assertFalse(persistence.jobs.hasOutstanding(UUID.randomUUID(), JobTypes.UPLOAD_SEGMENT))
+            assertEquals(finalize.id, runOneClaim(handler).single().id)
+            val deferred = checkNotNull(persistence.jobs.find(finalize.id))
+            assertEquals(JobStatus.PENDING, deferred.status)
+            assertEquals(1, deferred.attempts)
+            assertTrue(deferred.runAt.isAfter(finalize.runAt))
+            assertEquals(JobStatus.PENDING, persistence.jobs.find(upload.id)?.status)
+            assertEquals(RecordingStatus.FINALIZING, persistence.sessions.find(sessionId)?.status)
+            assertFalse(persistence.jobs.hasOutstanding(sessionId, JobTypes.MIX_AUDIO))
+
+            execute("UPDATE processing_jobs SET run_at = UTC_TIMESTAMP(3) + INTERVAL 1 HOUR WHERE type = 'FINALIZE_RECORDING'")
+            execute("UPDATE processing_jobs SET run_at = UTC_TIMESTAMP(3) WHERE type = 'UPLOAD_SEGMENT'")
+            S3SegmentStorage.open(s3Config, credentials).use { storage ->
+                val uploader = UploadSegmentHandler(spool, storage, persistence)
+                val uploadWithCheck = object : JobHandler by uploader {
+                    override suspend fun handle(job: Job) {
+                        assertEquals(JobStatus.RUNNING, persistence.jobs.find(upload.id)?.status)
+                        assertTrue(persistence.jobs.hasOutstanding(sessionId, JobTypes.UPLOAD_SEGMENT))
+                        uploader.handle(job)
+                    }
+                }
+                assertEquals(upload.id, runOneClaim(uploadWithCheck).single().id)
+            }
+            assertEquals(JobStatus.COMPLETED, persistence.jobs.find(upload.id)?.status)
+            assertFalse(persistence.jobs.hasOutstanding(sessionId, JobTypes.UPLOAD_SEGMENT))
+            assertEquals(key.toString(), persistence.segments.listBySession(sessionId).single().objectKey)
+
+            execute("UPDATE processing_jobs SET run_at = UTC_TIMESTAMP(3) WHERE type = 'FINALIZE_RECORDING'")
+            assertEquals(finalize.id, runOneClaim(handler).single().id)
+            assertEquals(JobStatus.COMPLETED, persistence.jobs.find(finalize.id)?.status)
+            assertEquals(RecordingStatus.PROCESSING, persistence.sessions.find(sessionId)?.status)
+            val mix = persistence.jobs.claim("mix-assertion", Duration.ofMinutes(1)).single()
+            assertEquals(JobTypes.MIX_AUDIO, mix.type)
+            assertEquals(sessionId, mix.sessionId)
+        }
+
     private suspend fun runOneClaim(vararg handlers: JobHandler): List<Job> {
         lateinit var loop: WorkerLoop
         lateinit var claimed: List<Job>
@@ -363,6 +417,7 @@ class WorkerIntegrationTest {
         buildJsonObject { put("sessionId", JsonPrimitive(key.sessionId.toString())) },
         "FINALIZE_RECORDING:${key.sessionId}",
         runAt = Instant.EPOCH,
+        sessionId = key.sessionId,
     )
 
     private fun s3Client() = S3Client {

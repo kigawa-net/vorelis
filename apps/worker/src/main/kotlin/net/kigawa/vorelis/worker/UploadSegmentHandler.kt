@@ -29,6 +29,7 @@ class UploadSegmentHandler(
         val (payload, key, trackId) = try {
             val payload = Json.decodeFromJsonElement<Payload>(job.payload)
             val key = ObjectKey.parse(payload.objectKey)
+            require(job.sessionId == null || job.sessionId == key.sessionId)
             val trackId = UUID.fromString(payload.trackId)
             require(trackId.toString().equals(payload.trackId, ignoreCase = true))
             require(payload.startMillis >= 0 && payload.endMillis >= payload.startMillis && payload.packetCount >= 0)
