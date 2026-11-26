@@ -4,12 +4,13 @@ Preserve every conversation.
 
 Discord のボイスチャンネル会話を録音・保存するセルフホスト型システム。
 Phase 01 では DAVE 音声の受信、話者別の Opus パケット保存、保存済みセッションの Ogg Opus ミックスを実装した。
-Phase 02 の一部として、MariaDB の永続化基盤とジョブキューを実装している。
+Phase 02 では MariaDB の永続化基盤とジョブキュー、音声セグメントのローカルスプールと S3 保存を実装している。
 
 - 要件・基本設計: 別途管理（このリポジトリには未収録）
 - 検証結果: [docs/adr/0001-dave-receive-spike.md](docs/adr/0001-dave-receive-spike.md)
 - 音声結合の設計: [docs/adr/0002-audio-mixing.md](docs/adr/0002-audio-mixing.md)
 - 永続化とジョブキューの設計: [docs/adr/0003-persistence-and-job-queue.md](docs/adr/0003-persistence-and-job-queue.md)
+- セグメントの保存と転送の設計: [docs/adr/0004-storage-layout.md](docs/adr/0004-storage-layout.md)
 - 保存形式: [docs/specs/opuspack-v0.md](docs/specs/opuspack-v0.md)
 
 ## 構成
@@ -19,6 +20,9 @@ apps/spike-bot/   受信スパイク（JDA + JDAVE）
 modules/audio-codec/  OpusPack の読み書きと Ogg Opus 出力
 modules/audio-ffmpeg/ FFmpeg を使った話者別音声のミックス
 modules/persistence-mariadb/  MariaDB の録音メタデータ永続化とジョブキュー
+modules/storage-api/    ローカルと S3 が共有する ObjectKey
+modules/storage-local/  再起動から復旧できる音声セグメントの一時保存
+modules/storage-s3/     S3 ストレージとローカルスプールからの転送
 docs/adr/         設計判断の記録
 docs/specs/       保存形式などの仕様
 ```
@@ -55,6 +59,26 @@ Docker が利用できない環境では統合テストをスキップする。
 ```bash
 docker info
 JAVA_HOME=/usr/lib/jvm/java-25-openjdk-amd64 ./gradlew :modules:persistence-mariadb:test
+```
+
+## 音声セグメントのストレージ
+
+`LocalSpool(root)` は確定したセグメントを再起動後の `list()` で復元する。
+`S3SegmentStorage.open()` は `VORELIS_S3_BUCKET`、`VORELIS_S3_REGION`（または `AWS_REGION`）、
+任意の `VORELIS_S3_ENDPOINT` を読み込む。エンドポイントを指定すると、既定でパス形式の URL を使う。
+認証情報は AWS SDK の既定チェーンで解決する。環境変数で渡す場合は `AWS_ACCESS_KEY_ID` と
+`AWS_SECRET_ACCESS_KEY`、一時資格情報の場合は `AWS_SESSION_TOKEN` も設定する。
+接続先のバケットは事前に作成する。
+
+`SpoolUploader.uploadPending()` は S3 への保存を確認したセグメントをスプールから削除する。
+失敗した転送はスプールに残り、次回の呼び出しで再試行できる。
+
+S3 統合テストには Docker が必要。Testcontainers が `localstack/localstack:4.9.2` を起動し、
+実ファイルの転送、署名付き URL の HTTP GET、条件付き PUT、部分失敗後の再試行を検証する。
+Docker が利用できない環境では S3 統合テストをスキップする。
+
+```bash
+JAVA_HOME=/usr/lib/jvm/java-25-openjdk-amd64 ./gradlew :modules:storage-api:test :modules:storage-local:test :modules:storage-s3:test
 ```
 
 ## 実接続（未検証）

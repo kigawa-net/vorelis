@@ -1,0 +1,126 @@
+package net.kigawa.vorelis.storage.s3
+
+import aws.sdk.kotlin.services.s3.S3Client
+import aws.sdk.kotlin.services.s3.model.DeleteObjectRequest
+import aws.sdk.kotlin.services.s3.model.GetObjectRequest
+import aws.sdk.kotlin.services.s3.model.HeadObjectRequest
+import aws.sdk.kotlin.services.s3.model.PutObjectRequest
+import aws.sdk.kotlin.services.s3.model.S3Exception
+import aws.sdk.kotlin.services.s3.presigners.presignGetObject
+import aws.smithy.kotlin.runtime.auth.awscredentials.CredentialsProvider
+import aws.smithy.kotlin.runtime.content.ByteStream
+import aws.smithy.kotlin.runtime.content.toByteArray
+import aws.smithy.kotlin.runtime.http.HttpStatusCode
+import aws.smithy.kotlin.runtime.http.response.HttpResponse
+import aws.smithy.kotlin.runtime.net.url.Url
+import kotlinx.coroutines.CancellationException
+import net.kigawa.vorelis.storage.api.ObjectKey
+import java.io.IOException
+import java.time.Duration
+import kotlin.time.toKotlinDuration
+
+class S3StorageException(val operation: String, val key: ObjectKey, cause: Exception) :
+    IOException("S3 $operation failed for $key", cause)
+
+class S3SegmentStorage internal constructor(
+    private val client: S3Client,
+    private val bucket: String,
+) : AutoCloseable {
+    suspend fun put(key: ObjectKey, bytes: ByteArray, contentType: String = DEFAULT_CONTENT_TYPE) =
+        perform("put", key) {
+            upload(key, bytes, contentType, ifNoneMatch = null)
+        }
+
+    suspend fun putIfAbsent(key: ObjectKey, bytes: ByteArray, contentType: String = DEFAULT_CONTENT_TYPE) =
+        perform("putIfAbsent", key) {
+            try {
+                upload(key, bytes, contentType, ifNoneMatch = "*")
+            } catch (failure: S3Exception) {
+                if (failure.status != HttpStatusCode.PreconditionFailed) throw failure
+            }
+        }
+
+    suspend fun get(key: ObjectKey): ByteArray = perform("get", key) {
+        client.getObject(getRequest(key)) { response ->
+            checkNotNull(response.body) { "Missing S3 response body" }.toByteArray()
+        }
+    }
+
+    suspend fun exists(key: ObjectKey): Boolean = perform("exists", key) {
+        try {
+            val request = HeadObjectRequest {
+                bucket = this@S3SegmentStorage.bucket
+                this.key = key.toString()
+            }
+            client.headObject(request)
+            true
+        } catch (failure: S3Exception) {
+            if (failure.sdkErrorMetadata.errorCode == "NoSuchBucket" || failure.status != HttpStatusCode.NotFound) {
+                throw failure
+            }
+            false
+        }
+    }
+
+    suspend fun delete(key: ObjectKey): Unit = perform("delete", key) {
+        val request = DeleteObjectRequest {
+            bucket = this@S3SegmentStorage.bucket
+            this.key = key.toString()
+        }
+        client.deleteObject(request)
+    }
+
+    suspend fun presignedGetUrl(key: ObjectKey, duration: Duration): String = perform("presignedGetUrl", key) {
+        require(duration >= Duration.ofSeconds(1) && duration <= Duration.ofDays(7)) {
+            "Presigned GET duration must be between 1 second and 7 days"
+        }
+        client.presignGetObject(getRequest(key), duration.toKotlinDuration()).url.toString()
+    }
+
+    override fun close() = client.close()
+
+    private suspend fun upload(key: ObjectKey, bytes: ByteArray, contentType: String, ifNoneMatch: String?) {
+        val request = PutObjectRequest {
+            bucket = this@S3SegmentStorage.bucket
+            this.key = key.toString()
+            this.contentType = contentType
+            body = ByteStream.fromBytes(bytes)
+            this.ifNoneMatch = ifNoneMatch
+        }
+        client.putObject(request)
+    }
+
+    private fun getRequest(key: ObjectKey) = GetObjectRequest {
+        bucket = this@S3SegmentStorage.bucket
+        this.key = key.toString()
+    }
+
+    private inline fun <T> perform(operation: String, key: ObjectKey, action: () -> T): T =
+        try {
+            action()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            throw S3StorageException(operation, key, failure)
+        }
+
+    private val S3Exception.status: HttpStatusCode?
+        get() = (sdkErrorMetadata.protocolResponse as? HttpResponse)?.status
+
+    companion object {
+        private const val DEFAULT_CONTENT_TYPE = "application/octet-stream"
+
+        fun open(
+            config: S3StorageConfig = S3StorageConfig.fromEnvironment(),
+            credentials: CredentialsProvider? = null,
+        ): S3SegmentStorage {
+            val client = S3Client {
+                region = config.region
+                endpointUrl = config.endpoint?.let(Url::parse)
+                forcePathStyle = config.forcePathStyle
+                credentialsProvider = credentials
+            }
+            return S3SegmentStorage(client, config.bucket)
+        }
+    }
+}

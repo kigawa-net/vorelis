@@ -12,6 +12,7 @@ hikari = "6.2.1"
 mariadb = "3.5.11"
 serialization = "1.9.0"
 testcontainers = "2.0.5"
+aws-sdk = "1.5.75"
 
 [libraries]
 exposed-jdbc = { module = "org.jetbrains.exposed:exposed-jdbc", version.ref = "exposed" }
@@ -22,6 +23,8 @@ hikari = { module = "com.zaxxer:HikariCP", version.ref = "hikari" }
 mariadb-jdbc = { module = "org.mariadb.jdbc:mariadb-java-client", version.ref = "mariadb" }
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serialization" }
 testcontainers-mariadb = { module = "org.testcontainers:testcontainers-mariadb", version.ref = "testcontainers" }
+testcontainers-localstack = { module = "org.testcontainers:testcontainers-localstack", version.ref = "testcontainers" }
+aws-sdk-s3 = { module = "aws.sdk.kotlin:s3", version.ref = "aws-sdk" }
 
 jda = { module = "net.dv8tion:JDA", version.ref = "jda" }
 jdave-api = { module = "club.minnced:jdave-api", version.ref = "jdave" }
