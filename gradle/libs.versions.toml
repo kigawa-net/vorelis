@@ -1,0 +1,20 @@
+[versions]
+kotlin = "2.2.21"
+jda = "6.7.0"
+jdave = "0.1.8"
+coroutines = "1.10.2"
+slf4j = "2.0.19"
+junit = "5.13.4"
+
+[libraries]
+jda = { module = "net.dv8tion:JDA", version.ref = "jda" }
+jdave-api = { module = "club.minnced:jdave-api", version.ref = "jdave" }
+jdave-native = { module = "club.minnced:jdave-native-linux-x86-64", version.ref = "jdave" }
+kotlinx-coroutines = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
+slf4j-simple = { module = "org.slf4j:slf4j-simple", version.ref = "slf4j" }
+junit-bom = { module = "org.junit:junit-bom", version.ref = "junit" }
+junit-jupiter = { module = "org.junit.jupiter:junit-jupiter" }
+junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher" }
+
+[plugins]
+kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
