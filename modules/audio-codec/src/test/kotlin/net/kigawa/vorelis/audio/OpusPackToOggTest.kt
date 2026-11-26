@@ -3,6 +3,7 @@ package net.kigawa.vorelis.audio
 import java.nio.file.Files
 import java.nio.file.Path
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 
@@ -11,19 +12,27 @@ class OpusPackToOggTest {
     lateinit var directory: Path
 
     @Test
-    fun `sorts rotated packs and users by time with unsigned ID tie breaking`() {
-        val first = writePack("2/000001.opuspack", taggedPacket(2, 40, 4), taggedPacket(2, 0, 1))
-        val second = writePack("2/000002.opuspack", taggedPacket(2, 80, 5))
-        val other = writePack("18446744073709551615/000001.opuspack", taggedPacket(-1, 20, 3))
-        val last = writePack("1/000001.opuspack", taggedPacket(1, 20, 2))
+    fun `sorts one user's rotated packs and retains the start time separately`() {
+        val first = writePack("2/000001.opuspack", taggedPacket(2, 540, 2), taggedPacket(2, 500, 1))
+        val second = writePack("2/000002.opuspack", taggedPacket(2, 580, 3))
         val output = directory.resolve("out.ogg")
 
-        val result = OpusPackToOgg.convert(listOf(second, other, first, last), output)
+        val result = OpusPackToOgg.convert(listOf(second, first), output)
 
-        assertEquals(OpusPackToOgg.Result(5, 0, 0), result)
+        assertEquals(OpusPackToOgg.Result(3, 0, 0, 500), result)
         val audio = readOggPages(Files.readAllBytes(output)).drop(2)
-        assertEquals(listOf(1, 2, 3, 4, 5), audio.map { it.payload[1].toInt() })
-        assertEquals(listOf(960L, 1920L, 2880L, 3840L, 4800L), audio.map { it.granule })
+        assertEquals(listOf(1, 2, 3), audio.map { it.payload[1].toInt() })
+        assertEquals(listOf(960L, 1920L, 2880L), audio.map { it.granule })
+    }
+
+    @Test
+    fun `rejects packets from multiple users`() {
+        val first = writePack("1/input.opuspack", taggedPacket(1, 0, 1))
+        val second = writePack("2/input.opuspack", taggedPacket(2, 20, 2))
+
+        assertThrows(IllegalArgumentException::class.java) {
+            OpusPackToOgg.convert(listOf(first, second), directory.resolve("out.ogg"))
+        }
     }
 
     @Test
@@ -39,11 +48,11 @@ class OpusPackToOggTest {
 
         val result = OpusPackToOgg.convert(listOf(pack), output)
 
-        assertEquals(OpusPackToOgg.Result(2, 1, 1), result)
+        assertEquals(OpusPackToOgg.Result(2, 1, 1, 0), result)
         assertEquals(2, result.skippedRecords)
         val audio = readOggPages(Files.readAllBytes(output)).drop(2)
         assertEquals(listOf(0, 2), audio.map { it.payload[1].toInt() })
-        assertEquals(listOf(960L, 2880L), audio.map { it.granule })
+        assertEquals(listOf(960L, 1920L), audio.map { it.granule })
     }
 
     @Test
@@ -55,7 +64,7 @@ class OpusPackToOggTest {
 
         val result = OpusPackToOgg.convert(listOf(missing, empty, headersOnly), output)
 
-        assertEquals(OpusPackToOgg.Result(0, 0, 0), result)
+        assertEquals(OpusPackToOgg.Result(0, 0, 0, null), result)
         assertEquals(listOf(2, 4), readOggPages(Files.readAllBytes(output)).map { it.flags })
     }
 

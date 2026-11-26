@@ -1,0 +1,136 @@
+package net.kigawa.vorelis.ffmpeg
+
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.concurrent.TimeUnit
+import kotlin.math.PI
+import kotlin.math.cos
+import net.kigawa.vorelis.audio.OpusPackWriter
+import net.kigawa.vorelis.audio.RecordedPacket
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assumptions.assumeTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+
+class FfmpegMixerTest {
+    @TempDir
+    lateinit var directory: Path
+
+    @Test
+    fun `mixes overlapping tones on the session timeline`() {
+        assumeTrue(isAvailable("ffmpeg") && isAvailable("ffprobe"), "ffmpeg and ffprobe are required")
+        val first = writeTonePack(1, 440, 0)
+        val second = writeTonePack(2, 880, 500)
+        val output = directory.resolve("mixed.ogg")
+
+        val result = FfmpegMixer.mix(listOf(listOf(first), listOf(second)), output)
+        assertEquals(FfmpegMixer.Result(2, 100, 72_000, 0, false), result)
+
+        val metadata = runCommand(
+            "ffprobe", "-v", "error", "-select_streams", "a:0",
+            "-show_entries", "stream=codec_name,duration", "-of", "default=noprint_wrappers=1", output.toString(),
+        ).decodeToString().lineSequence().filter { '=' in it }
+            .associate { it.substringBefore('=') to it.substringAfter('=') }
+        assertEquals("opus", metadata["codec_name"])
+        val duration = metadata.getValue("duration").toDouble()
+        assertEquals(1.5, duration, 0.025)
+
+        val bytes = runCommand(
+            "ffmpeg", "-v", "error", "-i", output.toString(), "-f", "f32le",
+            "-acodec", "pcm_f32le", "-ac", "2", "-ar", "48000", "pipe:1",
+        )
+        assertEquals(72_000 * FRAME_BYTES, bytes.size)
+        val pcm = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer()
+        val left = FloatArray(bytes.size / FRAME_BYTES) { pcm.get(it * CHANNELS) }
+        val overlap440 = energy(left, 440, 600)
+        val overlap880 = energy(left, 880, 600)
+        val offFrequency = energy(left, 600, 600)
+        val beforeOverlap = energy(left, 440, 200) / energy(left, 880, 200)
+        val afterOverlap = energy(left, 880, 1100) / energy(left, 440, 1100)
+        println(
+            "codec_name=opus duration=$duration s decodedFrames=${left.size} " +
+                "overlap440/600=${overlap440 / offFrequency} overlap880/600=${overlap880 / offFrequency} " +
+                "before440/880=$beforeOverlap after880/440=$afterOverlap",
+        )
+        assertTrue(overlap440 > 100 * offFrequency && overlap880 > 100 * offFrequency)
+        assertTrue(beforeOverlap > 100 && afterOverlap > 100)
+    }
+
+    private fun writeTonePack(userId: Long, frequency: Int, startMillis: Long): Path {
+        val ogg = directory.resolve("$userId.ogg")
+        runCommand(
+            "ffmpeg", "-v", "error", "-f", "lavfi",
+            "-i", "sine=frequency=$frequency:sample_rate=48000:duration=1",
+            "-c:a", "libopus", "-frame_duration", "20", ogg.toString(),
+        )
+        // Take 50 full packets. The encoder can emit an extra packet for pre-skip/end padding.
+        val payloads = readOggPackets(ogg).drop(2).take(50)
+        assertEquals(50, payloads.size)
+        val pack = directory.resolve("$userId.opuspack")
+        OpusPackWriter(Files.newOutputStream(pack).buffered()).use { writer ->
+            payloads.forEachIndexed { index, payload ->
+                writer.append(RecordedPacket(userId, userId.toInt(), index, index * 960, startMillis + index * 20, 0, payload))
+            }
+        }
+        return pack
+    }
+
+    private fun readOggPackets(path: Path): List<ByteArray> = buildList {
+        val buffer = ByteBuffer.wrap(Files.readAllBytes(path))
+        val packet = ByteArrayOutputStream()
+        while (buffer.hasRemaining()) {
+            val header = ByteArray(27).also { buffer.get(it) }
+            assertEquals("OggS", header.decodeToString(0, 4))
+            assertEquals(packet.size() > 0, header[5].toInt() and 1 != 0)
+            val segments = ByteArray(header[26].toInt() and 0xff).also { buffer.get(it) }
+            for (segment in segments) {
+                val length = segment.toInt() and 0xff
+                packet.write(ByteArray(length).also { buffer.get(it) })
+                if (length < 255) {
+                    add(packet.toByteArray())
+                    packet.reset()
+                }
+            }
+        }
+        assertEquals(0, packet.size())
+    }
+
+    private fun energy(samples: FloatArray, frequency: Int, startMillis: Int): Double {
+        val start = startMillis * (SAMPLE_RATE / 1000)
+        val coefficient = 2 * cos(2 * PI * frequency / SAMPLE_RATE)
+        var previous = 0.0
+        var penultimate = 0.0
+        for (index in start until (start + SAMPLE_RATE / 5)) {
+            val current = samples[index] + coefficient * previous - penultimate
+            penultimate = previous
+            previous = current
+        }
+        return previous * previous + penultimate * penultimate - coefficient * previous * penultimate
+    }
+
+    private fun isAvailable(command: String): Boolean = try {
+        runCommand(command, "-version")
+        true
+    } catch (_: IOException) {
+        false
+    }
+
+    private fun runCommand(vararg command: String): ByteArray {
+        val stdout = directory.resolve("command.stdout")
+        val stderr = directory.resolve("command.stderr")
+        val process = ProcessBuilder(*command).redirectOutput(stdout.toFile()).redirectError(stderr.toFile()).start()
+        try {
+            assertTrue(process.waitFor(30, TimeUnit.SECONDS), "${command.first()} timed out")
+            assertEquals(0, process.exitValue()) { Files.readString(stderr) }
+            return Files.readAllBytes(stdout)
+        } finally {
+            if (process.isAlive) process.destroyForcibly().onExit().join()
+            process.outputStream.close()
+        }
+    }
+}

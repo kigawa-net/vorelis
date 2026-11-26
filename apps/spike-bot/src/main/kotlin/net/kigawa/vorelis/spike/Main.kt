@@ -3,9 +3,9 @@ package net.kigawa.vorelis.spike
 import club.minnced.discord.jdave.ffi.LibDave
 import club.minnced.discord.jdave.interop.JDaveSessionFactory
 import java.nio.file.Files
-import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.util.concurrent.CountDownLatch
+import kotlin.system.exitProcess
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
@@ -24,7 +24,8 @@ import net.dv8tion.jda.api.hooks.ListenerAdapter
 import net.dv8tion.jda.api.requests.GatewayIntent
 import net.dv8tion.jda.api.utils.MemberCachePolicy
 import net.dv8tion.jda.api.utils.cache.CacheFlag
-import net.kigawa.vorelis.audio.OpusPackToOgg
+import net.kigawa.vorelis.ffmpeg.FfmpegMixer
+import net.kigawa.vorelis.ffmpeg.FfmpegUnavailableException
 import org.slf4j.LoggerFactory
 
 private val log = LoggerFactory.getLogger("net.kigawa.vorelis.spike")
@@ -36,10 +37,15 @@ fun main(args: Array<String>) {
     }
     if (args.firstOrNull() == "--mux") {
         require(args.size == 3) { "Usage: --mux <session-dir> <output.ogg>" }
-        val result = OpusPackToOgg.convert(sessionPacks(Path.of(args[1])), Path.of(args[2]))
+        val result = try {
+            FfmpegMixer.mix(sessionPacks(Path.of(args[1])), Path.of(args[2]))
+        } catch (failure: FfmpegUnavailableException) {
+            System.err.println(failure.message)
+            exitProcess(1)
+        }
         println(
-            "records=${result.writtenRecords} skipped=${result.skippedRecords} " +
-                "crcMismatches=${result.crcMismatches} truncated=${result.truncatedRecords}",
+            "users=${result.users} packets=${result.packets} samples=${result.samples} " +
+                "clipped=${result.clipped} silent=${result.silent}",
         )
         return
     }
@@ -70,15 +76,15 @@ fun main(args: Array<String>) {
     }
 }
 
-private fun sessionPacks(directory: Path): List<Path> {
+private fun sessionPacks(directory: Path): List<List<Path>> {
     val users = try {
         Files.list(directory).use { paths -> paths.filter { Files.isDirectory(it) }.sorted().toList() }
-    } catch (_: NoSuchFileException) {
+    } catch (_: java.nio.file.NoSuchFileException) {
         return emptyList()
     }
-    return users.flatMap { user ->
+    return users.map { user ->
         Files.newDirectoryStream(user, "*.opuspack").use { paths -> paths.filter { Files.isRegularFile(it) }.sorted() }
-    }
+    }.filter { it.isNotEmpty() }
 }
 
 private fun requiredId(name: String): String {

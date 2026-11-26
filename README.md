@@ -4,10 +4,11 @@ Preserve every conversation.
 
 Discord のボイスチャンネル会話を録音・保存するセルフホスト型システム。
 現在は **Phase 01（録音エンジン）の実現可能性検証** の段階で、DAVE 音声の受信と
-話者別の Opus パケット保存、保存済みセッションの Ogg Opus 変換を実装している。
+話者別の Opus パケット保存、保存済みセッションの Ogg Opus ミックスを実装している。
 
 - 要件・基本設計: 別途管理（このリポジトリには未収録）
 - 検証結果: [docs/adr/0001-dave-receive-spike.md](docs/adr/0001-dave-receive-spike.md)
+- 音声結合の設計: [docs/adr/0002-audio-mixing.md](docs/adr/0002-audio-mixing.md)
 - 保存形式: [docs/specs/opuspack-v0.md](docs/specs/opuspack-v0.md)
 
 ## 構成
@@ -15,6 +16,7 @@ Discord のボイスチャンネル会話を録音・保存するセルフホス
 ```
 apps/spike-bot/   受信スパイク（JDA + JDAVE）
 modules/audio-codec/  OpusPack の読み書きと Ogg Opus 出力
+modules/audio-ffmpeg/ FFmpeg を使った話者別音声のミックス
 docs/adr/         設計判断の記録
 docs/specs/       保存形式などの仕様
 ```
@@ -24,6 +26,8 @@ docs/specs/       保存形式などの仕様
 - JDK 25（JDAVE が FFM を使うため）
 - Kotlin 2.2 は JVM 24 までのバイトコードしか出力しないため、コンパイルターゲットは 24、
   実行は JDK 25。Gradle の依存解決は Java 25 の variant を選ぶ。
+- `--mux` には `libopus` エンコーダー付きの `ffmpeg` が PATH 上に必要。
+  E2E テストには `ffprobe` も必要。
 
 ## 検証
 
@@ -47,23 +51,27 @@ VC に参加して録音を開始し、`recordings/session-*/<user-id>/000001.op
 Ctrl-C で停止する。Discord への実接続、DAVE のネゴシエーション、実音声のデコードは
 まだ検証していない。
 
-## Ogg Opus への変換
+## Ogg Opus への音声結合
 
 ```bash
 ./gradlew :apps:spike-bot:run --args="--mux recordings/session-xxx out.ogg"
 ```
 
-セッション内の話者別ファイルを読み、経過時刻順（同時刻は符号なしユーザー ID 順）に
-1 本の Ogg Opus に並べる。変換したレコード数、CRC 不一致、切り詰めによるスキップ数を表示する。
+話者ごとの音声を 48 kHz ステレオ PCM にデコードし、各話者の先頭パケットの
+`sessionMillis` に合わせて重ね、1 本の Ogg Opus に書き出す。同時発話は同じ時間に再生される。
+PCM の加算結果が ±1.0 を超えたサンプルはクリップする。
+
+出力には `users`（入力話者数）、`packets`（有効パケット数）、`samples`（ステレオフレーム数）、
+`clipped`（クリップしたチャンネル単位のサンプル数）、`silent`（ミックスが無音か）を表示する。
+有効パケットが 0 件のセッションは 20 ms の無音を出力する。
 
 ## 既知の制約
 
-- Ogg 出力は 20 ms パケット・2 チャネル出力を前提とする。話者別パケットを時系列に
-  **連結** するため、同時発話は混ざらず直列化される（発話の重なり分だけ再生時間が伸びる）。
-  本来の結合は Phase 01 の FFmpeg ミックスで行う。欠損時間は無音を挿入せず granule position に
-  反映するため、再生時刻の扱いはプレーヤーに依存する。
-- `--mux` は変換前に全パケットをメモリへ読み込む。長時間セッションではメモリ消費が大きい
-  （ストリーミング変換は未実装）。
+- 入力は 20 ms の Opus パケットを前提とする。話者ごとの先頭パケット以降は詰めてデコードするため、
+  パケット欠損や無送信区間の後は元の時刻より早く再生される。話者間の時刻合わせは記録した
+  `sessionMillis` に依存する。
+- `--mux` は話者単位のパケットとセッション全体のミックス用 PCM をメモリに保持する。
+  長時間セッションではメモリと一時ディスクの消費が大きく、RIFF WAV のサイズ上限も適用される。
 - 欠損・重複・順序逆転はカウントのみで、OpusPack には欠損レコードを書いていない。
 - 録音は 1 プロセス 1 VC。複数 VC や水平スケーリングは未対応。
 - DAVE 実装は JDAVE のみ。libdave-jvm は未検証。

@@ -27,6 +27,7 @@ sourceSets.configureEach {
 
 dependencies {
     implementation(project(":modules:audio-codec"))
+    implementation(project(":modules:audio-ffmpeg"))
     implementation(libs.jda)
     implementation(libs.jdave.api)
     implementation(libs.kotlinx.coroutines)
