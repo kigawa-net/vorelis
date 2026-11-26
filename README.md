@@ -3,12 +3,13 @@
 Preserve every conversation.
 
 Discord のボイスチャンネル会話を録音・保存するセルフホスト型システム。
-現在は **Phase 01（録音エンジン）の実現可能性検証** の段階で、DAVE 音声の受信と
-話者別の Opus パケット保存、保存済みセッションの Ogg Opus ミックスを実装している。
+Phase 01 では DAVE 音声の受信、話者別の Opus パケット保存、保存済みセッションの Ogg Opus ミックスを実装した。
+Phase 02 の一部として、MariaDB の永続化基盤とジョブキューを実装している。
 
 - 要件・基本設計: 別途管理（このリポジトリには未収録）
 - 検証結果: [docs/adr/0001-dave-receive-spike.md](docs/adr/0001-dave-receive-spike.md)
 - 音声結合の設計: [docs/adr/0002-audio-mixing.md](docs/adr/0002-audio-mixing.md)
+- 永続化とジョブキューの設計: [docs/adr/0003-persistence-and-job-queue.md](docs/adr/0003-persistence-and-job-queue.md)
 - 保存形式: [docs/specs/opuspack-v0.md](docs/specs/opuspack-v0.md)
 
 ## 構成
@@ -17,6 +18,7 @@ Discord のボイスチャンネル会話を録音・保存するセルフホス
 apps/spike-bot/   受信スパイク（JDA + JDAVE）
 modules/audio-codec/  OpusPack の読み書きと Ogg Opus 出力
 modules/audio-ffmpeg/ FFmpeg を使った話者別音声のミックス
+modules/persistence-mariadb/  MariaDB の録音メタデータ永続化とジョブキュー
 docs/adr/         設計判断の記録
 docs/specs/       保存形式などの仕様
 ```
@@ -32,13 +34,28 @@ docs/specs/       保存形式などの仕様
 ## 検証
 
 ```bash
-./gradlew build        # コンパイルとユニットテスト
+export JAVA_HOME=/usr/lib/jvm/java-25-openjdk-amd64
+./gradlew build        # コンパイルとテスト
 ./gradlew :apps:spike-bot:run --args=--check-dave
 # => DAVE native loaded (max protocol version: 1)
 ```
 
 `--check-dave` は Discord に接続せず、libdave のネイティブライブラリのロードと
 プロトコルバージョンの取得だけを行う。
+
+## MariaDB 永続化
+
+`MariaDbPersistence.open()` は `VORELIS_DB_HOST`（既定値 `localhost`）、`VORELIS_DB_PORT`（既定値 `3306`）、
+`VORELIS_DB_NAME`、`VORELIS_DB_USER`、`VORELIS_DB_PASSWORD` を読み込み、起動時に Flyway を実行する。
+接続先の DB を事前に作成し、スキーマ更新権限を持つユーザーを指定する。
+
+MariaDB 統合テストには Docker が必須。Testcontainers が MariaDB 11.8 を起動する。
+Docker が利用できない環境では統合テストをスキップする。
+
+```bash
+docker info
+JAVA_HOME=/usr/lib/jvm/java-25-openjdk-amd64 ./gradlew :modules:persistence-mariadb:test
+```
 
 ## 実接続（未検証）
 

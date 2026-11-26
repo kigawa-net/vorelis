@@ -1,0 +1,330 @@
+package net.kigawa.vorelis.persistence
+
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
+import org.jetbrains.exposed.v1.jdbc.Database
+import org.jetbrains.exposed.v1.jdbc.transactions.TransactionManager
+import org.jetbrains.exposed.v1.jdbc.transactions.transaction
+import org.junit.jupiter.api.AfterAll
+import org.junit.jupiter.api.Assertions.*
+import org.junit.jupiter.api.Assumptions.assumeTrue
+import org.junit.jupiter.api.BeforeAll
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.TestInstance
+import org.testcontainers.DockerClientFactory
+import org.testcontainers.mariadb.MariaDBContainer
+import java.sql.Connection
+import java.sql.DriverManager
+import java.sql.ResultSet
+import java.time.Duration
+import java.time.Instant
+import java.time.LocalDateTime
+import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit.SECONDS
+
+@TestInstance(TestInstance.Lifecycle.PER_CLASS)
+class MariaDbPersistenceTest {
+    private val container = MariaDBContainer("mariadb:11.8").withPassword(UUID.randomUUID().toString())
+    private lateinit var persistence: MariaDbPersistence
+    private val queue get() = persistence.jobs
+
+    private val start = Instant.parse("2026-01-02T03:04:05.678Z")
+    private val lease = Duration.ofMinutes(1)
+    private val userId = ULong.MAX_VALUE
+
+    @BeforeAll
+    fun startMariaDb() {
+        val dockerAvailable = DockerClientFactory.instance().isDockerAvailable
+        if (!dockerAvailable) {
+            assertFalse(dockerCliAvailable(), "Docker CLI can reach the daemon, but Testcontainers cannot")
+        }
+        assumeTrue(dockerAvailable, "Docker unavailable")
+        container.start()
+        assertTrue(tables().isEmpty(), "MariaDB test database should start empty")
+        persistence = MariaDbPersistence.open(
+            DatabaseConfig.fromEnvironment(
+                mapOf(
+                    "VORELIS_DB_HOST" to container.host,
+                    "VORELIS_DB_PORT" to container.getMappedPort(3306).toString(),
+                    "VORELIS_DB_NAME" to container.databaseName,
+                    "VORELIS_DB_USER" to container.username,
+                    "VORELIS_DB_PASSWORD" to container.password,
+                ),
+            ),
+        )
+    }
+
+    @AfterAll
+    fun stopMariaDb() {
+        try {
+            if (::persistence.isInitialized) persistence.close()
+        } finally {
+            container.stop()
+        }
+    }
+
+    @BeforeEach
+    fun clearJobs() {
+        execute("DELETE FROM processing_jobs")
+    }
+
+    @Test
+    fun `migration creates all sixteen InnoDB tables in an empty database`() {
+        val schema = tables()
+        assertEquals(
+            setOf(
+                "guilds", "channels", "recording_policies", "recording_sessions", "recording_participants",
+                "recording_consents", "recording_tracks", "recording_segments", "recording_gaps", "recording_exports",
+                "processing_jobs", "recording_leases", "transcripts", "transcript_segments", "summaries", "audit_logs",
+            ),
+            schema.keys - "flyway_schema_history",
+        )
+        assertTrue(schema.filterKeys { it != "flyway_schema_history" }.values.all { (engine, collation) ->
+            engine == "InnoDB" && collation.startsWith("utf8mb4_")
+        })
+        assertEquals(1L, count("SELECT COUNT(*) FROM flyway_schema_history WHERE version = '1' AND success"))
+    }
+
+    @Test
+    fun `upsert guild and channel then create transition and list session`() {
+        val guild = persistence.guilds.upsert(ULong.MAX_VALUE, "initial guild")
+        val channel = persistence.channels.upsert(guild.id, ULong.MAX_VALUE - 1u, "initial channel")
+        assertEquals(guild.copy(name = "renamed guild"), persistence.guilds.upsert(guild.discordId, "renamed guild"))
+        assertEquals(guild.id, persistence.guilds.findByDiscordId(guild.discordId)!!.id)
+        assertEquals("renamed guild", persistence.guilds.find(guild.id)!!.name)
+        assertEquals(
+            channel.copy(name = "renamed channel"),
+            persistence.channels.upsert(guild.id, channel.discordId, "renamed channel"),
+        )
+        assertEquals(channel.id, persistence.channels.findByDiscordId(channel.discordId)!!.id)
+        assertEquals("renamed channel", persistence.channels.find(channel.id)!!.name)
+
+        val session = persistence.sessions.create(guild.id, channel.id)
+        assertEquals(RecordingStatus.IDLE, session.status)
+        assertNull(session.startedAt)
+        assertTrue(persistence.sessions.transition(session.id, RecordingStatus.IDLE, RecordingStatus.CONNECTING))
+        assertFalse(persistence.sessions.transition(session.id, RecordingStatus.IDLE, RecordingStatus.FAILED))
+        assertTrue(persistence.sessions.transition(session.id, RecordingStatus.CONNECTING, RecordingStatus.RECORDING))
+        assertTrue(persistence.sessions.setStartedAt(session.id, start.plusNanos(123_456)))
+        assertTrue(persistence.sessions.setEndedAt(session.id, start.plusSeconds(2)))
+
+        val saved = persistence.sessions.find(session.id)!!
+        assertEquals(RecordingStatus.RECORDING, saved.status)
+        assertEquals(start, saved.startedAt)
+        assertEquals(start.plusSeconds(2), saved.endedAt)
+        assertEquals(listOf(saved), persistence.sessions.listByGuild(guild.id))
+    }
+
+    @Test
+    fun `rejoin creates a distinct row and track retains its maximum sequence`() {
+        val session = session(202u)
+        val first = persistence.participants.join(session.id, userId, start)
+        assertTrue(persistence.participants.leave(first, start.plusSeconds(1)))
+        assertFalse(persistence.participants.leave(first, start.plusSeconds(2)))
+        val second = persistence.participants.join(session.id, userId, start.plusSeconds(3))
+        assertNotEquals(first, second)
+        assertEquals(2L, count("SELECT COUNT(*) FROM recording_participants"))
+
+        val track = persistence.tracks.upsert(session.id, userId, UInt.MAX_VALUE)
+        assertEquals(UInt.MAX_VALUE, track.ssrc)
+        assertTrue(persistence.tracks.updateLastSequence(track.id, 9))
+        assertFalse(persistence.tracks.updateLastSequence(track.id, 8))
+        assertEquals(track.copy(lastSeqNo = 9), persistence.tracks.upsert(session.id, userId, UInt.MAX_VALUE))
+        persistence.gaps.record(session.id, track.id, 20, 40)
+        assertEquals(1L, count("SELECT COUNT(*) FROM recording_gaps WHERE start_millis = 20 AND end_millis = 40"))
+    }
+
+    @Test
+    fun `duplicate segment registration retains one row and original metadata`() {
+        val session = session(203u)
+        val track = persistence.tracks.upsert(session.id, userId, 7u)
+        val segment = SegmentMetadata(session.id, track.id, 1, "tracks/1.opuspack", 12, 1024, 0, 240)
+
+        val id = persistence.segments.register(segment)
+        assertEquals(id, persistence.segments.register(segment.copy(objectKey = "different", bytes = 5)))
+        assertEquals(1L, count("SELECT COUNT(*) FROM recording_segments"))
+        assertEquals(
+            segment.objectKey to segment.bytes,
+            query("SELECT object_key, bytes FROM recording_segments") {
+                check(it.next())
+                it.getString(1) to it.getLong(2)
+            },
+        )
+    }
+
+    @Test
+    fun `duplicate enqueue preserves original job and compares keys byte for byte`() {
+        val payload = Json.parseToJsonElement("""{"segment":"録音","packets":[1,2]}""")
+        val first = queue.enqueue(JobTypes.UPLOAD_SEGMENT, payload, "Segment")
+        val duplicate = queue.enqueue("NEW_TYPE", JsonPrimitive(false), "Segment", start)
+        assertEquals(payload, first.payload)
+        assertEquals(first, duplicate)
+        assertEquals(1L, count("SELECT COUNT(*) FROM processing_jobs"))
+        assertNotEquals(first.id, enqueue("segment").id)
+        assertNotEquals(first.id, enqueue("Segment ").id)
+    }
+
+    @Test
+    fun `second worker claims the next job before the first worker releases its locks`() {
+        val first = enqueue("first", start)
+        val second = enqueue("second", start.plusSeconds(1))
+        val database = Database.connect(getNewConnection = ::connection)
+        val workerQueue = JobQueue(database)
+        val firstLocked = CountDownLatch(1)
+        val secondFinished = CountDownLatch(1)
+        val workers = Executors.newFixedThreadPool(2)
+
+        try {
+            val a = workers.submit<Job> {
+                transaction(transactionIsolation = Connection.TRANSACTION_READ_COMMITTED, db = database) {
+                    val claimed = workerQueue.claim("worker-a", lease).single()
+                    firstLocked.countDown()
+                    check(secondFinished.await(10, SECONDS)) { "Second claim blocked on the first transaction" }
+                    claimed
+                }
+            }
+            val b = workers.submit<Job> {
+                check(firstLocked.await(10, SECONDS)) { "First worker did not acquire its lock" }
+                try {
+                    queue.claim("worker-b", lease).single()
+                } finally {
+                    secondFinished.countDown()
+                }
+            }
+
+            val claimedB = b.get(15, SECONDS)
+            val claimedA = a.get(15, SECONDS)
+            assertEquals(first.id, claimedA.id)
+            assertEquals(second.id, claimedB.id)
+            assertEquals(1, claimedA.attempts)
+            assertEquals(1, claimedB.attempts)
+            assertTrue(queue.complete(claimedA))
+            assertTrue(queue.complete(claimedB))
+            assertFalse(queue.complete(claimedA))
+            assertEquals(JobStatus.COMPLETED, queue.find(first.id)!!.status)
+        } finally {
+            workers.shutdownNow()
+            try {
+                check(workers.awaitTermination(15, SECONDS))
+            } finally {
+                TransactionManager.closeAndUnregister(database)
+            }
+        }
+    }
+
+    @Test
+    fun `expired lease is reclaimed and an old attempt cannot complete or fail it`() {
+        val job = enqueue("recover")
+        val first = queue.claim("same-owner", lease).single()
+        assertTrue(queue.claim("second-worker", lease).isEmpty())
+        expireLeases()
+        assertFalse(queue.complete(first))
+        val reclaimed = queue.claim("same-owner", lease).single()
+        assertEquals(job.id, reclaimed.id)
+        assertEquals(2, reclaimed.attempts)
+        assertTrue(reclaimed.leaseUntil!! > first.leaseUntil!!.minusSeconds(1))
+        assertFalse(queue.complete(first))
+        assertFalse(queue.fail(first, "stale"))
+        assertTrue(queue.complete(reclaimed))
+    }
+
+    @Test
+    fun `an expired final attempt becomes failed and does not block the next job`() {
+        val exhausted = enqueue("exhausted", start, maxAttempts = 1)
+        val next = enqueue("next", start.plusSeconds(1))
+        assertEquals(exhausted.id, queue.claim("worker-a", lease).single().id)
+        expireLeases()
+
+        assertEquals(next.id, queue.claim("worker-b", lease).single().id)
+        val failed = queue.find(exhausted.id)!!
+        assertEquals(JobStatus.FAILED, failed.status)
+        assertEquals(1, failed.attempts)
+        assertNull(failed.owner)
+        assertNull(failed.leaseUntil)
+    }
+
+    @Test
+    fun `fail backs off exponentially and marks final attempt failed`() {
+        val job = enqueue("retry", maxAttempts = 3)
+        for (seconds in listOf(5L, 10L)) {
+            val claim = queue.claim("worker", lease).single()
+            val before = databaseNow()
+            assertTrue(queue.fail(claim, "retry"))
+            val after = databaseNow()
+            val pending = queue.find(job.id)!!
+            assertEquals(JobStatus.PENDING, pending.status)
+            assertEquals("retry", pending.lastError)
+            assertNull(pending.owner)
+            assertNull(pending.leaseUntil)
+            assertTrue(pending.runAt in before.plusSeconds(seconds)..after.plusSeconds(seconds))
+            assertTrue(queue.claim("worker", lease).isEmpty())
+            execute("UPDATE processing_jobs SET run_at = UTC_TIMESTAMP(3)")
+        }
+
+        val last = queue.claim("worker", lease).single()
+        assertEquals(3, last.attempts)
+        assertTrue(queue.fail(last, "permanent"))
+        val failed = queue.find(job.id)!!
+        assertEquals(JobStatus.FAILED, failed.status)
+        assertEquals("permanent", failed.lastError)
+        assertNull(failed.leaseUntil)
+        assertTrue(queue.claim("worker", lease).isEmpty())
+    }
+
+    private fun session(discordId: ULong): RecordingSession {
+        val guild = persistence.guilds.upsert(discordId, "Guild")
+        val channel = persistence.channels.upsert(guild.id, discordId + 1000u, "Channel")
+        return persistence.sessions.create(guild.id, channel.id)
+    }
+
+    private fun enqueue(key: String, runAt: Instant? = null, maxAttempts: Int = 5) =
+        queue.enqueue(JobTypes.FINALIZE_RECORDING, JsonPrimitive("test"), key, runAt, maxAttempts)
+
+    private fun expireLeases() {
+        execute("UPDATE processing_jobs SET lease_until = UTC_TIMESTAMP(3) - INTERVAL 1 SECOND WHERE status = 'RUNNING'")
+    }
+
+    private fun tables(): Map<String, Pair<String, String>> = query(
+        "SELECT TABLE_NAME, ENGINE, TABLE_COLLATION FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE()",
+    ) { rows ->
+        buildMap {
+            while (rows.next()) put(rows.getString(1), rows.getString(2) to rows.getString(3))
+        }
+    }
+
+    private fun databaseNow(): Instant = query("SELECT UTC_TIMESTAMP(3)") {
+        check(it.next())
+        it.getObject(1, LocalDateTime::class.java).toUtcInstant()
+    }
+
+    private fun count(sql: String): Long = query(sql) {
+        check(it.next())
+        it.getLong(1)
+    }
+
+    private fun <T> query(sql: String, read: (ResultSet) -> T): T = connection().use { connection ->
+        connection.createStatement().use { statement -> statement.executeQuery(sql).use(read) }
+    }
+
+    private fun execute(sql: String) {
+        connection().use { connection -> connection.createStatement().use { it.executeUpdate(sql) } }
+    }
+
+    private fun connection(): Connection =
+        DriverManager.getConnection(container.jdbcUrl, container.username, container.password)
+
+    private fun dockerCliAvailable(): Boolean {
+        val process = try {
+            ProcessBuilder("docker", "info").redirectOutput(ProcessBuilder.Redirect.DISCARD)
+                .redirectError(ProcessBuilder.Redirect.DISCARD).start()
+        } catch (_: java.io.IOException) {
+            return false
+        }
+        if (process.waitFor(5, SECONDS)) return process.exitValue() == 0
+        process.destroyForcibly()
+        return false
+    }
+}

@@ -1,0 +1,182 @@
+package net.kigawa.vorelis.persistence
+
+import org.jetbrains.exposed.v1.core.ResultRow
+import org.jetbrains.exposed.v1.core.SortOrder
+import org.jetbrains.exposed.v1.core.and
+import org.jetbrains.exposed.v1.core.eq
+import org.jetbrains.exposed.v1.core.isNull
+import org.jetbrains.exposed.v1.core.less
+import org.jetbrains.exposed.v1.core.or
+import org.jetbrains.exposed.v1.jdbc.Database
+import org.jetbrains.exposed.v1.jdbc.insert
+import org.jetbrains.exposed.v1.jdbc.select
+import org.jetbrains.exposed.v1.jdbc.selectAll
+import org.jetbrains.exposed.v1.jdbc.transactions.transaction
+import org.jetbrains.exposed.v1.jdbc.update
+import org.jetbrains.exposed.v1.jdbc.upsert
+import java.time.Instant
+import java.time.LocalDateTime
+import java.time.ZoneOffset
+import java.time.temporal.ChronoUnit
+import java.util.UUID
+
+enum class RecordingStatus {
+    IDLE, CONNECTING, RECORDING, RECONNECTING, FINALIZING, PROCESSING, COMPLETED, FAILED
+}
+
+data class RecordingSession(
+    val id: UUID,
+    val guildId: UUID,
+    val channelId: UUID,
+    val status: RecordingStatus,
+    val createdAt: Instant,
+    val startedAt: Instant?,
+    val endedAt: Instant?,
+)
+
+class RecordingSessionRepository internal constructor(private val database: Database) {
+    fun create(guildId: UUID, channelId: UUID): RecordingSession = transaction(database) {
+        val sessionId = UUID.randomUUID()
+        Sessions.insert {
+            it[id] = sessionId
+            it[Sessions.guildId] = guildId
+            it[Sessions.channelId] = channelId
+            it[status] = RecordingStatus.IDLE
+        }
+        Sessions.selectAll().where { Sessions.id eq sessionId }.single().toSession()
+    }
+
+    fun find(id: UUID): RecordingSession? = transaction(database) {
+        Sessions.selectAll().where { Sessions.id eq id }.singleOrNull()?.toSession()
+    }
+
+    fun listByGuild(guildId: UUID, limit: Int = 100, offset: Long = 0): List<RecordingSession> =
+        transaction(database) {
+            Sessions.selectAll().where { Sessions.guildId eq guildId }
+                .orderBy(Sessions.startedAt to SortOrder.DESC, Sessions.id to SortOrder.DESC)
+                .limit(limit).offset(offset).map { it.toSession() }
+        }
+
+    fun transition(id: UUID, expected: RecordingStatus, next: RecordingStatus): Boolean = transaction(database) {
+        Sessions.update({ (Sessions.id eq id) and (Sessions.status eq expected) }) {
+            it[status] = next
+        } == 1
+    }
+
+    fun setStartedAt(id: UUID, time: Instant): Boolean = transaction(database) {
+        Sessions.update({ Sessions.id eq id }) { it[startedAt] = time.toUtcDateTime() } == 1
+    }
+
+    fun setEndedAt(id: UUID, time: Instant): Boolean = transaction(database) {
+        Sessions.update({ Sessions.id eq id }) { it[endedAt] = time.toUtcDateTime() } == 1
+    }
+
+    private fun ResultRow.toSession() = RecordingSession(
+        this[Sessions.id], this[Sessions.guildId], this[Sessions.channelId], this[Sessions.status],
+        this[Sessions.createdAt].toUtcInstant(), this[Sessions.startedAt]?.toUtcInstant(),
+        this[Sessions.endedAt]?.toUtcInstant(),
+    )
+}
+
+class ParticipantRepository internal constructor(private val database: Database) {
+    fun join(sessionId: UUID, userId: ULong, joinedAt: Instant): UUID = transaction(database) {
+        val participantId = UUID.randomUUID()
+        Participants.insert {
+            it[id] = participantId
+            it[Participants.sessionId] = sessionId
+            it[Participants.userId] = userId
+            it[Participants.joinedAt] = joinedAt.toUtcDateTime()
+        }
+        participantId
+    }
+
+    fun leave(participantId: UUID, leftAt: Instant): Boolean = transaction(database) {
+        Participants.update({ (Participants.id eq participantId) and Participants.leftAt.isNull() }) {
+            it[Participants.leftAt] = leftAt.toUtcDateTime()
+        } == 1
+    }
+}
+
+data class RecordingTrack(
+    val id: UUID,
+    val sessionId: UUID,
+    val userId: ULong,
+    val ssrc: UInt,
+    val lastSeqNo: Long?,
+)
+
+class TrackRepository internal constructor(private val database: Database) {
+    fun upsert(sessionId: UUID, userId: ULong, ssrc: UInt): RecordingTrack = transaction(database) {
+        Tracks.upsert(onUpdate = { it[Tracks.id] = Tracks.id }) {
+            it[id] = UUID.randomUUID()
+            it[Tracks.sessionId] = sessionId
+            it[Tracks.userId] = userId
+            it[Tracks.ssrc] = ssrc
+        }
+        Tracks.selectAll().where {
+            (Tracks.sessionId eq sessionId) and (Tracks.userId eq userId) and (Tracks.ssrc eq ssrc)
+        }.single().let {
+            RecordingTrack(it[Tracks.id], it[Tracks.sessionId], it[Tracks.userId], it[Tracks.ssrc], it[Tracks.lastSeqNo])
+        }
+    }
+
+    fun updateLastSequence(trackId: UUID, seqNo: Long): Boolean = transaction(database) {
+        require(seqNo >= 0) { "Sequence number must be nonnegative" }
+        Tracks.update({
+            (Tracks.id eq trackId) and (Tracks.lastSeqNo.isNull() or (Tracks.lastSeqNo less seqNo))
+        }) {
+            it[lastSeqNo] = seqNo
+        } == 1
+    }
+}
+
+data class SegmentMetadata(
+    val sessionId: UUID,
+    val trackId: UUID,
+    val seqNo: Long,
+    val objectKey: String,
+    val packetCount: Long,
+    val bytes: Long,
+    val startMillis: Long,
+    val endMillis: Long,
+)
+
+class SegmentRepository internal constructor(private val database: Database) {
+    /** Returns the existing ID on retry and preserves the original metadata. */
+    fun register(segment: SegmentMetadata): UUID = transaction(database) {
+        Segments.upsert(onUpdate = { it[Segments.id] = Segments.id }) {
+            it[id] = UUID.randomUUID()
+            it[sessionId] = segment.sessionId
+            it[trackId] = segment.trackId
+            it[seqNo] = segment.seqNo
+            it[objectKey] = segment.objectKey
+            it[packetCount] = segment.packetCount
+            it[bytes] = segment.bytes
+            it[startMillis] = segment.startMillis
+            it[endMillis] = segment.endMillis
+        }
+        Segments.select(Segments.id).where {
+            (Segments.sessionId eq segment.sessionId) and (Segments.trackId eq segment.trackId) and
+                (Segments.seqNo eq segment.seqNo)
+        }.single()[Segments.id]
+    }
+}
+
+class GapRepository internal constructor(private val database: Database) {
+    fun record(sessionId: UUID, trackId: UUID, startMillis: Long, endMillis: Long): UUID = transaction(database) {
+        val gapId = UUID.randomUUID()
+        Gaps.insert {
+            it[id] = gapId
+            it[Gaps.sessionId] = sessionId
+            it[Gaps.trackId] = trackId
+            it[Gaps.startMillis] = startMillis
+            it[Gaps.endMillis] = endMillis
+        }
+        gapId
+    }
+}
+
+internal fun Instant.toUtcDateTime(): LocalDateTime =
+    LocalDateTime.ofInstant(truncatedTo(ChronoUnit.MILLIS), ZoneOffset.UTC)
+
+internal fun LocalDateTime.toUtcInstant(): Instant = toInstant(ZoneOffset.UTC)

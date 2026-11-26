@@ -1,0 +1,80 @@
+package net.kigawa.vorelis.persistence
+
+import org.jetbrains.exposed.v1.core.CustomFunction
+import org.jetbrains.exposed.v1.core.Table
+import org.jetbrains.exposed.v1.core.intLiteral
+import org.jetbrains.exposed.v1.core.java.javaUUID
+import org.jetbrains.exposed.v1.javatime.JavaLocalDateTimeColumnType
+import org.jetbrains.exposed.v1.javatime.datetime
+
+internal abstract class UuidTable(name: String) : Table(name) {
+    val id = javaUUID("id")
+    override val primaryKey = PrimaryKey(id)
+}
+
+internal object Guilds : UuidTable("guilds") {
+    val discordId = ulong("discord_id")
+    val nameValue = varchar("name", 255)
+}
+
+internal object Channels : UuidTable("channels") {
+    val guildId = reference("guild_id", Guilds.id)
+    val discordId = ulong("discord_id")
+    val nameValue = varchar("name", 255)
+}
+
+internal object Sessions : UuidTable("recording_sessions") {
+    val guildId = reference("guild_id", Guilds.id)
+    val channelId = reference("channel_id", Channels.id)
+    val status = enumerationByName<RecordingStatus>("status", 16)
+    val createdAt = datetime("created_at").databaseGenerated()
+    val startedAt = datetime("started_at").nullable()
+    val endedAt = datetime("ended_at").nullable()
+}
+
+internal object Participants : UuidTable("recording_participants") {
+    val sessionId = reference("session_id", Sessions.id)
+    val userId = ulong("user_id")
+    val joinedAt = datetime("joined_at")
+    val leftAt = datetime("left_at").nullable()
+}
+
+internal object Tracks : UuidTable("recording_tracks") {
+    val sessionId = reference("session_id", Sessions.id)
+    val userId = ulong("user_id")
+    val ssrc = uinteger("ssrc")
+    val lastSeqNo = long("last_seq_no").nullable()
+}
+
+internal object Segments : UuidTable("recording_segments") {
+    val sessionId = reference("session_id", Sessions.id)
+    val trackId = reference("track_id", Tracks.id)
+    val seqNo = long("seq_no")
+    val objectKey = varchar("object_key", 1024)
+    val packetCount = long("packet_count")
+    val bytes = long("bytes")
+    val startMillis = long("start_millis")
+    val endMillis = long("end_millis")
+}
+
+internal object Gaps : UuidTable("recording_gaps") {
+    val sessionId = reference("session_id", Sessions.id)
+    val trackId = reference("track_id", Tracks.id)
+    val startMillis = long("start_millis")
+    val endMillis = long("end_millis")
+}
+
+internal object Jobs : UuidTable("processing_jobs") {
+    val type = varchar("type", 64)
+    val payload = text("payload")
+    val idempotencyKey = binary("idempotency_key", 512)
+    val status = enumerationByName<JobStatus>("status", 16)
+    val runAt = datetime("run_at")
+    val owner = varchar("owner", 255).nullable()
+    val leaseUntil = datetime("lease_until").nullable()
+    val attempts = integer("attempts")
+    val maxAttempts = integer("max_attempts")
+    val lastError = text("last_error").nullable()
+}
+
+internal val utcNow = CustomFunction("UTC_TIMESTAMP", JavaLocalDateTimeColumnType(), intLiteral(3))
