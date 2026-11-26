@@ -1,0 +1,88 @@
+package net.kigawa.vorelis.api
+
+import kotlinx.serialization.Serializable
+import net.kigawa.vorelis.persistence.Channel
+import net.kigawa.vorelis.persistence.RecordingExport
+import net.kigawa.vorelis.persistence.RecordingParticipant
+import net.kigawa.vorelis.persistence.RecordingSession
+import net.kigawa.vorelis.persistence.RecordingStatus
+import net.kigawa.vorelis.persistence.RecordingTrack
+
+@Serializable
+internal data class HealthResponse(val status: String)
+
+@Serializable
+internal data class ErrorResponse(val error: ErrorDetails)
+
+@Serializable
+internal data class ErrorDetails(val code: String, val message: String)
+
+@Serializable
+internal data class MeResponse(val userId: String, val guildIds: Set<String>)
+
+@Serializable
+internal data class RecordingSummary(
+    val id: String,
+    val channelId: String,
+    val status: RecordingStatus,
+    val startedAt: String?,
+    val endedAt: String?,
+    val participantCount: Long,
+) {
+    constructor(session: RecordingSession, participantCount: Long) : this(
+        session.id.toString(), session.channelId.toString(), session.status,
+        session.startedAt?.toString(), session.endedAt?.toString(), participantCount,
+    )
+}
+
+@Serializable
+internal data class RecordingDetail(
+    val id: String,
+    val channel: ChannelResponse,
+    val status: RecordingStatus,
+    val startedAt: String?,
+    val endedAt: String?,
+    val participants: List<ParticipantResponse>,
+    val tracks: List<TrackResponse>,
+    val segmentCount: Long,
+    val exports: List<ExportResponse>,
+)
+
+@Serializable
+internal data class ChannelResponse(val id: String, val discordId: String, val name: String) {
+    constructor(channel: Channel) : this(channel.id.toString(), channel.discordId.toString(), channel.name)
+}
+
+@Serializable
+internal data class ParticipantResponse(
+    val id: String,
+    val userId: String,
+    val joinedAt: String,
+    val leftAt: String?,
+) {
+    constructor(participant: RecordingParticipant) : this(
+        participant.id.toString(), participant.userId.toString(),
+        participant.joinedAt.toString(), participant.leftAt?.toString(),
+    )
+}
+
+@Serializable
+internal data class TrackResponse(val id: String, val userId: String, val ssrc: UInt, val lastSeqNo: Long?) {
+    constructor(track: RecordingTrack) : this(track.id.toString(), track.userId.toString(), track.ssrc, track.lastSeqNo)
+}
+
+@Serializable
+internal data class ExportResponse(
+    val id: String,
+    val trackId: String?,
+    val format: String,
+    val bytes: Long,
+    val createdAt: String,
+) {
+    constructor(export: RecordingExport) : this(
+        export.id.toString(), export.trackId?.toString(), export.format, export.bytes, export.createdAt.toString(),
+    )
+}
+
+@Serializable
+internal data class DownloadResponse(val url: String, val expiresInSeconds: Long)

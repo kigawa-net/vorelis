@@ -1,0 +1,40 @@
+package net.kigawa.vorelis.api
+
+import net.kigawa.vorelis.persistence.Channel
+import net.kigawa.vorelis.persistence.Guild
+import net.kigawa.vorelis.persistence.MariaDbPersistence
+import net.kigawa.vorelis.persistence.RecordingExport
+import net.kigawa.vorelis.persistence.RecordingParticipant
+import net.kigawa.vorelis.persistence.RecordingSession
+import net.kigawa.vorelis.persistence.RecordingTrack
+import java.util.UUID
+
+internal interface RecordingReads {
+    fun guildsByDiscordIds(ids: Set<ULong>): List<Guild>
+    fun guild(id: UUID): Guild?
+    fun channels(guildId: UUID): List<Channel>
+    fun recordings(guildId: UUID, limit: Int, offset: Long): List<RecordingSession>
+    fun recording(id: UUID): RecordingSession?
+    fun channel(id: UUID): Channel?
+    fun participantCounts(sessionIds: List<UUID>): Map<UUID, Long>
+    fun participants(sessionId: UUID): List<RecordingParticipant>
+    fun tracks(sessionId: UUID): List<RecordingTrack>
+    fun segmentCount(sessionId: UUID): Long
+    fun exports(sessionId: UUID): List<RecordingExport>
+    fun export(sessionId: UUID, exportId: UUID): RecordingExport?
+}
+
+internal class MariaDbRecordingReads(private val db: MariaDbPersistence) : RecordingReads {
+    override fun guildsByDiscordIds(ids: Set<ULong>) = db.guilds.listByDiscordIds(ids)
+    override fun guild(id: UUID) = db.guilds.find(id)
+    override fun channels(guildId: UUID) = db.channels.listByGuild(guildId)
+    override fun recordings(guildId: UUID, limit: Int, offset: Long) = db.sessions.listByGuild(guildId, limit, offset)
+    override fun recording(id: UUID) = db.sessions.find(id)
+    override fun channel(id: UUID) = db.channels.find(id)
+    override fun participantCounts(sessionIds: List<UUID>) = db.participants.countUsersBySession(sessionIds)
+    override fun participants(sessionId: UUID) = db.participants.listBySession(sessionId)
+    override fun tracks(sessionId: UUID) = db.tracks.listBySession(sessionId)
+    override fun segmentCount(sessionId: UUID) = db.segments.countBySession(sessionId)
+    override fun exports(sessionId: UUID) = db.exports.listBySession(sessionId)
+    override fun export(sessionId: UUID, exportId: UUID) = db.exports.findBySession(sessionId, exportId)
+}

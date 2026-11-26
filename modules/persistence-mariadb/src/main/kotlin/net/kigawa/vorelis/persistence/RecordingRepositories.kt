@@ -3,7 +3,9 @@ package net.kigawa.vorelis.persistence
 import org.jetbrains.exposed.v1.core.ResultRow
 import org.jetbrains.exposed.v1.core.SortOrder
 import org.jetbrains.exposed.v1.core.and
+import org.jetbrains.exposed.v1.core.countDistinct
 import org.jetbrains.exposed.v1.core.eq
+import org.jetbrains.exposed.v1.core.inList
 import org.jetbrains.exposed.v1.core.isNull
 import org.jetbrains.exposed.v1.core.innerJoin
 import org.jetbrains.exposed.v1.core.less
@@ -79,7 +81,28 @@ class RecordingSessionRepository internal constructor(private val database: Data
     )
 }
 
+data class RecordingParticipant(val id: UUID, val userId: ULong, val joinedAt: Instant, val leftAt: Instant?)
+
 class ParticipantRepository internal constructor(private val database: Database) {
+    fun listBySession(sessionId: UUID): List<RecordingParticipant> = transaction(database) {
+        Participants.selectAll().where { Participants.sessionId eq sessionId }
+            .orderBy(Participants.joinedAt to SortOrder.ASC, Participants.id to SortOrder.ASC)
+            .map {
+                RecordingParticipant(
+                    it[Participants.id], it[Participants.userId], it[Participants.joinedAt].toUtcInstant(),
+                    it[Participants.leftAt]?.toUtcInstant(),
+                )
+            }
+    }
+
+    fun countUsersBySession(sessionIds: List<UUID>): Map<UUID, Long> = transaction(database) {
+        val userCount = Participants.userId.countDistinct()
+        Participants.select(Participants.sessionId, userCount)
+            .where { Participants.sessionId inList sessionIds }
+            .groupBy(Participants.sessionId)
+            .associate { it[Participants.sessionId] to it[userCount] }
+    }
+
     fun join(sessionId: UUID, userId: ULong, joinedAt: Instant): UUID = transaction(database) {
         val participantId = UUID.randomUUID()
         Participants.insert {
@@ -107,6 +130,11 @@ data class RecordingTrack(
 )
 
 class TrackRepository internal constructor(private val database: Database) {
+    fun listBySession(sessionId: UUID): List<RecordingTrack> = transaction(database) {
+        Tracks.selectAll().where { Tracks.sessionId eq sessionId }
+            .orderBy(Tracks.id to SortOrder.ASC).map { it.toTrack() }
+    }
+
     fun upsert(sessionId: UUID, userId: ULong, ssrc: UInt): RecordingTrack = transaction(database) {
         Tracks.upsert(onUpdate = { it[Tracks.id] = Tracks.id }) {
             it[id] = UUID.randomUUID()
@@ -159,6 +187,10 @@ data class StoredSegment(
 )
 
 class SegmentRepository internal constructor(private val database: Database) {
+    fun countBySession(sessionId: UUID): Long = transaction(database) {
+        Segments.selectAll().where { Segments.sessionId eq sessionId }.count()
+    }
+
     fun listBySession(sessionId: UUID): List<StoredSegment> = transaction(database) {
         Segments.innerJoin(Tracks, { Segments.trackId }, { Tracks.id })
             .select(Tracks.userId, Segments.seqNo, Segments.objectKey, Segments.bytes,

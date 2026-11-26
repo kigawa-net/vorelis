@@ -17,11 +17,13 @@ Phase 02 では MariaDB の永続化基盤とジョブキュー、音声セグ�
 ## 構成
 
 ```
+apps/api/         Guild 単位で録音を閲覧する管理 API（Ktor）
 apps/bot/         指定した VC を録音し、転送と確定のジョブを投入
 apps/spike-bot/   受信スパイク（JDA + JDAVE）
 apps/worker/      セグメント転送、録音の確定、ミックスのジョブを処理
 modules/audio-codec/  OpusPack の読み書きと Ogg Opus 出力
 modules/audio-ffmpeg/ FFmpeg を使った話者別音声のミックス
+modules/authentication/ Discord OAuth2 と署名付きセッション
 modules/persistence-mariadb/  MariaDB の録音メタデータ永続化とジョブキュー
 modules/storage-api/    ローカルと S3 が共有する ObjectKey
 modules/storage-local/  再起動から復旧できる音声セグメントの一時保存
@@ -210,3 +212,46 @@ PCM の加算結果が ±1.0 を超えたサンプルはクリップする。
 - 欠損・重複・順序逆転はカウントのみで、OpusPack には欠損レコードを書いていない。
 - 録音は 1 プロセス 1 VC。複数 VC や水平スケーリングは未対応。
 - DAVE 実装は JDAVE のみ。libdave-jvm は未検証。
+
+## 管理 API（Phase 04）
+
+MariaDB とエクスポート用の S3 バケットを用意し、環境変数を設定して Ktor API を起動する。
+Discord アプリのリダイレクト URI には
+`<VORELIS_PUBLIC_BASE_URL>/api/v1/auth/discord/callback` を登録する。
+
+```bash
+JAVA_HOME=/usr/lib/jvm/java-25-openjdk-amd64 ./gradlew :apps:api:run
+curl -i http://localhost:8080/healthz
+```
+
+| 環境変数 | 説明 |
+| --- | --- |
+| `VORELIS_API_PORT` | 待ち受けポート。既定は `8080` |
+| `VORELIS_PUBLIC_BASE_URL` | 必須。例 `https://api.example.com`。公開オリジンを指定 |
+| `VORELIS_API_SECURE_COOKIES` | 任意。既定は公開 URL が HTTPS なら `true`、HTTP なら `false` |
+| `VORELIS_DISCORD_CLIENT_ID`, `VORELIS_DISCORD_CLIENT_SECRET` | 必須。Discord OAuth2 アプリの資格情報 |
+| `VORELIS_SESSION_SECRET` | 必須。UTF-8 で 32 バイト以上のランダムな秘密値。複数インスタンスで同じ値を使用 |
+| `VORELIS_DB_NAME`, `VORELIS_DB_USER`, `VORELIS_DB_PASSWORD` | 必須。MariaDB 接続情報 |
+| `VORELIS_DB_HOST`, `VORELIS_DB_PORT` | 既定は `localhost`、`3306` |
+| `VORELIS_S3_BUCKET` | 必須。エクスポートが保存される既存のバケット |
+| `VORELIS_S3_REGION` または `AWS_REGION` | いずれか必須。S3 リージョン |
+| `VORELIS_S3_ENDPOINT` | 任意。S3 互換サービスの URL。ダウンロードするクライアントから到達可能な URL を指定 |
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` | AWS SDK の既定の認証チェーンを使用。環境変数で渡す場合は必要な値を設定 |
+
+`GET /api/v1/auth/discord/login?redirect=/` で Discord ログインを開始する。
+`redirect` は公開オリジン内のルート相対 URL で、既定は `/`。ログイン後に発行される
+Cookie、または同じセッショントークンを入れた `Authorization: Bearer` で読み取り API を呼び出す。
+ブラウザからは `POST /api/v1/auth/logout` で Cookie を削除する。
+
+| GET | 取得内容 |
+| --- | --- |
+| `/healthz` | プロセスの稼働状況（認証不要） |
+| `/api/v1/me` | Discord の `userId` と登録済み所属 Guild の `guildIds`（DB UUID） |
+| `/api/v1/recordings?guildId=...&limit=...&offset=...` | 録音一覧。limit は 1–100（既定 100）、offset は 0 以上（既定 0） |
+| `/api/v1/recordings/{id}` | 録音メタデータ、参加者、トラック、セグメント数、エクスポート |
+| `/api/v1/recordings/{id}/exports/{exportId}/download` | 5 分間有効な署名付き URL（JSON の `url`） |
+| `/api/v1/guilds/{guildId}/channels` | DB に登録されている Guild のチャンネル |
+
+API テストは Discord のフェイクと Ktor MockEngine を使用する。統合テストには Docker と
+MariaDB 11.8、LocalStack 4.9.2 のイメージが必要。
+[認証と認可の設計](docs/adr/0008-api-auth-and-authorization.md)

@@ -1,0 +1,154 @@
+package net.kigawa.vorelis.api
+
+import aws.sdk.kotlin.services.s3.S3Client
+import aws.sdk.kotlin.services.s3.model.CreateBucketRequest
+import aws.sdk.kotlin.runtime.auth.credentials.StaticCredentialsProvider
+import aws.smithy.kotlin.runtime.net.url.Url as AwsUrl
+import io.ktor.client.request.get
+import io.ktor.client.request.header
+import io.ktor.client.request.parameter
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.Url
+import io.ktor.server.testing.testApplication
+import kotlinx.coroutines.runBlocking
+import net.kigawa.vorelis.auth.DiscordAuthorization
+import net.kigawa.vorelis.auth.SessionTokens
+import net.kigawa.vorelis.persistence.DatabaseConfig
+import net.kigawa.vorelis.persistence.MariaDbPersistence
+import net.kigawa.vorelis.persistence.SegmentMetadata
+import net.kigawa.vorelis.storage.api.ExportKey
+import net.kigawa.vorelis.storage.api.ObjectKey
+import net.kigawa.vorelis.storage.s3.S3SegmentStorage
+import net.kigawa.vorelis.storage.s3.S3StorageConfig
+import org.junit.jupiter.api.Assertions.assertArrayEquals
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Test
+import org.testcontainers.localstack.LocalStackContainer
+import org.testcontainers.mariadb.MariaDBContainer
+import java.net.URI
+import java.net.http.HttpClient
+import java.net.http.HttpRequest
+import java.net.http.HttpResponse
+import java.time.Duration
+import java.time.Instant
+import java.util.UUID
+
+class ApiIntegrationTest {
+    @Test
+    fun `MariaDB isolates guilds and a LocalStack presigned URL downloads the export`() {
+        MariaDBContainer("mariadb:11.8").withPassword(UUID.randomUUID().toString()).use { mariaDb ->
+            mariaDb.start()
+            LocalStackContainer("localstack/localstack:4.9.2").withServices("s3").use { localStack ->
+                localStack.start()
+                val database = DatabaseConfig(
+                    mariaDb.host, mariaDb.getMappedPort(3306), mariaDb.databaseName, mariaDb.username, mariaDb.password,
+                )
+                val s3 = S3StorageConfig("vorelis-api-exports", "us-east-1", localStack.endpoint.toString())
+                verifyApi(database, s3)
+            }
+        }
+    }
+
+    private fun verifyApi(database: DatabaseConfig, s3: S3StorageConfig) {
+        val credentials = StaticCredentialsProvider {
+            accessKeyId = "test"
+            secretAccessKey = "test"
+        }
+        S3Client {
+            region = s3.region
+            endpointUrl = AwsUrl.parse(checkNotNull(s3.endpoint))
+            forcePathStyle = s3.forcePathStyle
+            credentialsProvider = credentials
+        }.use { client ->
+            runBlocking { client.createBucket(CreateBucketRequest { bucket = s3.bucket }) }
+        }
+        MariaDbPersistence.open(database).use { db ->
+            S3SegmentStorage.open(s3, credentials).use { storage ->
+                exerciseRoutes(db, storage)
+            }
+        }
+    }
+
+    private fun exerciseRoutes(db: MariaDbPersistence, storage: S3SegmentStorage) {
+        val a = db.guilds.upsert(101u, "Guild A")
+        val b = db.guilds.upsert(102u, "Guild B")
+        val channelA = db.channels.upsert(a.id, 201u, "voice-a")
+        val channelB = db.channels.upsert(b.id, 202u, "voice-b")
+        val recordingA = db.sessions.create(a.id, channelA.id)
+        val recordingB = db.sessions.create(b.id, channelB.id)
+        val start = Instant.parse("2026-01-01T00:00:00Z")
+        val firstVisit = db.participants.join(recordingA.id, 42u, start)
+        db.participants.leave(firstVisit, start.plusSeconds(1))
+        db.participants.join(recordingA.id, 42u, start.plusSeconds(2))
+        val track = db.tracks.upsert(recordingA.id, 42u, 123u)
+        val segment = ObjectKey(a.discordId, channelA.discordId, recordingA.id, 42u, 1)
+        db.segments.register(SegmentMetadata(recordingA.id, track.id, 1, segment.toString(), 1, 10, 0, 20))
+
+        val keyA = ExportKey(a.discordId, channelA.discordId, recordingA.id, "mix.ogg")
+        val keyB = ExportKey(b.discordId, channelB.discordId, recordingB.id, "mix.ogg")
+        val expectedBytes = byteArrayOf(6, 7, 8, 9)
+        runBlocking { storage.put(keyA, expectedBytes) }
+        val exportA = db.exports.register(recordingA.id, "ogg", keyA.toString(), expectedBytes.size.toLong())
+        val exportB = db.exports.register(recordingB.id, "ogg", keyB.toString(), 1)
+
+        testApplication {
+            val tokens = SessionTokens(testSecret())
+            val authorization = DiscordAuthorization(testSecret(), "client", testWeb.callbackUri)
+            application {
+                apiModule(testWeb, authorization, tokens, FakeDiscordOAuth(), MariaDbRecordingReads(db), storage::presignedGetUrl)
+            }
+
+            val browser = createClient { followRedirects = false }
+            val login = browser.get("/api/v1/auth/discord/login")
+            val authorizeUrl = Url(checkNotNull(login.headers[HttpHeaders.Location]))
+            val callback = browser.get("/api/v1/auth/discord/callback") {
+                parameter("code", "test-code")
+                parameter("state", authorizeUrl.parameters["state"])
+                header(HttpHeaders.Cookie, checkNotNull(login.headers[HttpHeaders.SetCookie]).substringBefore(';'))
+            }
+            assertEquals(HttpStatusCode.Found, callback.status)
+            val cookie = checkNotNull(callback.headers.getAll(HttpHeaders.SetCookie))
+                .single { it.startsWith("__Host-vorelis_session=") }.substringBefore(';')
+
+            val list = browser.get("/api/v1/recordings?guildId=${a.id}") { header(HttpHeaders.Cookie, cookie) }
+            assertEquals(HttpStatusCode.OK, list.status)
+            assertEquals(listOf(RecordingSummary(recordingA, 1)), list.json<List<RecordingSummary>>())
+            val channels = browser.get("/api/v1/guilds/${a.id}/channels") { header(HttpHeaders.Cookie, cookie) }
+            assertEquals(listOf(ChannelResponse(channelA)), channels.json<List<ChannelResponse>>())
+            val detailResponse = browser.get("/api/v1/recordings/${recordingA.id}") { header(HttpHeaders.Cookie, cookie) }
+            assertEquals(HttpStatusCode.OK, detailResponse.status)
+            val detail = detailResponse.json<RecordingDetail>()
+            assertEquals(ChannelResponse(channelA), detail.channel)
+            assertEquals(2, detail.participants.size)
+            assertEquals(listOf(TrackResponse(track)), detail.tracks)
+            assertEquals(1L, detail.segmentCount)
+            assertEquals(listOf(ExportResponse(exportA)), detail.exports)
+
+            assertError(browser.get("/api/v1/recordings?guildId=${b.id}") { header(HttpHeaders.Cookie, cookie) },
+                HttpStatusCode.Forbidden, "forbidden")
+            assertError(browser.get("/api/v1/recordings/${recordingB.id}") { header(HttpHeaders.Cookie, cookie) },
+                HttpStatusCode.NotFound, "not_found")
+            assertError(browser.get("/api/v1/recordings/${recordingB.id}/exports/${exportB.id}/download") {
+                header(HttpHeaders.Cookie, cookie)
+            }, HttpStatusCode.NotFound, "not_found")
+            assertError(browser.get("/api/v1/recordings/${recordingA.id}/exports/${exportB.id}/download") {
+                header(HttpHeaders.Cookie, cookie)
+            }, HttpStatusCode.NotFound, "not_found")
+
+            val downloadResponse = browser.get("/api/v1/recordings/${recordingA.id}/exports/${exportA.id}/download") {
+                header(HttpHeaders.Cookie, cookie)
+            }
+            assertEquals(HttpStatusCode.OK, downloadResponse.status)
+            val download = downloadResponse.json<DownloadResponse>()
+            assertEquals(300L, download.expiresInSeconds)
+            assertEquals("300", Url(download.url).parameters["X-Amz-Expires"])
+            HttpClient.newHttpClient().use { client ->
+                val request = HttpRequest.newBuilder(URI(download.url)).timeout(Duration.ofSeconds(10)).build()
+                val response = client.send(request, HttpResponse.BodyHandlers.ofByteArray())
+                assertEquals(200, response.statusCode())
+                assertArrayEquals(expectedBytes, response.body())
+            }
+        }
+    }
+}

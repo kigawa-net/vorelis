@@ -1,0 +1,236 @@
+package net.kigawa.vorelis.api
+
+import io.ktor.client.request.bearerAuth
+import io.ktor.client.request.get
+import io.ktor.client.request.header
+import io.ktor.client.request.parameter
+import io.ktor.client.request.post
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.Url
+import io.ktor.server.testing.testApplication
+import net.kigawa.vorelis.auth.DiscordAuthorization
+import net.kigawa.vorelis.auth.SessionTokens
+import net.kigawa.vorelis.persistence.Channel
+import net.kigawa.vorelis.persistence.Guild
+import net.kigawa.vorelis.persistence.RecordingExport
+import net.kigawa.vorelis.persistence.RecordingParticipant
+import net.kigawa.vorelis.persistence.RecordingSession
+import net.kigawa.vorelis.persistence.RecordingStatus
+import net.kigawa.vorelis.persistence.RecordingTrack
+import net.kigawa.vorelis.storage.api.ExportKey
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import java.time.Duration
+import java.time.Instant
+import java.util.UUID
+
+class ApiRoutesTest {
+    private val reads = FakeRecordingReads()
+    private val oauth = FakeDiscordOAuth()
+    private val tokens = SessionTokens(testSecret())
+    private val authorization = DiscordAuthorization(testSecret(), "client", testWeb.callbackUri)
+    private val session = tokens.issue("42", setOf(reads.guildA.id.toString()))
+    private val cookieName = "__Host-vorelis_session"
+    private val sessionCookie = "$cookieName=$session"
+    private val verifierName = "__Host-vorelis_oauth_verifier"
+    private val signedUrl = "https://s3.example.test/signed"
+    private var signCalls = 0
+
+    private fun withApi(block: suspend io.ktor.server.testing.ApplicationTestBuilder.() -> Unit) = testApplication {
+        application {
+            apiModule(testWeb, authorization, tokens, oauth, reads) { key, lifetime ->
+                assertEquals(reads.keyA, key)
+                assertEquals(Duration.ofMinutes(5), lifetime)
+                signCalls++
+                signedUrl
+            }
+        }
+        block()
+    }
+
+    @Test
+    fun `health is public and auth accepts session cookie and bearer with bearer precedence`() = withApi {
+        assertEquals(HealthResponse("ok"), client.get("/healthz").json<HealthResponse>())
+        assertEquals(HttpStatusCode.OK, client.get("/healthz").status)
+        assertError(client.get("/api/v1/me"), HttpStatusCode.Unauthorized, "unauthorized")
+        assertError(client.get("/api/v1/me") {
+            header(HttpHeaders.Cookie, sessionCookie)
+            bearerAuth("invalid")
+        }, HttpStatusCode.Unauthorized, "unauthorized")
+        val me = MeResponse("42", setOf(reads.guildA.id.toString()))
+        assertEquals(me, client.get("/api/v1/me") { header(HttpHeaders.Cookie, sessionCookie) }.json<MeResponse>())
+        assertEquals(me, client.get("/api/v1/me") { bearerAuth(session) }.json<MeResponse>())
+    }
+
+    @Test
+    fun `lists paginate and reject unauthorized guilds or malformed input`() = withApi {
+        val response = client.get("/api/v1/recordings?guildId=${reads.guildA.id}&limit=7&offset=3") { bearerAuth(session) }
+        assertEquals(HttpStatusCode.OK, response.status)
+        assertEquals(listOf(RecordingSummary(reads.recordingA, 1)), response.json<List<RecordingSummary>>())
+        assertEquals(7 to 3L, reads.page)
+        val guildA = "/api/v1/guilds/${reads.guildA.id}/channels"
+        assertEquals(listOf(ChannelResponse(reads.channelA)), client.get(guildA) { bearerAuth(session) }.json<List<ChannelResponse>>())
+        for (path in listOf("/api/v1/recordings?guildId=${reads.guildB.id}", "/api/v1/guilds/${reads.guildB.id}/channels")) {
+            assertError(client.get(path) { bearerAuth(session) }, HttpStatusCode.Forbidden, "forbidden")
+        }
+        for (path in listOf("/api/v1/recordings?guildId=${reads.guildA.id}&limit=0", "/api/v1/recordings/not-a-uuid")) {
+            assertError(client.get(path) { bearerAuth(session) }, HttpStatusCode.BadRequest, "bad_request")
+        }
+    }
+
+    @Test
+    fun `recording detail and downloads hide other guilds and exports from other sessions`() = withApi {
+        val path = "/api/v1/recordings"
+        val a = "$path/${reads.recordingA.id}"
+        val b = "$path/${reads.recordingB.id}"
+        val detail = client.get(a) { bearerAuth(session) }.json<RecordingDetail>()
+        assertEquals(ChannelResponse(reads.channelA), detail.channel)
+        assertEquals(RecordingStatus.COMPLETED, detail.status)
+        assertEquals(reads.participants(reads.recordingA.id).map(::ParticipantResponse), detail.participants)
+        assertEquals(reads.tracks(reads.recordingA.id).map(::TrackResponse), detail.tracks)
+        assertEquals(2L, detail.segmentCount)
+        assertEquals(listOf(ExportResponse(reads.exportA)), detail.exports)
+
+        val missing = client.get("$path/${UUID.randomUUID()}") { bearerAuth(session) }
+        val foreign = client.get(b) { bearerAuth(session) }
+        assertError(missing, HttpStatusCode.NotFound, "not_found")
+        assertError(foreign, HttpStatusCode.NotFound, "not_found")
+        assertEquals(missing.json<ErrorResponse>(), foreign.json<ErrorResponse>())
+        for (denied in listOf(b, a)) {
+            assertError(client.get("$denied/exports/${reads.exportB.id}/download") { bearerAuth(session) },
+                HttpStatusCode.NotFound, "not_found")
+        }
+        assertEquals(0, signCalls)
+        val download = client.get("$a/exports/${reads.exportA.id}/download") { bearerAuth(session) }
+        assertEquals(HttpStatusCode.OK, download.status)
+        assertEquals(DownloadResponse(signedUrl, 300), download.json<DownloadResponse>())
+        assertEquals(1, signCalls)
+    }
+
+    @Test
+    fun `login and callback bind state to browser and issue a cookie that logout clears`() = withApi {
+        val browser = createClient { followRedirects = false }
+        val login = browser.get("/api/v1/auth/discord/login") { parameter("redirect", "/return?from=oauth") }
+        assertEquals(HttpStatusCode.Found, login.status)
+        val url = Url(checkNotNull(login.headers[HttpHeaders.Location]))
+        val verifierCookie = checkNotNull(login.headers[HttpHeaders.SetCookie])
+        assertTrue(verifierCookie.startsWith("$verifierName="))
+        assertCookieFlags(verifierCookie)
+
+        suspend fun callback(cookie: String?) = browser.get("/api/v1/auth/discord/callback") {
+            parameter("code", "test-code")
+            parameter("state", url.parameters["state"])
+            cookie?.let { header(HttpHeaders.Cookie, it) }
+        }
+        assertError(callback(null), HttpStatusCode.BadRequest, "bad_request")
+        assertError(callback("$verifierName=${"a".repeat(43)}"), HttpStatusCode.BadRequest, "bad_request")
+        assertEquals(0, oauth.exchangeCount)
+        val result = callback(verifierCookie.substringBefore(';'))
+        assertEquals(HttpStatusCode.Found, result.status)
+        assertEquals("${testWeb.origin}/return?from=oauth", result.headers[HttpHeaders.Location])
+        val setCookies = checkNotNull(result.headers.getAll(HttpHeaders.SetCookie))
+        val issuedCookie = setCookies.single { it.startsWith("$cookieName=") }
+        assertCookieFlags(issuedCookie)
+        assertTrue(setCookies.single { it.startsWith("$verifierName=") }.contains("Max-Age=0", ignoreCase = true))
+        assertEquals(verifierCookie.substringBefore(';').substringAfter('='), oauth.verifier)
+        val me = browser.get("/api/v1/me") { header(HttpHeaders.Cookie, issuedCookie.substringBefore(';')) }
+        assertEquals(MeResponse("42", setOf(reads.guildA.id.toString())), me.json<MeResponse>())
+
+        val crossOrigin = browser.post("/api/v1/auth/logout") { header(HttpHeaders.Origin, "https://other.example") }
+        assertError(crossOrigin, HttpStatusCode.Forbidden, "forbidden")
+        val logout = browser.post("/api/v1/auth/logout") { header(HttpHeaders.Origin, testWeb.origin) }
+        assertEquals(HttpStatusCode.NoContent, logout.status)
+        val cleared = checkNotNull(logout.headers[HttpHeaders.SetCookie])
+        assertTrue(cleared.startsWith("$cookieName=;"))
+        assertTrue(cleared.contains("Max-Age=0", ignoreCase = true))
+        assertCookieFlags(cleared)
+    }
+
+    @Test
+    fun `open redirects are rejected and oauth failures are sanitized`() = withApi {
+        val browser = createClient { followRedirects = false }
+        for (invalid in listOf("https://other.example", "//other.example", "/%2fother.example", "/%5cother.example")) {
+            val response = browser.get("/api/v1/auth/discord/login") { parameter("redirect", invalid) }
+            assertError(response, HttpStatusCode.BadRequest, "bad_request")
+        }
+        val login = browser.get("/api/v1/auth/discord/login")
+        val url = Url(checkNotNull(login.headers[HttpHeaders.Location]))
+        val result = browser.get("/api/v1/auth/discord/callback") {
+            parameter("state", url.parameters["state"])
+            parameter("code", "unrecognized")
+            header(HttpHeaders.Cookie, checkNotNull(login.headers[HttpHeaders.SetCookie]).substringBefore(';'))
+        }
+        assertError(result, HttpStatusCode.BadGateway, "discord_oauth_failed")
+        assertEquals("Discord authorization failed", result.json<ErrorResponse>().error.message)
+    }
+
+    @Test
+    fun `large guild memberships survive cookie issuance and logout clears every chunk`() = withApi {
+        reads.largeGuildMembership = true
+        val browser = createClient { followRedirects = false }
+        val login = browser.get("/api/v1/auth/discord/login")
+        val url = Url(checkNotNull(login.headers[HttpHeaders.Location]))
+        val callback = browser.get("/api/v1/auth/discord/callback") {
+            parameter("state", url.parameters["state"])
+            parameter("code", "test-code")
+            header(HttpHeaders.Cookie, checkNotNull(login.headers[HttpHeaders.SetCookie]).substringBefore(';'))
+        }
+        val chunks = checkNotNull(callback.headers.getAll(HttpHeaders.SetCookie)).filter { it.startsWith(cookieName) }
+        assertEquals(3, chunks.size)
+        assertTrue(chunks.all { it.length < 4096 })
+        val cookieHeader = chunks.joinToString("; ") { it.substringBefore(';') }
+        val me = browser.get("/api/v1/me") { header(HttpHeaders.Cookie, cookieHeader) }
+        assertEquals(200, me.json<MeResponse>().guildIds.size)
+        val logout = browser.post("/api/v1/auth/logout") { header(HttpHeaders.Cookie, cookieHeader) }
+        assertEquals(3, checkNotNull(logout.headers.getAll(HttpHeaders.SetCookie)).count {
+            it.contains("Max-Age=0", ignoreCase = true)
+        })
+    }
+
+    private fun assertCookieFlags(cookie: String) {
+        for (flag in listOf("HttpOnly", "SameSite=Lax", "Secure", "Path=/")) {
+            assertTrue(cookie.contains("; $flag", ignoreCase = true))
+        }
+    }
+
+    private class FakeRecordingReads : RecordingReads {
+        val guildA = Guild(UUID.randomUUID(), 101u, "Guild A")
+        val guildB = Guild(UUID.randomUUID(), 102u, "Guild B")
+        val channelA = Channel(UUID.randomUUID(), guildA.id, 201u, "voice-a")
+        private val channelB = Channel(UUID.randomUUID(), guildB.id, 202u, "voice-b")
+        private val now = Instant.parse("2026-01-01T00:00:00Z")
+        val recordingA = RecordingSession(UUID.randomUUID(), guildA.id, channelA.id, RecordingStatus.COMPLETED, now, now, now)
+        val recordingB = RecordingSession(UUID.randomUUID(), guildB.id, channelB.id, RecordingStatus.IDLE, now, null, null)
+        val keyA = ExportKey(guildA.discordId, channelA.discordId, recordingA.id, "mix.ogg")
+        val exportA = RecordingExport(UUID.randomUUID(), recordingA.id, null, "ogg", keyA.toString(), 10, now)
+        val exportB = RecordingExport(UUID.randomUUID(), recordingB.id, null, "ogg", "placeholder", 10, now)
+        private val participant = RecordingParticipant(UUID.randomUUID(), 42u, now, now)
+        private val track = RecordingTrack(UUID.randomUUID(), recordingA.id, 42u, 1u, 2)
+        var page: Pair<Int, Long>? = null
+        var largeGuildMembership = false
+
+        override fun guildsByDiscordIds(ids: Set<ULong>): List<Guild> {
+            assertEquals(setOf(101uL, 999uL), ids)
+            if (largeGuildMembership) return List(200) { guildA.copy(id = UUID.randomUUID()) }
+            return listOf(guildA, guildB).filter { it.discordId in ids }
+        }
+
+        override fun guild(id: UUID) = listOf(guildA, guildB).singleOrNull { it.id == id }
+        override fun channels(guildId: UUID) = listOf(channelA, channelB).filter { it.guildId == guildId }
+        override fun recordings(guildId: UUID, limit: Int, offset: Long): List<RecordingSession> {
+            page = limit to offset
+            return listOf(recordingA, recordingB).filter { it.guildId == guildId }
+        }
+
+        override fun recording(id: UUID) = listOf(recordingA, recordingB).singleOrNull { it.id == id }
+        override fun channel(id: UUID) = listOf(channelA, channelB).singleOrNull { it.id == id }
+        override fun participantCounts(sessionIds: List<UUID>) = sessionIds.associateWith { participants(it).size.toLong() }
+        override fun participants(sessionId: UUID) = listOf(participant).filter { sessionId == recordingA.id }
+        override fun tracks(sessionId: UUID) = listOf(track).filter { it.sessionId == sessionId }
+        override fun segmentCount(sessionId: UUID) = if (sessionId == recordingA.id) 2L else 0L
+        override fun exports(sessionId: UUID) = listOf(exportA, exportB).filter { it.sessionId == sessionId }
+        override fun export(sessionId: UUID, exportId: UUID) = exports(sessionId).singleOrNull { it.id == exportId }
+    }
+}

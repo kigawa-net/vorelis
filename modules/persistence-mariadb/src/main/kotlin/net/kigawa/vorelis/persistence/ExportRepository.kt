@@ -52,6 +52,11 @@ class ExportRepository internal constructor(private val database: Database) {
             .map { it.toExport() }
     }
 
+    fun findBySession(sessionId: UUID, exportId: UUID): RecordingExport? = transaction(database) {
+        Exports.selectAll().where { (Exports.sessionId eq sessionId) and (Exports.id eq exportId) }
+            .singleOrNull()?.toExport()
+    }
+
     private fun ResultRow.toExport() = RecordingExport(
         this[Exports.id], this[Exports.sessionId], this[Exports.trackId], this[Exports.format],
         this[Exports.objectKey], this[Exports.bytes], this[Exports.createdAt].toUtcInstant(),

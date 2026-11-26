@@ -93,10 +93,19 @@ class S3SegmentStorage internal constructor(
     }
 
     suspend fun presignedGetUrl(key: ObjectKey, duration: Duration): String = perform("presignedGetUrl", key) {
+        presign(key.toString(), duration)
+    }
+
+    suspend fun presignedGetUrl(key: ExportKey, duration: Duration): String =
+        perform({ S3ExportStorageException("presignedGetUrl", key, it) }) {
+            presign(key.toString(), duration)
+        }
+
+    private suspend fun presign(key: String, duration: Duration): String {
         require(duration >= Duration.ofSeconds(1) && duration <= Duration.ofDays(7)) {
             "Presigned GET duration must be between 1 second and 7 days"
         }
-        client.presignGetObject(getRequest(key.toString()), duration.toKotlinDuration()).url.toString()
+        return client.presignGetObject(getRequest(key), duration.toKotlinDuration()).url.toString()
     }
 
     override fun close() = client.close()

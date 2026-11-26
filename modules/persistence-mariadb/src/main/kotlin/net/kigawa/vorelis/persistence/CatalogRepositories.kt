@@ -2,6 +2,8 @@ package net.kigawa.vorelis.persistence
 
 import org.jetbrains.exposed.v1.core.ResultRow
 import org.jetbrains.exposed.v1.core.eq
+import org.jetbrains.exposed.v1.core.inList
+import org.jetbrains.exposed.v1.core.SortOrder
 import org.jetbrains.exposed.v1.jdbc.Database
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
@@ -28,6 +30,10 @@ class GuildRepository internal constructor(private val database: Database) {
         Guilds.selectAll().where { Guilds.discordId eq discordId }.singleOrNull()?.toGuild()
     }
 
+    fun listByDiscordIds(discordIds: Set<ULong>): List<Guild> = transaction(database) {
+        Guilds.selectAll().where { Guilds.discordId inList discordIds }.map { it.toGuild() }
+    }
+
     private fun ResultRow.toGuild() = Guild(this[Guilds.id], this[Guilds.discordId], this[Guilds.nameValue])
 }
 
@@ -52,6 +58,12 @@ class ChannelRepository internal constructor(private val database: Database) {
 
     fun findByDiscordId(discordId: ULong): Channel? = transaction(database) {
         Channels.selectAll().where { Channels.discordId eq discordId }.singleOrNull()?.toChannel()
+    }
+
+    fun listByGuild(guildId: UUID): List<Channel> = transaction(database) {
+        Channels.selectAll().where { Channels.guildId eq guildId }
+            .orderBy(Channels.nameValue to SortOrder.ASC, Channels.id to SortOrder.ASC)
+            .map { it.toChannel() }
     }
 
     private fun ResultRow.toChannel() =
