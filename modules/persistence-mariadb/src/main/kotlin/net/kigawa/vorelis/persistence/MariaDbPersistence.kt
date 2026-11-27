@@ -70,6 +70,7 @@ class MariaDbPersistence private constructor(
     val jobs = JobQueue(database)
     val auditLogs = AuditLogRepository(database)
     val consents = ConsentRepository(database)
+    val recordingDeletions = RecordingDeletionRepository(database)
 
     fun startRecording(sessionId: UUID, startedAt: Instant): Boolean = transaction(database) {
         if (!sessions.transition(sessionId, RecordingStatus.CONNECTING, RecordingStatus.RECORDING)) {

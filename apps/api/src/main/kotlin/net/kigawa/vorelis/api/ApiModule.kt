@@ -24,6 +24,7 @@ import io.ktor.server.response.respond
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.RoutingContext
+import io.ktor.server.routing.delete
 import io.ktor.server.routing.get
 import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
@@ -39,6 +40,7 @@ import net.kigawa.vorelis.auth.SessionClaims
 import net.kigawa.vorelis.auth.SessionTokens
 import net.kigawa.vorelis.metrics.isAuthorizedMetricsRequest
 import net.kigawa.vorelis.persistence.RecordingSession
+import net.kigawa.vorelis.persistence.RecordingStatus
 import net.kigawa.vorelis.storage.api.ExportKey
 import java.time.Duration
 import java.util.UUID
@@ -64,6 +66,7 @@ internal fun Application.apiModule(
     auditSink: AuditSink = AuditSink.None,
     rateLimiter: RateLimiter = RateLimiter(),
     trustedProxyHops: Int = 0,
+    deletions: RecordingDeletionQueue = RecordingDeletionQueue.Unconfigured,
     signDownload: suspend (ExportKey, Duration, Boolean) -> String,
 ) {
     val logger = environment.log
@@ -170,6 +173,23 @@ internal fun Application.apiModule(
                 }
                 call.respond(detail)
             }
+            authenticatedDelete("/recordings/{id}", tokens, cookies, audit) { session ->
+                val origin = call.request.headers[HttpHeaders.Origin]
+                if (call.request.headers["Sec-Fetch-Site"] == "cross-site" || (origin != null && origin != web.origin)) {
+                    throw forbidden()
+                }
+                val id = parseUuid(call.parameters["id"])
+                withContext(Dispatchers.IO) {
+                    val recording = reads.authorizedRecording(id, session)
+                    if (recording.status != RecordingStatus.COMPLETED && recording.status != RecordingStatus.FAILED) {
+                        throw ApiFailure(HttpStatusCode.Conflict, "recording_in_progress", "Recording is still in progress")
+                    }
+                    deletions.request(id)
+                    audit.record(recording.guildId, session.userId.toULongOrNull(), AuditActions.RECORDING_DELETE_REQUESTED,
+                        buildJsonObject { put("recordingId", id.toString()) })
+                }
+                call.respond(HttpStatusCode.Accepted, DeletionAcceptedResponse("accepted"))
+            }
             authenticatedGet("/recordings/{id}/transcript", tokens, cookies, audit) { session ->
                 val id = parseUuid(call.parameters["id"])
                 val transcript = withContext(Dispatchers.IO) {
@@ -238,16 +258,34 @@ private fun Route.authenticatedGet(
     audit: SafeAuditSink,
     handler: suspend RoutingContext.(SessionClaims) -> Unit,
 ) {
-    get(path) {
-        val session = readSession(call, tokens, cookies) ?: throw ApiFailure(
-            HttpStatusCode.Unauthorized, "unauthorized", "A valid session is required",
-        )
-        try {
-            handler(session)
-        } catch (failure: ApiFailure) {
-            failure.denial?.let { audit.denied(session, "/api/v1$path", it) }
-            throw failure
-        }
+    get(path) { authenticated(path, tokens, cookies, audit, handler) }
+}
+
+private fun Route.authenticatedDelete(
+    path: String,
+    tokens: SessionTokens,
+    cookies: AuthCookies,
+    audit: SafeAuditSink,
+    handler: suspend RoutingContext.(SessionClaims) -> Unit,
+) {
+    delete(path) { authenticated(path, tokens, cookies, audit, handler) }
+}
+
+private suspend fun RoutingContext.authenticated(
+    path: String,
+    tokens: SessionTokens,
+    cookies: AuthCookies,
+    audit: SafeAuditSink,
+    handler: suspend RoutingContext.(SessionClaims) -> Unit,
+) {
+    val session = readSession(call, tokens, cookies) ?: throw ApiFailure(
+        HttpStatusCode.Unauthorized, "unauthorized", "A valid session is required",
+    )
+    try {
+        handler(session)
+    } catch (failure: ApiFailure) {
+        failure.denial?.let { audit.denied(session, "/api/v1$path", it) }
+        throw failure
     }
 }
 

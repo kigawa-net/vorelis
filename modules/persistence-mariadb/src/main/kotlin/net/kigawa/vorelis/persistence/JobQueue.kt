@@ -35,6 +35,9 @@ object JobTypes {
     const val GENERATE_SUMMARY = "GENERATE_SUMMARY"
     const val SEND_WEBHOOK = "SEND_WEBHOOK"
     const val DELETE_RECORDING = "DELETE_RECORDING"
+
+    /** One deletion job per session, shared by API requests and the retention sweeper. */
+    fun deleteRecordingKey(sessionId: UUID): String = "$DELETE_RECORDING:$sessionId"
 }
 
 enum class JobStatus { PENDING, RUNNING, COMPLETED, FAILED }
@@ -63,7 +66,10 @@ interface JobLeaseQueue {
 }
 
 class JobQueue internal constructor(private val database: Database) : JobLeaseQueue {
-    /** The original job, including its payload and schedule, wins on duplicate keys. */
+    /**
+     * The original job, including its payload and schedule, wins on duplicate keys. With [reviveFailed],
+     * a duplicate that already failed permanently is put back in the queue so a new request can retry it.
+     */
     fun enqueue(
         type: String,
         payload: JsonElement,
@@ -71,6 +77,7 @@ class JobQueue internal constructor(private val database: Database) : JobLeaseQu
         runAt: Instant? = null,
         maxAttempts: Int = 5,
         sessionId: UUID? = null,
+        reviveFailed: Boolean = false,
     ): Job {
         require(type.isNotBlank()) { "Job type must not be blank" }
         require(maxAttempts > 0) { "maxAttempts must be positive" }
@@ -88,6 +95,14 @@ class JobQueue internal constructor(private val database: Database) : JobLeaseQu
                 if (runAt == null) it.update(Jobs.runAt, utcNow) else it[Jobs.runAt] = runAt.toUtcDateTime()
                 it[attempts] = 0
                 it[Jobs.maxAttempts] = maxAttempts
+            }
+            if (reviveFailed) {
+                Jobs.update({ (Jobs.idempotencyKey eq key) and (Jobs.status eq JobStatus.FAILED) }) {
+                    it[status] = JobStatus.PENDING
+                    it[attempts] = 0
+                    it[lastError] = null
+                    it.update(Jobs.runAt, utcNow)
+                }
             }
             Jobs.selectAll().where { Jobs.idempotencyKey eq key }.single().toJob()
         }

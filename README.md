@@ -203,6 +203,8 @@ FFmpeg で 1 本の Ogg Opus にまとめる。
 | `VORELIS_WORKER_LEASE_MS` | リース期間（ミリ秒）。既定は `30000` |
 | `VORELIS_WORKER_POLL_MS` | キューが空のときのポーリング間隔（ミリ秒）。既定は `1000` |
 | `VORELIS_WORKER_SHUTDOWN_MS` | 終了時に実行中の処理を待つ時間（ミリ秒）。既定は `30000` |
+| `VORELIS_RETENTION_DAYS` | 任意。録音を終了から何日残すか。既定は `0`（自動削除しない）。正の値で、期限切れの録音を削除するジョブを定期的に登録する |
+| `VORELIS_RETENTION_SWEEP_SECONDS` | 任意。保持期間の判定を行う間隔（秒）。既定は `3600`。`VORELIS_RETENTION_DAYS` が `0` のときは使われない |
 
 ```bash
 JAVA_HOME=/usr/lib/jvm/java-25-openjdk-amd64 ./gradlew :apps:worker:run
@@ -306,6 +308,12 @@ Cookie、または同じセッショントークンを入れた `Authorization: 
 | `/api/v1/recordings/{id}` | 録音メタデータ、参加者、トラック、セグメント数、エクスポート |
 | `/api/v1/recordings/{id}/exports/{exportId}/download` | 5 分間有効な署名付き URL（JSON の `url`）。`?disposition=attachment` で添付ファイルとして取得 |
 | `/api/v1/guilds/{guildId}/channels` | DB に登録されている Guild のチャンネル |
+
+録音の削除は `DELETE /api/v1/recordings/{id}` で要求する。完了を待たず `202` と `{"status":"accepted"}` を返し、
+実際の削除（S3 の音声、文字起こし・議事録を含む DB の行）は worker が非同期に行う。終了していない録音は `409` を返す。
+所属外・存在しない録音は `404`。要求と削除は `audit_logs` に記録される。
+保持期間による自動削除は `VORELIS_RETENTION_DAYS` で有効にする。取り消しはできない。
+詳細は [ADR 0018](docs/adr/0018-retention-and-deletion.md)。
 
 API テストは Discord のフェイクと Ktor MockEngine を使用する。統合テストには Docker と
 MariaDB 11.8、LocalStack 4.9.2 のイメージが必要。

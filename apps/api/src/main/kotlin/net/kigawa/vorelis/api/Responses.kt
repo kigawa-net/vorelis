@@ -94,6 +94,9 @@ internal data class ExportResponse(
 }
 
 @Serializable
+internal data class DeletionAcceptedResponse(val status: String)
+
+@Serializable
 internal data class DownloadResponse(val url: String, val expiresInSeconds: Long)
 
 @Serializable

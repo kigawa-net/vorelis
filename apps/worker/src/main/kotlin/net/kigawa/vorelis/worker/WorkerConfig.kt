@@ -26,6 +26,23 @@ data class WorkerLoopConfig(
     }
 }
 
+/** Retention is off unless [days] is positive; the sweeper then runs every [sweepInterval]. */
+data class RetentionConfig(
+    val days: Int = 0,
+    val sweepInterval: Duration = Duration.ofSeconds(3600),
+) {
+    init {
+        require(days in 0..MAX_DAYS) { "Invalid VORELIS_RETENTION_DAYS" }
+        require(sweepInterval.toMillis() > 0) { "Invalid VORELIS_RETENTION_SWEEP_SECONDS" }
+    }
+
+    val enabled: Boolean get() = days > 0
+
+    companion object {
+        const val MAX_DAYS = 36_500
+    }
+}
+
 class WorkerConfig(
     val database: DatabaseConfig,
     val storage: S3StorageConfig,
@@ -33,6 +50,7 @@ class WorkerConfig(
     val loop: WorkerLoopConfig,
     val transcription: TranscriberConfig? = null,
     val llm: LlmConfig? = null,
+    val retention: RetentionConfig = RetentionConfig(),
 ) {
     val summaryEnabled: Boolean get() = llm != null
 
@@ -58,6 +76,12 @@ class WorkerConfig(
                     claimLimit = read("VORELIS_WORKER_CLAIM_LIMIT", 4, String::toIntOrNull),
                     shutdownTimeout = Duration.ofMillis(
                         read("VORELIS_WORKER_SHUTDOWN_MS", 30_000L, String::toLongOrNull),
+                    ),
+                ),
+                retention = RetentionConfig(
+                    days = read("VORELIS_RETENTION_DAYS", 0, String::toIntOrNull),
+                    sweepInterval = Duration.ofSeconds(
+                        read("VORELIS_RETENTION_SWEEP_SECONDS", 3600L, String::toLongOrNull),
                     ),
                 ),
             )

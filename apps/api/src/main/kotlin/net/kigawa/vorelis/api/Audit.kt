@@ -13,6 +13,7 @@ import java.util.UUID
 internal object AuditActions {
     const val LOGIN = "auth.login"
     const val EXPORT_DOWNLOAD = "export.download"
+    const val RECORDING_DELETE_REQUESTED = "recording.delete_requested"
     const val ACCESS_DENIED = "access.denied"
 }
 

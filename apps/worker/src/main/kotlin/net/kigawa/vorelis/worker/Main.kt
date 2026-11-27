@@ -1,5 +1,7 @@
 package net.kigawa.vorelis.worker
 
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import net.kigawa.vorelis.metrics.MetricsServer
 import net.kigawa.vorelis.metrics.MetricsServerConfig
@@ -44,10 +46,13 @@ fun main() {
                             if (chat != null && llm != null) {
                                 add(GenerateSummaryHandler(persistence, SummaryGenerator(chat, llm.maxInputChars)))
                             }
+                            add(DeleteRecordingHandler(spool, storage, persistence))
                         }
                         val loop = WorkerLoop(persistence.jobs, handlers, config.loop, metrics)
+                        val sweeper = RetentionSweeper(persistence.recordingDeletions, persistence.jobs, config.retention)
                         val shutdown = Thread({
                             loop.requestShutdown()
+                            sweeper.requestShutdown()
                             if (!stopped.await(config.loop.shutdownTimeout.toMillis(), TimeUnit.MILLISECONDS)) {
                                 logger.warn("Worker did not stop within the shutdown timeout")
                             }
@@ -55,7 +60,12 @@ fun main() {
                         runtime.addShutdownHook(shutdown)
                         shutdownHook = shutdown
                         logger.info("Worker started")
-                        runBlocking { loop.run() }
+                        runBlocking {
+                            coroutineScope {
+                                launch { sweeper.run() }
+                                loop.run()
+                            }
+                        }
                     }
                 }
             }

@@ -44,6 +44,19 @@ VORELIS_LLM_MAX_INPUT_CHARS=60000
 Deployment に上記の環境変数を設定し、キーは Secret の `secretKeyRef` で参照します。
 MCP を起動する前に API または worker で Flyway V5 を適用してください。
 
+保持期間による自動削除は既定で無効です。有効にする場合は worker の環境に以下を設定します。
+期限切れ（録音の終了から保持日数を超えたもの）の録音は、音声と文字起こし・議事録を含めて削除されます。取り消しはできません。
+
+```dotenv
+VORELIS_RETENTION_DAYS=90
+VORELIS_RETENTION_SWEEP_SECONDS=3600
+```
+
+sweeper は worker の 1 レプリカだけで動かしてください（複数でも二重登録は防がれますが、判定は 1 つで行う想定です）。
+起動時に 1 回、その後は `VORELIS_RETENTION_SWEEP_SECONDS` ごとに判定します。
+Flyway V7 で `recording_sessions` に `(status, ended_at)` の索引が追加されます。
+詳細は [ADR 0018](../docs/adr/0018-retention-and-deletion.md)。
+
 
 録音する場合は `.env` に `VORELIS_TOKEN`、`VORELIS_GUILD_ID`、`VORELIS_CHANNEL_ID` を設定し、
 `docker compose --profile bot up --build --wait` を実行する。bot と worker は同じ `spool`

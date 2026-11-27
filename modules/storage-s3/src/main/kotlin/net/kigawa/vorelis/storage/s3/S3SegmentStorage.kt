@@ -92,6 +92,15 @@ class S3SegmentStorage internal constructor(
         client.deleteObject(request)
     }
 
+    /** Deleting an absent object succeeds, so repeated deletes are safe. */
+    suspend fun delete(key: ExportKey): Unit = perform({ S3ExportStorageException("delete", key, it) }) {
+        val request = DeleteObjectRequest {
+            bucket = this@S3SegmentStorage.bucket
+            this.key = key.toString()
+        }
+        client.deleteObject(request)
+    }
+
     suspend fun presignedGetUrl(key: ObjectKey, duration: Duration): String = perform("presignedGetUrl", key) {
         presign(key.toString(), duration)
     }

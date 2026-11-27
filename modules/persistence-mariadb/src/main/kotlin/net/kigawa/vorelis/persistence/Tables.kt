@@ -129,3 +129,13 @@ internal object UserConsents : Table("user_consents") {
     val updatedAt = datetime("updated_at")
     override val primaryKey = PrimaryKey(guildId, userId)
 }
+
+/** Only the session link is needed here: rows are removed when their recording is deleted. */
+internal object RecordingConsents : Table("recording_consents") {
+    val sessionId = javaUUID("session_id")
+}
+
+/** Only the session link is needed here: the lease row must go before its session. */
+internal object RecordingLeases : Table("recording_leases") {
+    val sessionId = javaUUID("session_id")
+}
