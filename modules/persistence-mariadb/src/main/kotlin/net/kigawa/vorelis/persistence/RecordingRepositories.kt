@@ -53,6 +53,11 @@ class RecordingSessionRepository internal constructor(private val database: Data
         Sessions.selectAll().where { Sessions.id eq id }.singleOrNull()?.toSession()
     }
 
+    fun findByGuilds(id: UUID, guildIds: Set<UUID>): RecordingSession? = transaction(database) {
+        Sessions.selectAll().where { (Sessions.id eq id) and (Sessions.guildId inList guildIds) }
+            .singleOrNull()?.toSession()
+    }
+
     fun listByGuild(guildId: UUID, limit: Int = 100, offset: Long = 0): List<RecordingSession> =
         transaction(database) {
             Sessions.selectAll().where { Sessions.guildId eq guildId }

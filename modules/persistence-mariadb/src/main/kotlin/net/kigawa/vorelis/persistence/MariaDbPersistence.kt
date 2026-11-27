@@ -96,10 +96,16 @@ class MariaDbPersistence private constructor(
     }
 
     companion object {
-        fun open(config: DatabaseConfig = DatabaseConfig.fromEnvironment()): MariaDbPersistence {
-            val pool = HikariDataSource(config.hikariConfig())
+        fun open(config: DatabaseConfig = DatabaseConfig.fromEnvironment()): MariaDbPersistence =
+            open(config, readOnly = false)
+
+        /** Opens an existing schema using a read-only connection pool, without running Flyway. */
+        fun openReadOnly(config: DatabaseConfig): MariaDbPersistence = open(config, readOnly = true)
+
+        private fun open(config: DatabaseConfig, readOnly: Boolean): MariaDbPersistence {
+            val pool = HikariDataSource(config.hikariConfig().apply { isReadOnly = readOnly })
             try {
-                Flyway.configure().dataSource(pool).load().migrate()
+                if (!readOnly) Flyway.configure().dataSource(pool).load().migrate()
                 return MariaDbPersistence(pool, Database.connect(pool))
             } catch (failure: Throwable) {
                 pool.close()

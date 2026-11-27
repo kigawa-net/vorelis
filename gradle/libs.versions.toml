@@ -14,8 +14,10 @@ serialization = "1.9.0"
 testcontainers = "2.0.5"
 aws-sdk = "1.5.75"
 ktor = "3.3.3"
+mcp = "0.16.0"
 
 [libraries]
+mcp-sdk = { module = "io.modelcontextprotocol:kotlin-sdk", version.ref = "mcp" }
 ktor-client-core = { module = "io.ktor:ktor-client-core", version.ref = "ktor" }
 ktor-client-cio = { module = "io.ktor:ktor-client-cio", version.ref = "ktor" }
 ktor-client-mock = { module = "io.ktor:ktor-client-mock", version.ref = "ktor" }

@@ -1,0 +1,163 @@
+package net.kigawa.vorelis.mcp
+
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonObjectBuilder
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import net.kigawa.vorelis.persistence.RecordingSession
+import net.kigawa.vorelis.storage.api.ExportKey
+import java.time.Duration
+import java.util.UUID
+
+internal const val DEFAULT_LIMIT = 100
+internal const val DEFAULT_EXPIRY = 300L
+internal const val MAX_EXPIRY = 3600L
+internal const val RECORDING_URI_TEMPLATE = "vorelis://guilds/{discordGuildId}/recordings/{recordingId}"
+private val recordingUriPattern = Regex("vorelis://guilds/([0-9]+)/recordings/([0-9a-fA-F-]+)")
+
+internal fun parseDiscordId(value: String): ULong? =
+    value.takeIf { it.isNotEmpty() && it.all { char -> char in '0'..'9' } }
+        ?.toULongOrNull()?.takeIf { it != 0uL }
+
+internal fun parseRecordingId(value: String): UUID? =
+    runCatching { UUID.fromString(value) }.getOrNull()
+        ?.takeIf { it.toString().equals(value, ignoreCase = true) }
+
+internal fun parseGuildAllowlist(value: String?): Set<ULong> {
+    require(!value.isNullOrBlank()) { "VORELIS_MCP_GUILD_IDS is required" }
+    return value.split(',').mapTo(mutableSetOf()) { token ->
+        requireNotNull(parseDiscordId(token.trim())) { "Invalid VORELIS_MCP_GUILD_IDS" }
+    }
+}
+
+internal class RequestFailure(val code: String, override val message: String) : RuntimeException(message)
+internal fun notFound(): Nothing = throw RequestFailure("not_found", "Recording or export not found")
+internal fun invalidArgument(message: String): Nothing = throw RequestFailure("invalid_argument", message)
+
+internal class RecordingAccess(
+    private val catalog: RecordingCatalog,
+    private val allowlist: Set<ULong>,
+    private val signDownload: suspend (ExportKey, Duration, Boolean) -> String,
+) {
+    fun list(guildId: ULong, limit: Int, offset: Long): JsonArray {
+        if (guildId !in allowlist) throw RequestFailure("forbidden", "Guild is not allowed")
+        val guild = catalog.guilds(setOf(guildId)).singleOrNull() ?: return JsonArray(emptyList())
+        val sessions = catalog.recordings(guild.id, limit, offset)
+        val channels = catalog.channels(guild.id).associateBy { it.id }
+        val counts = catalog.participantCounts(sessions.map { it.id })
+        return JsonArray(sessions.map { session ->
+            buildJsonObject {
+                putSession(session)
+                put("channel", channels[session.channelId]?.name)
+                put("participantCount", counts[session.id] ?: 0L)
+            }
+        })
+    }
+
+    fun detail(id: UUID, guildId: ULong? = null, onGuild: (ULong) -> Unit = {}): JsonObject {
+        val (recording, _) = authorizedRecording(id, guildId, onGuild)
+        val channel = catalog.channel(recording.channelId)?.takeIf { it.guildId == recording.guildId } ?: notFound()
+        return buildJsonObject {
+            putSession(recording)
+            put("channel", buildJsonObject {
+                put("id", channel.id.toString())
+                put("discordId", channel.discordId.toString())
+                put("name", channel.name)
+            })
+            put("participants", JsonArray(catalog.participants(id).map { participant ->
+                buildJsonObject {
+                    put("id", participant.id.toString())
+                    put("userId", participant.userId.toString())
+                    put("joinedAt", participant.joinedAt.toString())
+                    put("leftAt", participant.leftAt?.toString())
+                }
+            }))
+            put("tracks", JsonArray(catalog.tracks(id).map { track ->
+                buildJsonObject {
+                    put("id", track.id.toString())
+                    put("userId", track.userId.toString())
+                    put("ssrc", track.ssrc.toLong())
+                    put("lastSeqNo", track.lastSeqNo)
+                }
+            }))
+            put("segmentCount", catalog.segmentCount(id))
+            put("exports", JsonArray(catalog.exports(id).map { export ->
+                buildJsonObject {
+                    put("id", export.id.toString())
+                    put("trackId", export.trackId?.toString())
+                    put("format", export.format)
+                    put("bytes", export.bytes)
+                    put("createdAt", export.createdAt.toString())
+                }
+            }))
+        }
+    }
+
+    suspend fun download(id: UUID, exportId: UUID, expiry: Long, onGuild: (ULong) -> Unit): JsonObject {
+        val (recording, guildId) = authorizedRecording(id, onGuild = onGuild)
+        val export = catalog.export(id, exportId) ?: notFound()
+        val channel = catalog.channel(recording.channelId)?.takeIf { it.guildId == recording.guildId } ?: notFound()
+        val key = runCatching { ExportKey.parse(export.objectKey) }.getOrNull()
+            ?.takeIf { it.guildId == guildId && it.channelId == channel.discordId && it.sessionId == id }
+            ?: notFound()
+        val url = signDownload(key, Duration.ofSeconds(expiry), true)
+        return buildJsonObject {
+            put("url", url)
+            put("expiresInSeconds", expiry)
+        }
+    }
+
+    fun readResource(uri: String): JsonObject {
+        val match = recordingUriPattern.matchEntire(uri) ?: notFound()
+        val guildId = parseDiscordId(match.groupValues[1]) ?: notFound()
+        val recordingId = parseRecordingId(match.groupValues[2]) ?: notFound()
+        return detail(recordingId, guildId)
+    }
+
+    fun listResources(cursor: String?): RecordingResourcePage {
+        val guilds = catalog.guilds(allowlist).sortedBy { it.discordId }
+        val position = cursor?.let {
+            val (guild, offset) = it.split(':', limit = 2).takeIf { parts -> parts.size == 2 }
+                ?: invalidArgument("Invalid resource cursor")
+            val guildId = parseDiscordId(guild)?.takeIf { id -> id in allowlist }
+                ?: invalidArgument("Invalid resource cursor")
+            val row = offset.toLongOrNull()?.takeIf { it in 0..Long.MAX_VALUE - DEFAULT_LIMIT }
+                ?: invalidArgument("Invalid resource cursor")
+            guildId to row
+        }
+        val uris = mutableListOf<String>()
+        for (guild in guilds) {
+            if (position != null && guild.discordId < position.first) continue
+            val offset = position?.takeIf { it.first == guild.discordId }?.second ?: 0L
+            val remaining = DEFAULT_LIMIT - uris.size
+            val rows = catalog.recordings(guild.id, remaining + 1, offset)
+            uris += rows.take(remaining).map { "vorelis://guilds/${guild.discordId}/recordings/${it.id}" }
+            if (rows.size > remaining) return RecordingResourcePage(uris, "${guild.discordId}:${offset + remaining}")
+        }
+        return RecordingResourcePage(uris, null)
+    }
+
+    private fun authorizedRecording(
+        id: UUID,
+        requestedGuild: ULong? = null,
+        onGuild: (ULong) -> Unit,
+    ): Pair<RecordingSession, ULong> {
+        if (requestedGuild != null && requestedGuild !in allowlist) notFound()
+        val guilds = catalog.guilds(requestedGuild?.let(::setOf) ?: allowlist).associateBy { it.id }
+        if (guilds.isEmpty()) notFound()
+        val recording = catalog.recording(id, guilds.keys) ?: notFound()
+        val guildId = guilds[recording.guildId]?.discordId ?: notFound()
+        onGuild(guildId)
+        return recording to guildId
+    }
+}
+
+internal data class RecordingResourcePage(val uris: List<String>, val nextCursor: String?)
+
+private fun JsonObjectBuilder.putSession(session: RecordingSession) {
+    put("id", session.id.toString())
+    put("status", session.status.name)
+    put("startedAt", session.startedAt?.toString())
+    put("endedAt", session.endedAt?.toString())
+}

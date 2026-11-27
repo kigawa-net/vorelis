@@ -282,3 +282,63 @@ Cookie、または同じセッショントークンを入れた `Authorization: 
 API テストは Discord のフェイクと Ktor MockEngine を使用する。統合テストには Docker と
 MariaDB 11.8、LocalStack 4.9.2 のイメージが必要。
 [認証と認可の設計](docs/adr/0008-api-auth-and-authorization.md)
+
+## MCP サーバー（Phase 05）
+
+`vorelis-mcp` は録音一覧・詳細と S3 エクスポートの署名付き GET URL を公開する stdio サーバー。
+事前に既存アプリで MariaDB スキーマを初期化し、MCP 用の SELECT 権限を持つ DB アカウントと
+エクスポートの GetObject 権限を持つ S3 資格情報を用意する。
+
+```bash
+JAVA_HOME=/usr/lib/jvm/java-25-openjdk-amd64 ./gradlew :apps:mcp:installDist
+```
+
+以下の環境変数を設定し、クライアントから
+`apps/mcp/build/install/vorelis-mcp/bin/vorelis-mcp` を直接起動する。JDK 25 を使用する。
+stdout はプロトコル専用で、監査ログは stderr に出る。クライアントが stdin を閉じると終了する。
+
+| 環境変数 | 用途・既定値 |
+| --- | --- |
+| `VORELIS_MCP_GUILD_IDS` | 必須。許可する Discord Guild ID をカンマ区切りで指定 |
+| `VORELIS_DB_NAME`, `VORELIS_DB_USER`, `VORELIS_DB_PASSWORD` | 必須。MariaDB 接続情報 |
+| `VORELIS_DB_HOST`, `VORELIS_DB_PORT` | 既定は `localhost`、`3306` |
+| `VORELIS_S3_BUCKET` | 必須。既存のエクスポート用バケット |
+| `VORELIS_S3_REGION` または `AWS_REGION` | いずれか必須。S3 リージョン |
+| `VORELIS_S3_ENDPOINT` | 任意。S3 互換サービスの URL。ダウンロードするクライアントから到達可能な URL を指定 |
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` | AWS SDK の既定の認証チェーンを使用。環境変数で渡す場合に指定 |
+
+Claude Desktop の `claude_desktop_config.json` に次のエントリーを追加して再起動する。
+コマンドと `JAVA_HOME` はクライアントを実行するマシンの絶対パスに変更する。ほかの MCP クライアントでも同じ
+コマンド・引数・環境変数を stdio サーバーとして設定できる。
+[Claude Desktop の設定ファイル](https://py.sdk.modelcontextprotocol.io/get-started/real-host/#claude-desktop)
+
+```json
+{
+  "mcpServers": {
+    "vorelis": {
+      "command": "/path/to/vorelis/apps/mcp/build/install/vorelis-mcp/bin/vorelis-mcp",
+      "args": [],
+      "env": {
+        "JAVA_HOME": "/path/to/jdk-25",
+        "VORELIS_MCP_GUILD_IDS": "123456789012345678,234567890123456789",
+        "VORELIS_DB_HOST": "db.example.net",
+        "VORELIS_DB_PORT": "3306",
+        "VORELIS_DB_NAME": "vorelis",
+        "VORELIS_DB_USER": "vorelis_mcp",
+        "VORELIS_DB_PASSWORD": "<DB password>",
+        "VORELIS_S3_BUCKET": "vorelis-exports",
+        "VORELIS_S3_REGION": "us-east-1"
+      }
+    }
+  }
+}
+```
+
+- `list_recordings` は Discord Guild ID を文字列で受け取る。`limit` は 1–100（既定 100）、
+  `offset` は 0 以上（既定 0）。
+- `get_recording` は録音の UUID を受け取り、参加者・トラック・セグメント数・エクスポートを含む詳細を返す。
+  `vorelis://guilds/{discordGuildId}/recordings/{recordingId}` を読むと同じ JSON を取得できる。
+- `create_download_url` は録音とエクスポートの UUID を受け取り、添付ファイル用の URL を返す。
+  `expiresInSeconds` は 1–3600 秒（既定 300 秒）。
+
+[DB 直参照と Guild 制限の設計](docs/adr/0011-mcp-server.md)
