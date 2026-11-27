@@ -20,6 +20,16 @@ api:
   port: 8080
   publicBaseUrl: https://vorelis.example.com
 
+web:
+  enabled: false
+  image: vorelis-web:local
+  replicas: 1
+  ingress:
+    enabled: false
+    className: ""
+    host: ""
+    tls: []
+
 database:
   host: mariadb.example.com
   port: 3306

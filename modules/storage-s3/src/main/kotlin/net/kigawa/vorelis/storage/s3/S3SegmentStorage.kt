@@ -96,16 +96,17 @@ class S3SegmentStorage internal constructor(
         presign(key.toString(), duration)
     }
 
-    suspend fun presignedGetUrl(key: ExportKey, duration: Duration): String =
+    suspend fun presignedGetUrl(key: ExportKey, duration: Duration, attachment: Boolean = false): String =
         perform({ S3ExportStorageException("presignedGetUrl", key, it) }) {
-            presign(key.toString(), duration)
+            presign(key.toString(), duration, attachment)
         }
 
-    private suspend fun presign(key: String, duration: Duration): String {
+    private suspend fun presign(key: String, duration: Duration, attachment: Boolean = false): String {
         require(duration >= Duration.ofSeconds(1) && duration <= Duration.ofDays(7)) {
             "Presigned GET duration must be between 1 second and 7 days"
         }
-        return client.presignGetObject(getRequest(key), duration.toKotlinDuration()).url.toString()
+        val request = getRequest(key, attachment)
+        return client.presignGetObject(request, duration.toKotlinDuration()).url.toString()
     }
 
     override fun close() = client.close()
@@ -134,9 +135,10 @@ class S3SegmentStorage internal constructor(
         checkNotNull(response.body) { "Missing S3 response body" }.toByteArray()
     }
 
-    private fun getRequest(key: String) = GetObjectRequest {
+    private fun getRequest(key: String, attachment: Boolean = false) = GetObjectRequest {
         bucket = this@S3SegmentStorage.bucket
         this.key = key
+        if (attachment) responseContentDisposition = "attachment"
     }
 
     private inline fun <T> perform(operation: String, key: ObjectKey, action: () -> T): T =

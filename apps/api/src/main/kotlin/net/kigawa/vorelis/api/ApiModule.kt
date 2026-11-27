@@ -43,7 +43,7 @@ internal fun Application.apiModule(
     tokens: SessionTokens,
     oauth: DiscordOAuthClient,
     reads: RecordingReads,
-    signDownload: suspend (ExportKey, Duration) -> String,
+    signDownload: suspend (ExportKey, Duration, Boolean) -> String,
 ) {
     val logger = environment.log
     install(ContentNegotiation) { json() }
@@ -77,7 +77,10 @@ internal fun Application.apiModule(
         route("/api/v1") {
             discordAuthRoutes(web, authorization, tokens, oauth, reads, cookies)
             authenticatedGet("/me", tokens, cookies) { session ->
-                call.respond(MeResponse(session.userId, session.guildIds))
+                val guilds = withContext(Dispatchers.IO) {
+                    reads.guildsByIds(session.guildIds.mapTo(mutableSetOf(), UUID::fromString))
+                }
+                call.respond(MeResponse(session.userId, session.guildIds, guilds.map(::GuildResponse)))
             }
             authenticatedGet("/recordings", tokens, cookies) { session ->
                 val query = call.request.queryParameters
@@ -110,6 +113,11 @@ internal fun Application.apiModule(
             authenticatedGet("/recordings/{id}/exports/{exportId}/download", tokens, cookies) { session ->
                 val id = parseUuid(call.parameters["id"])
                 val exportId = parseUuid(call.parameters["exportId"])
+                val attachment = when (call.request.queryParameters["disposition"]) {
+                    null, "inline" -> false
+                    "attachment" -> true
+                    else -> throw badRequest()
+                }
                 val key = withContext(Dispatchers.IO) {
                     val recording = reads.authorizedRecording(id, session)
                     val export = reads.export(id, exportId) ?: throw notFound()
@@ -120,7 +128,7 @@ internal fun Application.apiModule(
                         it.sessionId == id && it.channelId == channel.discordId && it.guildId == guild.discordId
                     } ?: throw notFound()
                 }
-                call.respond(DownloadResponse(signDownload(key, downloadLifetime), downloadLifetime.seconds))
+                call.respond(DownloadResponse(signDownload(key, downloadLifetime, attachment), downloadLifetime.seconds))
             }
             authenticatedGet("/guilds/{guildId}/channels", tokens, cookies) { session ->
                 val guildId = parseUuid(call.parameters["guildId"])

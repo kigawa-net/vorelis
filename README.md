@@ -13,6 +13,7 @@ Phase 02 では MariaDB の永続化基盤とジョブキュー、音声セグ�
 - セグメントの保存と転送の設計: [docs/adr/0004-storage-layout.md](docs/adr/0004-storage-layout.md)
 - ジョブワーカーの設計: [docs/adr/0005-worker-loop.md](docs/adr/0005-worker-loop.md)
 - Docker Compose と Helm による配備: [配備ガイド](deploy/README.md)
+- Web 管理画面の設計: [docs/adr/0010-web-ui.md](docs/adr/0010-web-ui.md)
 - 保存形式: [docs/specs/opuspack-v0.md](docs/specs/opuspack-v0.md)
 
 ## 構成
@@ -22,6 +23,7 @@ apps/api/         Guild 単位で録音を閲覧する管理 API（Ktor）
 apps/bot/         指定した VC を録音し、転送と確定のジョブを投入
 apps/spike-bot/   受信スパイク（JDA + JDAVE）
 apps/worker/      セグメント転送、録音の確定、ミックスのジョブを処理
+web/              録音の一覧・詳細・音声ダウンロードを提供する管理画面
 modules/audio-codec/  OpusPack の読み書きと Ogg Opus 出力
 modules/audio-ffmpeg/ FFmpeg を使った話者別音声のミックス
 modules/authentication/ Discord OAuth2 と署名付きセッション
@@ -52,6 +54,30 @@ export JAVA_HOME=/usr/lib/jvm/java-25-openjdk-amd64
 
 `--check-dave` は Discord に接続せず、libdave のネイティブライブラリのロードと
 プロトコルバージョンの取得だけを行う。
+
+## Web 管理画面
+
+Docker Compose で起動する場合は、作業ツリーのルートで次を実行してブラウザーで
+`http://localhost:8081` を開く。API の直接アクセスは `http://localhost:8080`。
+
+```sh
+cp .env.example .env
+docker compose up --build --wait
+```
+
+Web を開発する場合は Node.js 22.13 以上の 22 系または Node.js 24 以上を用意する。
+ポート 8080 で API が稼働している状態で、作業ツリーのルートから次を実行して
+`http://localhost:5173` を開く。
+
+```sh
+cd web
+npm ci
+npm run dev
+```
+
+Vite は `/api` と `/healthz` を API に転送する。Cookie 認証に使う公開 URL の設定は
+[配備ガイド](deploy/README.md#vite-開発サーバー)を参照。実サービスへの接続を伴わない
+Web の検証は `web/` で `npm run typecheck && npm test && npm run build` を実行する。
 
 ## MariaDB 永続化
 
@@ -247,10 +273,10 @@ Cookie、または同じセッショントークンを入れた `Authorization: 
 | GET | 取得内容 |
 | --- | --- |
 | `/healthz` | プロセスの稼働状況（認証不要） |
-| `/api/v1/me` | Discord の `userId` と登録済み所属 Guild の `guildIds`（DB UUID） |
+| `/api/v1/me` | Discord の `userId`、登録済み所属 Guild の `guilds`（内部 UUID、Discord ID、名前）、従来の `guildIds`（内部 UUID） |
 | `/api/v1/recordings?guildId=...&limit=...&offset=...` | 録音一覧。limit は 1–100（既定 100）、offset は 0 以上（既定 0） |
 | `/api/v1/recordings/{id}` | 録音メタデータ、参加者、トラック、セグメント数、エクスポート |
-| `/api/v1/recordings/{id}/exports/{exportId}/download` | 5 分間有効な署名付き URL（JSON の `url`） |
+| `/api/v1/recordings/{id}/exports/{exportId}/download` | 5 分間有効な署名付き URL（JSON の `url`）。`?disposition=attachment` で添付ファイルとして取得 |
 | `/api/v1/guilds/{guildId}/channels` | DB に登録されている Guild のチャンネル |
 
 API テストは Discord のフェイクと Ktor MockEngine を使用する。統合テストには Docker と

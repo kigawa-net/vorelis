@@ -23,3 +23,14 @@
 **/.gradle
 **/.env
 **/.env.*
+
+!deploy/docker/web.conf.template
+!web/
+!web/package.json
+!web/package-lock.json
+!web/index.html
+!web/tsconfig.json
+!web/vite.config.ts
+!web/src/
+!web/src/**
+web/src/**/*.test.*

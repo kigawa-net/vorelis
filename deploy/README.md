@@ -10,15 +10,21 @@ cp .env.example .env
 docker compose config --quiet
 docker compose up --build --wait
 curl --fail --include http://localhost:8080/healthz
+curl --fail --include http://localhost:8081/healthz
 ```
 
-MariaDB 11.8、LocalStack の S3、API、worker が起動する。ダミーの OAuth 設定のまま
+MariaDB 11.8、LocalStack の S3、API、worker、Web が起動する。管理画面は
+`http://localhost:8081` で開ける。ダミーの OAuth 設定のまま
 `/healthz` の HTTP 200 を確認できる。ホストの 8080 が使用中なら `.env` の `VORELIS_API_HOST_PORT` を変更し、
-変更先のポートにリクエストする。MariaDB は UTF-8（`utf8mb4`）と UTC を使い、データを
+変更先のポートにリクエストする。Web のポートは `VORELIS_WEB_HOST_PORT` で変更できる。
+OAuth を使う環境では `VORELIS_PUBLIC_BASE_URL` をブラウザーで開く Web のオリジンに設定し、
+対応するコールバック URI を Discord に登録する。既定のオリジンは `http://localhost:8081`。
+MariaDB は UTF-8（`utf8mb4`）と UTC を使い、データを
 名前付きボリュームに保存する。初回起動で DB とユーザーを作る。既存ボリュームでパスワードを
-変更する場合は DB 側でも変更する。LocalStack は起動フックで S3 バケットを作る。Compose 内部の
-エンドポイントを使うため、API の署名付きダウンロード URL はホストのブラウザーからは到達できない。
-LocalStack のデータは開発用で、コンテナの再作成で失われる。
+変更する場合は DB 側でも変更する。LocalStack は起動フックで S3 バケットを作る。API は
+`http://localhost:4566` 向けにダウンロード URL を署名し、ホストのブラウザーが公開ポートに接続する。
+ポートは `VORELIS_S3_HOST_PORT` で変更できる。worker の S3 転送は Compose 内部のエンドポイントを使う。
+LocalStack の公開はループバックに限られ、データはコンテナの再作成で失われる。
 
 録音する場合は `.env` に `VORELIS_TOKEN`、`VORELIS_GUILD_ID`、`VORELIS_CHANNEL_ID` を設定し、
 `docker compose --profile bot up --build --wait` を実行する。bot と worker は同じ `spool`
@@ -32,7 +38,20 @@ for app in bot worker api; do
   docker build --platform linux/amd64 -f deploy/docker/Dockerfile \
     --build-arg "APP=$app" -t "vorelis-$app:local" .
 done
+docker build -f deploy/docker/web.Dockerfile -t vorelis-web:local .
 ```
+
+### Vite 開発サーバー
+
+ルートの `.env` で `VORELIS_PUBLIC_BASE_URL=http://localhost:5173` を指定する。
+`docker compose up --build --wait api` で API とその依存サービスを起動し、`web/` で
+`npm ci` と `npm run dev` を実行する。Vite は `/api` と `/healthz` を
+`http://localhost:8080` に転送する。ブラウザーでは `http://localhost:5173` を開く。
+
+`VITE_API_BASE_URL` はビルド時の API URL プレフィックスで、空なら同一オリジンにリクエストする。
+開発では `web/.env.local`、Docker ビルドでは `--build-arg VITE_API_BASE_URL=...` で指定できる。
+同一オリジンのプロキシを使う構成では空のまま利用できる。別オリジンで利用するには、配備側で
+資格情報付き CORS と Cookie の有効範囲、OAuth コールバックの経路を調整する必要がある。
 
 ## Helm で配備
 
@@ -67,6 +86,15 @@ helm upgrade --install vorelis deploy/helm/vorelis --kube-context "$KUBE_CONTEXT
 AWS SDK の既定の認証チェーンを使う場合は `secrets.s3` を空欄にできる。ワークロード ID を使う環境
 では、既存の ServiceAccount を `serviceAccountName` に指定できる。
 Secret の値を更新したときは参照先の Deployment を再起動する。
+
+### Web 管理画面
+
+`web.enabled=true` と `web.image` を設定すると、Web の Deployment と ClusterIP Service が追加される。
+Web はリリース内の API Service に `/api` と `/healthz` を転送するため、`api.enabled=true` を使う。
+Web Service を HTTPS の Ingress または Gateway で公開し、`api.publicBaseUrl` にその公開オリジンを指定する。
+チャートで Ingress を作る場合は `web.ingress.enabled=true` と `web.ingress.host` を指定し、必要に応じて
+`web.ingress.className` と `web.ingress.tls` を設定する。Ingress の作成は既定で無効。
+`helm template` で Web を含めて確認するには `--set web.enabled=true` を指定する。
 
 ### スプール共有
 

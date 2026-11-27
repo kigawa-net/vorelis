@@ -36,15 +36,16 @@ class ApiRoutesTest {
     private val sessionCookie = "$cookieName=$session"
     private val verifierName = "__Host-vorelis_oauth_verifier"
     private val signedUrl = "https://s3.example.test/signed"
+    private val meResponse = MeResponse("42", setOf(reads.guildA.id.toString()), listOf(GuildResponse(reads.guildA)))
     private var signCalls = 0
 
     private fun withApi(block: suspend io.ktor.server.testing.ApplicationTestBuilder.() -> Unit) = testApplication {
         application {
-            apiModule(testWeb, authorization, tokens, oauth, reads) { key, lifetime ->
+            apiModule(testWeb, authorization, tokens, oauth, reads) { key, lifetime, attachment ->
                 assertEquals(reads.keyA, key)
                 assertEquals(Duration.ofMinutes(5), lifetime)
                 signCalls++
-                signedUrl
+                if (attachment) "$signedUrl?attachment" else signedUrl
             }
         }
         block()
@@ -59,9 +60,8 @@ class ApiRoutesTest {
             header(HttpHeaders.Cookie, sessionCookie)
             bearerAuth("invalid")
         }, HttpStatusCode.Unauthorized, "unauthorized")
-        val me = MeResponse("42", setOf(reads.guildA.id.toString()))
-        assertEquals(me, client.get("/api/v1/me") { header(HttpHeaders.Cookie, sessionCookie) }.json<MeResponse>())
-        assertEquals(me, client.get("/api/v1/me") { bearerAuth(session) }.json<MeResponse>())
+        assertEquals(meResponse, client.get("/api/v1/me") { header(HttpHeaders.Cookie, sessionCookie) }.json<MeResponse>())
+        assertEquals(meResponse, client.get("/api/v1/me") { bearerAuth(session) }.json<MeResponse>())
     }
 
     @Test
@@ -106,7 +106,9 @@ class ApiRoutesTest {
         val download = client.get("$a/exports/${reads.exportA.id}/download") { bearerAuth(session) }
         assertEquals(HttpStatusCode.OK, download.status)
         assertEquals(DownloadResponse(signedUrl, 300), download.json<DownloadResponse>())
-        assertEquals(1, signCalls)
+        val attachment = client.get("$a/exports/${reads.exportA.id}/download?disposition=attachment") { bearerAuth(session) }
+        assertEquals(DownloadResponse("$signedUrl?attachment", 300), attachment.json<DownloadResponse>())
+        assertEquals(2, signCalls)
     }
 
     @Test
@@ -136,7 +138,7 @@ class ApiRoutesTest {
         assertTrue(setCookies.single { it.startsWith("$verifierName=") }.contains("Max-Age=0", ignoreCase = true))
         assertEquals(verifierCookie.substringBefore(';').substringAfter('='), oauth.verifier)
         val me = browser.get("/api/v1/me") { header(HttpHeaders.Cookie, issuedCookie.substringBefore(';')) }
-        assertEquals(MeResponse("42", setOf(reads.guildA.id.toString())), me.json<MeResponse>())
+        assertEquals(meResponse, me.json<MeResponse>())
 
         val crossOrigin = browser.post("/api/v1/auth/logout") { header(HttpHeaders.Origin, "https://other.example") }
         assertError(crossOrigin, HttpStatusCode.Forbidden, "forbidden")
@@ -182,7 +184,9 @@ class ApiRoutesTest {
         assertTrue(chunks.all { it.length < 4096 })
         val cookieHeader = chunks.joinToString("; ") { it.substringBefore(';') }
         val me = browser.get("/api/v1/me") { header(HttpHeaders.Cookie, cookieHeader) }
-        assertEquals(200, me.json<MeResponse>().guildIds.size)
+        val membership = me.json<MeResponse>()
+        assertEquals(200, membership.guildIds.size)
+        assertEquals(membership.guildIds, membership.guilds.map { it.id }.toSet())
         val logout = browser.post("/api/v1/auth/logout") { header(HttpHeaders.Cookie, cookieHeader) }
         assertEquals(3, checkNotNull(logout.headers.getAll(HttpHeaders.SetCookie)).count {
             it.contains("Max-Age=0", ignoreCase = true)
@@ -210,14 +214,17 @@ class ApiRoutesTest {
         private val track = RecordingTrack(UUID.randomUUID(), recordingA.id, 42u, 1u, 2)
         var page: Pair<Int, Long>? = null
         var largeGuildMembership = false
+        private val largeGuilds by lazy { List(200) { guildA.copy(id = UUID.randomUUID()) } }
 
         override fun guildsByDiscordIds(ids: Set<ULong>): List<Guild> {
             assertEquals(setOf(101uL, 999uL), ids)
-            if (largeGuildMembership) return List(200) { guildA.copy(id = UUID.randomUUID()) }
+            if (largeGuildMembership) return largeGuilds
             return listOf(guildA, guildB).filter { it.discordId in ids }
         }
 
         override fun guild(id: UUID) = listOf(guildA, guildB).singleOrNull { it.id == id }
+        override fun guildsByIds(ids: Set<UUID>) =
+            (if (largeGuildMembership) largeGuilds else listOf(guildA, guildB)).filter { it.id in ids }
         override fun channels(guildId: UUID) = listOf(channelA, channelB).filter { it.guildId == guildId }
         override fun recordings(guildId: UUID, limit: Int, offset: Long): List<RecordingSession> {
             page = limit to offset

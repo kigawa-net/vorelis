@@ -2,6 +2,7 @@ package net.kigawa.vorelis.api
 
 import kotlinx.serialization.Serializable
 import net.kigawa.vorelis.persistence.Channel
+import net.kigawa.vorelis.persistence.Guild
 import net.kigawa.vorelis.persistence.RecordingExport
 import net.kigawa.vorelis.persistence.RecordingParticipant
 import net.kigawa.vorelis.persistence.RecordingSession
@@ -18,7 +19,12 @@ internal data class ErrorResponse(val error: ErrorDetails)
 internal data class ErrorDetails(val code: String, val message: String)
 
 @Serializable
-internal data class MeResponse(val userId: String, val guildIds: Set<String>)
+internal data class MeResponse(val userId: String, val guildIds: Set<String>, val guilds: List<GuildResponse>)
+
+@Serializable
+internal data class GuildResponse(val id: String, val discordId: String, val name: String) {
+    constructor(guild: Guild) : this(guild.id.toString(), guild.discordId.toString(), guild.name)
+}
 
 @Serializable
 internal data class RecordingSummary(

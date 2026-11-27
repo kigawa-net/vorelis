@@ -1,0 +1,71 @@
+const apiBase = (import.meta.env.VITE_API_BASE_URL ?? "").replace(/\/+$/, "")
+
+export interface Guild {
+  id: string
+  discordId: string
+  name: string
+}
+
+export interface RecordingSummary {
+  id: string
+  channelId: string
+  status: string
+  startedAt: string | null
+  endedAt: string | null
+  participantCount: number
+}
+
+export interface RecordingExport {
+  id: string
+  trackId: string | null
+  format: string
+  bytes: number
+  createdAt: string
+}
+
+export interface RecordingDetail extends Omit<RecordingSummary, "channelId" | "participantCount"> {
+  channel: { id: string; discordId: string; name: string }
+  participants: { id: string; userId: string; joinedAt: string; leftAt: string | null }[]
+  tracks: { id: string; userId: string; ssrc: number; lastSeqNo: number | null }[]
+  segmentCount: number
+  exports: RecordingExport[]
+}
+
+export class ApiError extends Error {
+  constructor(readonly status: number, readonly code: string, message: string) {
+    super(message)
+  }
+}
+
+async function get<T>(path: string, signal: AbortSignal): Promise<T> {
+  const response = await fetch(apiBase + "/api/v1" + path, { credentials: "include", signal })
+  if (response.ok) return response.json()
+
+  const body = await response.json().catch(() => null)
+  throw new ApiError(
+    response.status,
+    body?.error?.code ?? "request_failed",
+    body?.error?.message ?? `HTTP ${response.status}`,
+  )
+}
+
+export const api = {
+  me: (signal: AbortSignal) => get<{ userId: string; guilds: Guild[] }>("/me", signal),
+  channels: (guildId: string, signal: AbortSignal) =>
+    get<RecordingDetail["channel"][]>(`/guilds/${encodeURIComponent(guildId)}/channels`, signal),
+  recordings: (guildId: string, limit: number, offset: number, signal: AbortSignal) => {
+    const query = new URLSearchParams({ guildId, limit: String(limit), offset: String(offset) })
+    return get<RecordingSummary[]>(`/recordings?${query}`, signal)
+  },
+  recording: (id: string, signal: AbortSignal) =>
+    get<RecordingDetail>(`/recordings/${encodeURIComponent(id)}`, signal),
+  exportUrl: (recordingId: string, exportId: string, disposition: "inline" | "attachment", signal: AbortSignal) =>
+    get<{ url: string; expiresInSeconds: number }>(
+      `/recordings/${encodeURIComponent(recordingId)}/exports/${encodeURIComponent(exportId)}/download?disposition=${disposition}`,
+      signal,
+    ),
+}
+
+export function discordLoginUrl(returnTo: string) {
+  return `${apiBase}/api/v1/auth/discord/login?${new URLSearchParams({ redirect: returnTo })}`
+}

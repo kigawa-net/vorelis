@@ -138,6 +138,7 @@ class ApiIntegrationTest {
 
             val downloadResponse = browser.get("/api/v1/recordings/${recordingA.id}/exports/${exportA.id}/download") {
                 header(HttpHeaders.Cookie, cookie)
+                parameter("disposition", "attachment")
             }
             assertEquals(HttpStatusCode.OK, downloadResponse.status)
             val download = downloadResponse.json<DownloadResponse>()
@@ -147,6 +148,7 @@ class ApiIntegrationTest {
                 val request = HttpRequest.newBuilder(URI(download.url)).timeout(Duration.ofSeconds(10)).build()
                 val response = client.send(request, HttpResponse.BodyHandlers.ofByteArray())
                 assertEquals(200, response.statusCode())
+                assertEquals("attachment", response.headers().firstValue("Content-Disposition").orElseThrow())
                 assertArrayEquals(expectedBytes, response.body())
             }
         }

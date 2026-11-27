@@ -11,6 +11,7 @@ import java.util.UUID
 
 internal interface RecordingReads {
     fun guildsByDiscordIds(ids: Set<ULong>): List<Guild>
+    fun guildsByIds(ids: Set<UUID>): List<Guild>
     fun guild(id: UUID): Guild?
     fun channels(guildId: UUID): List<Channel>
     fun recordings(guildId: UUID, limit: Int, offset: Long): List<RecordingSession>
@@ -26,6 +27,7 @@ internal interface RecordingReads {
 
 internal class MariaDbRecordingReads(private val db: MariaDbPersistence) : RecordingReads {
     override fun guildsByDiscordIds(ids: Set<ULong>) = db.guilds.listByDiscordIds(ids)
+    override fun guildsByIds(ids: Set<UUID>) = db.guilds.listByIds(ids)
     override fun guild(id: UUID) = db.guilds.find(id)
     override fun channels(guildId: UUID) = db.channels.listByGuild(guildId)
     override fun recordings(guildId: UUID, limit: Int, offset: Long) = db.sessions.listByGuild(guildId, limit, offset)

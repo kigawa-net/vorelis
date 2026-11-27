@@ -34,6 +34,12 @@ class GuildRepository internal constructor(private val database: Database) {
         Guilds.selectAll().where { Guilds.discordId inList discordIds }.map { it.toGuild() }
     }
 
+    fun listByIds(ids: Set<UUID>): List<Guild> = transaction(database) {
+        Guilds.selectAll().where { Guilds.id inList ids }
+            .orderBy(Guilds.nameValue to SortOrder.ASC, Guilds.id to SortOrder.ASC)
+            .map { it.toGuild() }
+    }
+
     private fun ResultRow.toGuild() = Guild(this[Guilds.id], this[Guilds.discordId], this[Guilds.nameValue])
 }
 

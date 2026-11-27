@@ -41,6 +41,8 @@ services:
 
   localstack:
     image: localstack/localstack:4.9.2
+    ports:
+      - "127.0.0.1:${VORELIS_S3_HOST_PORT:-4566}:4566"
     environment:
       <<: *s3-env
       SERVICES: s3
@@ -64,12 +66,29 @@ services:
     environment:
       <<: [*db-env, *s3-env]
       VORELIS_API_PORT: "8080"
-      VORELIS_PUBLIC_BASE_URL: ${VORELIS_PUBLIC_BASE_URL:-http://localhost:${VORELIS_API_HOST_PORT:-8080}}
+      VORELIS_PUBLIC_BASE_URL: ${VORELIS_PUBLIC_BASE_URL:-http://localhost:${VORELIS_WEB_HOST_PORT:-8081}}
+      # The API only presigns S3 GETs. The browser sends them to the published port.
+      VORELIS_S3_ENDPOINT: http://localhost:${VORELIS_S3_HOST_PORT:-4566}
       VORELIS_DISCORD_CLIENT_ID: ${VORELIS_DISCORD_CLIENT_ID:?set VORELIS_DISCORD_CLIENT_ID in .env}
       VORELIS_DISCORD_CLIENT_SECRET: ${VORELIS_DISCORD_CLIENT_SECRET:?set VORELIS_DISCORD_CLIENT_SECRET in .env}
       VORELIS_SESSION_SECRET: ${VORELIS_SESSION_SECRET:?set VORELIS_SESSION_SECRET in .env}
     ports:
       - "127.0.0.1:${VORELIS_API_HOST_PORT:-8080}:8080"
+
+  web:
+    image: vorelis-web:local
+    build:
+      context: .
+      dockerfile: deploy/docker/web.Dockerfile
+    depends_on:
+      - api
+    ports:
+      - "127.0.0.1:${VORELIS_WEB_HOST_PORT:-8081}:8080"
+    healthcheck:
+      test: [CMD, wget, -qO, /dev/null, http://127.0.0.1:8080/healthz]
+      interval: 5s
+      timeout: 3s
+      retries: 20
 
   worker:
     <<: *app
