@@ -1,0 +1,114 @@
+x-app: &app
+  platform: linux/amd64
+
+x-db-env: &db-env
+  VORELIS_DB_HOST: mariadb
+  VORELIS_DB_PORT: "3306"
+  VORELIS_DB_NAME: ${VORELIS_DB_NAME:-vorelis}
+  VORELIS_DB_USER: ${VORELIS_DB_USER:-vorelis}
+  VORELIS_DB_PASSWORD: ${VORELIS_DB_PASSWORD:?set VORELIS_DB_PASSWORD in .env}
+
+x-s3-env: &s3-env
+  VORELIS_S3_BUCKET: ${VORELIS_S3_BUCKET:-vorelis}
+  VORELIS_S3_REGION: ${VORELIS_S3_REGION:-us-east-1}
+  VORELIS_S3_ENDPOINT: http://localstack:4566
+  AWS_ACCESS_KEY_ID: test
+  AWS_SECRET_ACCESS_KEY: test
+
+x-storage-dependencies: &storage-dependencies
+  mariadb:
+    condition: service_healthy
+  localstack:
+    condition: service_healthy
+
+services:
+  mariadb:
+    image: mariadb:11.8
+    command: [--character-set-server=utf8mb4, --collation-server=utf8mb4_unicode_ci, --default-time-zone=+00:00]
+    environment:
+      TZ: UTC
+      MARIADB_ROOT_PASSWORD: ${MARIADB_ROOT_PASSWORD:?set MARIADB_ROOT_PASSWORD in .env}
+      MARIADB_DATABASE: ${VORELIS_DB_NAME:-vorelis}
+      MARIADB_USER: ${VORELIS_DB_USER:-vorelis}
+      MARIADB_PASSWORD: ${VORELIS_DB_PASSWORD:?set VORELIS_DB_PASSWORD in .env}
+    volumes:
+      - mariadb-data:/var/lib/mysql
+    healthcheck:
+      test: [CMD, healthcheck.sh, --connect, --innodb_initialized]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  localstack:
+    image: localstack/localstack:4.9.2
+    environment:
+      <<: *s3-env
+      SERVICES: s3
+    volumes:
+      - ./deploy/localstack/init-s3.sh:/etc/localstack/init/ready.d/init-s3.sh:ro
+    healthcheck:
+      test: [CMD-SHELL, 'awslocal s3api head-bucket --bucket "$${VORELIS_S3_BUCKET}" --region "$${VORELIS_S3_REGION}"']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  api:
+    <<: *app
+    image: vorelis-api:local
+    build:
+      context: .
+      dockerfile: deploy/docker/Dockerfile
+      args:
+        APP: api
+    depends_on: *storage-dependencies
+    environment:
+      <<: [*db-env, *s3-env]
+      VORELIS_API_PORT: "8080"
+      VORELIS_PUBLIC_BASE_URL: ${VORELIS_PUBLIC_BASE_URL:-http://localhost:${VORELIS_API_HOST_PORT:-8080}}
+      VORELIS_DISCORD_CLIENT_ID: ${VORELIS_DISCORD_CLIENT_ID:?set VORELIS_DISCORD_CLIENT_ID in .env}
+      VORELIS_DISCORD_CLIENT_SECRET: ${VORELIS_DISCORD_CLIENT_SECRET:?set VORELIS_DISCORD_CLIENT_SECRET in .env}
+      VORELIS_SESSION_SECRET: ${VORELIS_SESSION_SECRET:?set VORELIS_SESSION_SECRET in .env}
+    ports:
+      - "127.0.0.1:${VORELIS_API_HOST_PORT:-8080}:8080"
+
+  worker:
+    <<: *app
+    image: vorelis-worker:local
+    build:
+      context: .
+      dockerfile: deploy/docker/Dockerfile
+      args:
+        APP: worker
+    depends_on: *storage-dependencies
+    environment:
+      <<: [*db-env, *s3-env]
+      VORELIS_SPOOL_DIR: /app/spool
+    volumes:
+      - spool:/app/spool
+    stop_grace_period: 45s
+
+  bot:
+    <<: *app
+    image: vorelis-bot:local
+    build:
+      context: .
+      dockerfile: deploy/docker/Dockerfile
+      args:
+        APP: bot
+    profiles: [bot]
+    depends_on:
+      mariadb:
+        condition: service_healthy
+    environment:
+      <<: *db-env
+      VORELIS_TOKEN: ${VORELIS_TOKEN:-}
+      VORELIS_GUILD_ID: ${VORELIS_GUILD_ID:-}
+      VORELIS_CHANNEL_ID: ${VORELIS_CHANNEL_ID:-}
+      VORELIS_SPOOL_DIR: /app/spool
+    volumes:
+      - spool:/app/spool
+    stop_grace_period: 45s
+
+volumes:
+  mariadb-data:
+  spool:

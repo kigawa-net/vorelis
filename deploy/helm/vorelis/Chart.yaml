@@ -1,0 +1,5 @@
+apiVersion: v2
+name: vorelis
+description: Vorelis recorder, worker and API with external MariaDB and S3
+type: application
+version: 0.1.0

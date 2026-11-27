@@ -1,0 +1,123 @@
+{{- range $name := list "api" "bot" "worker" }}
+{{- $app := index $.Values $name }}
+{{- if $app.enabled }}
+{{- $labels := dict "release" $.Release.Name "component" $name }}
+{{- $usesSpool := ne $name "api" }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $.Release.Name }}-{{ $name }}
+  labels:
+    {{- include "vorelis.selectorLabels" $labels | nindent 4 }}
+spec:
+  {{- if eq $name "bot" }}
+  replicas: 1
+  strategy:
+    type: Recreate
+  {{- else }}
+  replicas: {{ $app.replicas }}
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "vorelis.selectorLabels" $labels | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "vorelis.selectorLabels" $labels | nindent 8 }}
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") $ | sha256sum }}
+    spec:
+      {{- with $.Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $.Values.serviceAccountName }}
+      serviceAccountName: {{ . | quote }}
+      {{- end }}
+      nodeSelector:
+        kubernetes.io/os: linux
+        kubernetes.io/arch: amd64
+      {{- if and $usesSpool (eq $.Values.spool.accessMode "ReadWriteOnce") }}
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: kubernetes.io/hostname
+                    operator: In
+                    values:
+                      - {{ required "spool.nodeHostname is required with ReadWriteOnce" $.Values.spool.nodeHostname | quote }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+        {{- if $usesSpool }}
+        fsGroup: 10001
+        fsGroupChangePolicy: OnRootMismatch
+        {{- end }}
+      {{- if $usesSpool }}
+      terminationGracePeriodSeconds: 45
+      {{- end }}
+      containers:
+        - name: {{ $name }}
+          image: {{ $app.image | quote }}
+          imagePullPolicy: {{ $.Values.imagePullPolicy }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          envFrom:
+            - configMapRef:
+                name: {{ $.Release.Name }}-config
+          env:
+            {{- include "vorelis.secretEnv" (dict "name" (required "secrets.database is required" $.Values.secrets.database) "keys" (list "VORELIS_DB_PASSWORD")) | nindent 12 }}
+            {{- if eq $name "bot" }}
+            {{- include "vorelis.secretEnv" (dict "name" (required "secrets.bot is required" $.Values.secrets.bot) "keys" (list "VORELIS_TOKEN")) | nindent 12 }}
+            {{- else if eq $name "api" }}
+            {{- include "vorelis.secretEnv" (dict "name" (required "secrets.api is required" $.Values.secrets.api) "keys" (list "VORELIS_SESSION_SECRET" "VORELIS_DISCORD_CLIENT_ID" "VORELIS_DISCORD_CLIENT_SECRET")) | nindent 12 }}
+            {{- end }}
+            {{- if and (ne $name "bot") $.Values.secrets.s3 }}
+            {{- include "vorelis.secretEnv" (dict "name" $.Values.secrets.s3 "keys" (list "AWS_ACCESS_KEY_ID" "AWS_SECRET_ACCESS_KEY")) | nindent 12 }}
+            - name: AWS_SESSION_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $.Values.secrets.s3 | quote }}
+                  key: AWS_SESSION_TOKEN
+                  optional: true
+            {{- end }}
+          {{- if eq $name "api" }}
+          ports:
+            - name: http
+              containerPort: {{ $app.port }}
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+          {{- end }}
+          {{- if $usesSpool }}
+          volumeMounts:
+            - name: spool
+              mountPath: /app/spool
+          {{- end }}
+      {{- if $usesSpool }}
+      volumes:
+        - name: spool
+          persistentVolumeClaim:
+            claimName: {{ $.Release.Name }}-spool
+      {{- end }}
+{{- end }}
+{{- end }}

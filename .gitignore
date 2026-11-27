@@ -3,3 +3,6 @@
 /.kotlin/
 **/build/
 /recordings/
+/.env
+/.env.*
+!/.env.example

@@ -22,3 +22,45 @@ jobs:
         with:
           validate-wrappers: true
       - run: ./gradlew build
+
+  deployment-config:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: azure/setup-helm@v4
+        with:
+          version: v4.3.2
+      - name: Validate Helm chart
+        run: |
+          helm lint deploy/helm/vorelis --set bot.enabled=true
+          helm template vorelis deploy/helm/vorelis --set bot.enabled=true --set secrets.s3=vorelis-s3 > /dev/null
+          helm template vorelis deploy/helm/vorelis --set bot.enabled=true \
+            --set spool.accessMode=ReadWriteOnce --set spool.nodeHostname=ci-node > /dev/null
+      - name: Validate Compose configuration
+        run: docker compose --env-file .env.example --profile bot config --quiet
+
+  container-build:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [bot, worker, api]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@v4
+      - name: Build image locally
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: deploy/docker/Dockerfile
+          platforms: linux/amd64
+          build-args: APP=${{ matrix.app }}
+          tags: vorelis-${{ matrix.app }}:ci
+          load: true
+          push: false
+          cache-from: type=gha,scope=vorelis-${{ matrix.app }}
+          cache-to: type=gha,scope=vorelis-${{ matrix.app }},mode=max

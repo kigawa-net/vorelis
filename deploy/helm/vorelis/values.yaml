@@ -1,0 +1,48 @@
+imagePullPolicy: IfNotPresent
+imagePullSecrets: []
+# Optional existing service account for the pods (for example, for workload identity).
+serviceAccountName: ""
+
+bot:
+  enabled: false
+  image: vorelis-bot:local
+  guildId: ""
+  channelId: ""
+  segmentSeconds: 60
+worker:
+  enabled: true
+  image: vorelis-worker:local
+  replicas: 1
+api:
+  enabled: true
+  image: vorelis-api:local
+  replicas: 1
+  port: 8080
+  publicBaseUrl: https://vorelis.example.com
+
+database:
+  host: mariadb.example.com
+  port: 3306
+  name: vorelis
+  user: vorelis
+s3:
+  bucket: vorelis
+  region: us-east-1
+  # Omit for AWS S3. For a compatible service, use a URL reachable by pods and download clients.
+  endpoint: ""
+
+# Existing Secret names in the release namespace. See deploy/README.md for keys.
+secrets:
+  database: vorelis-database
+  api: vorelis-api
+  bot: vorelis-bot
+  # Leave empty to use the AWS SDK's default credential chain without a Secret.
+  s3: ""
+
+spool:
+  size: 10Gi
+  # Empty uses the cluster's default StorageClass.
+  storageClassName: ""
+  accessMode: ReadWriteMany
+  # Required with ReadWriteOnce. Use the value of the node's kubernetes.io/hostname label.
+  nodeHostname: ""

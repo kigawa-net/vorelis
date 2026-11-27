@@ -1,0 +1,18 @@
+{{- if or .Values.bot.enabled .Values.worker.enabled }}
+{{- if not (has .Values.spool.accessMode (list "ReadWriteMany" "ReadWriteOnce")) }}
+{{- fail "spool.accessMode must be ReadWriteMany or ReadWriteOnce" }}
+{{- end }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ .Release.Name }}-spool
+spec:
+  accessModes:
+    - {{ .Values.spool.accessMode }}
+  {{- with .Values.spool.storageClassName }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.spool.size | quote }}
+{{- end }}

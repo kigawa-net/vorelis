@@ -12,6 +12,7 @@ Phase 02 では MariaDB の永続化基盤とジョブキュー、音声セグ�
 - 永続化とジョブキューの設計: [docs/adr/0003-persistence-and-job-queue.md](docs/adr/0003-persistence-and-job-queue.md)
 - セグメントの保存と転送の設計: [docs/adr/0004-storage-layout.md](docs/adr/0004-storage-layout.md)
 - ジョブワーカーの設計: [docs/adr/0005-worker-loop.md](docs/adr/0005-worker-loop.md)
+- Docker Compose と Helm による配備: [配備ガイド](deploy/README.md)
 - 保存形式: [docs/specs/opuspack-v0.md](docs/specs/opuspack-v0.md)
 
 ## 構成

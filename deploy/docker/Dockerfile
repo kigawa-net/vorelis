@@ -1,0 +1,50 @@
+# syntax=docker/dockerfile:1.20
+ARG APP=api
+
+FROM eclipse-temurin:25-jdk AS gradle
+WORKDIR /src
+ENV GRADLE_USER_HOME=/opt/gradle
+COPY gradlew ./
+COPY gradle/wrapper/ gradle/wrapper/
+RUN ./gradlew --no-daemon --version
+COPY settings.gradle.kts build.gradle.kts gradle.properties ./
+COPY gradle/libs.versions.toml gradle/
+COPY --parents ./apps/*/build.gradle.kts ./modules/*/build.gradle.kts ./
+COPY deploy/docker/resolve-dependencies.gradle /tmp/
+ARG APP
+RUN ./gradlew --no-daemon --init-script /tmp/resolve-dependencies.gradle ":apps:${APP}:resolveContainerDependencies"
+
+FROM gradle AS build
+COPY --parents ./apps/*/src/main ./modules/*/src/main ./
+RUN ./gradlew --no-daemon ":apps:${APP}:installDist" \
+    && mv "apps/${APP}/build/install/${APP}" /dist \
+    && rm "/dist/bin/${APP}.bat" \
+    && ln -s "${APP}" /dist/bin/start
+
+FROM eclipse-temurin:25-jre AS runtime
+WORKDIR /app
+RUN groupadd --gid 10001 vorelis \
+    && useradd --uid 10001 --gid 10001 --no-create-home vorelis \
+    && install -d -o 10001 -g 10001 /app/spool
+
+FROM runtime AS runtime-bot
+USER 10001:10001
+
+FROM runtime AS runtime-api
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends curl \
+    && rm -rf /var/lib/apt/lists/*
+USER 10001:10001
+EXPOSE 8080
+HEALTHCHECK --interval=10s --timeout=3s --start-period=30s \
+    CMD curl --fail --silent --show-error "http://127.0.0.1:${VORELIS_API_PORT:-8080}/healthz" || exit 1
+
+FROM runtime AS runtime-worker
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ffmpeg \
+    && rm -rf /var/lib/apt/lists/*
+USER 10001:10001
+
+FROM runtime-${APP} AS final
+COPY --from=build /dist/ /app/
+ENTRYPOINT ["/app/bin/start"]

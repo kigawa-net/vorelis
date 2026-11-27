@@ -1,0 +1,92 @@
+# Vorelis の起動と配備
+
+## Docker Compose でローカル起動
+
+リポジトリのルートで実行する。Docker Compose と BuildKit を使用する。アプリのイメージは
+`linux/amd64` 向け。bot の JDAVE native は Linux x86-64 用を同梱する。
+
+```sh
+cp .env.example .env
+docker compose config --quiet
+docker compose up --build --wait
+curl --fail --include http://localhost:8080/healthz
+```
+
+MariaDB 11.8、LocalStack の S3、API、worker が起動する。ダミーの OAuth 設定のまま
+`/healthz` の HTTP 200 を確認できる。ホストの 8080 が使用中なら `.env` の `VORELIS_API_HOST_PORT` を変更し、
+変更先のポートにリクエストする。MariaDB は UTF-8（`utf8mb4`）と UTC を使い、データを
+名前付きボリュームに保存する。初回起動で DB とユーザーを作る。既存ボリュームでパスワードを
+変更する場合は DB 側でも変更する。LocalStack は起動フックで S3 バケットを作る。Compose 内部の
+エンドポイントを使うため、API の署名付きダウンロード URL はホストのブラウザーからは到達できない。
+LocalStack のデータは開発用で、コンテナの再作成で失われる。
+
+録音する場合は `.env` に `VORELIS_TOKEN`、`VORELIS_GUILD_ID`、`VORELIS_CHANNEL_ID` を設定し、
+`docker compose --profile bot up --build --wait` を実行する。bot と worker は同じ `spool`
+ボリュームを UID/GID `10001:10001` で読み書きする。`docker compose --profile bot down` で停止する。
+`down --volumes` は MariaDB とスプールのデータを削除する。
+
+個別にイメージをビルドする場合は次を実行する。
+
+```sh
+for app in bot worker api; do
+  docker build --platform linux/amd64 -f deploy/docker/Dockerfile \
+    --build-arg "APP=$app" -t "vorelis-$app:local" .
+done
+```
+
+## Helm で配備
+
+1. 対象 namespace から接続できる MariaDB データベースと S3 バケットを用意する。
+   DB ユーザーにはアプリの読み書き権限と Flyway がスキーマを更新する権限を付与する。
+   API と worker に必要な S3 権限を用意する。S3 互換サービスを使う場合は
+   `s3.endpoint` を Pod とダウンロードクライアントの双方が到達できる URL にする。
+2. 同じ namespace に下表の Secret を用意し、`secrets.*` にその名前を設定する。
+3. `values-production.yaml` に `database`、`s3`、`api.publicBaseUrl`、ストレージの設定と
+   各 `*.image` にクラスタから取得できるイメージ参照を指定する。必要に応じて `imagePullSecrets`
+   を設定する。bot を起動する場合は `bot.enabled=true` とし、`bot.guildId` と `bot.channelId` を
+   YAML の文字列で指定する。API を外部公開する場合は ClusterIP Service の前段に
+   HTTPS の Ingress または Gateway を用意し、Discord OAuth2 のリダイレクト URI に
+   `<api.publicBaseUrl>/api/v1/auth/discord/callback` を登録する。
+4. レンダリングで設定を確認してから、配備先のコンテキストを `KUBE_CONTEXT` に設定し、namespace を指定して Helm を実行する。
+
+```sh
+helm lint deploy/helm/vorelis -f values-production.yaml
+helm template vorelis deploy/helm/vorelis -n vorelis -f values-production.yaml
+helm upgrade --install vorelis deploy/helm/vorelis --kube-context "$KUBE_CONTEXT" --namespace vorelis \
+  --create-namespace -f values-production.yaml --wait --timeout 10m
+```
+
+| values の項目 | 既存 Secret のキー | 使用するアプリ |
+| --- | --- | --- |
+| `secrets.database` | `VORELIS_DB_PASSWORD` | bot、worker、API |
+| `secrets.api` | `VORELIS_SESSION_SECRET`、`VORELIS_DISCORD_CLIENT_ID`、`VORELIS_DISCORD_CLIENT_SECRET` | API |
+| `secrets.bot` | `VORELIS_TOKEN` | bot |
+| `secrets.s3` | `AWS_ACCESS_KEY_ID`、`AWS_SECRET_ACCESS_KEY`、任意の `AWS_SESSION_TOKEN` | worker、API |
+
+セッションの秘密値には UTF-8 で 32 バイト以上のランダムな値を使い、API レプリカ間で共有する。
+AWS SDK の既定の認証チェーンを使う場合は `secrets.s3` を空欄にできる。ワークロード ID を使う環境
+では、既存の ServiceAccount を `serviceAccountName` に指定できる。
+Secret の値を更新したときは参照先の Deployment を再起動する。
+
+### スプール共有
+
+- `ReadWriteMany` が既定。複数ノードから共有マウントできる StorageClass を選ぶ。
+- `ReadWriteOnce` では `spool.nodeHostname` にノードの `kubernetes.io/hostname` ラベル値を指定する。
+  必須の node affinity により bot と worker が同じノードに配置される。使用するストレージは同じノードの
+  複数 Pod による同時マウントに対応している必要がある。指定ノードが利用できない間はスプールを使う Pod を配置できない。
+- どちらも Pod の UID/GID `10001:10001` で書き込めるようにする。CSI ドライバーや NFS の設定によって
+  `fsGroup` が反映されない場合は、事前にボリューム側の権限を設定する。
+  スプールには未転送データが残るため、リリースを削除する前に転送完了と PVC の保全を確認する。
+  PVC の access mode や StorageClass を変更する場合は、データ移行と PVC の作り直しを計画する。
+- bot は 1 レプリカで、更新時は旧 Pod を停止してから新 Pod を起動する。
+  1 つの録音先を複数リリースで共有すると重複録音が起きる。
+
+### Flyway と起動順
+
+bot、worker、API はそれぞれ起動時に Flyway を実行する。同じ DB へのマイグレーションは
+Flyway のロックで直列化される。Compose は MariaDB が healthy になってからアプリを起動し、
+API と worker は S3 バケットの作成も待つ。Helm で配備する場合は初回配備とスキーマを変更する更新で、
+先に DB の到達性と権限を確認し、API を 1 レプリカで起動して `/healthz` を確認してから worker と
+bot を有効にできる。初回は `worker.enabled=false` と `bot.enabled=false` で API だけを起動できる。
+既存リリースから非互換なスキーマに更新する場合は、先に旧バージョンの全プロセスを停止するか、
+旧バージョンでも動く段階的なマイグレーションを用意する。`/healthz` はプロセスの稼働を確認する。

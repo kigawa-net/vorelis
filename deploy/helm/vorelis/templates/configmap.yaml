@@ -1,0 +1,20 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-config
+data:
+  VORELIS_DB_HOST: {{ .Values.database.host | quote }}
+  VORELIS_DB_PORT: {{ .Values.database.port | quote }}
+  VORELIS_DB_NAME: {{ .Values.database.name | quote }}
+  VORELIS_DB_USER: {{ .Values.database.user | quote }}
+  VORELIS_S3_BUCKET: {{ .Values.s3.bucket | quote }}
+  VORELIS_S3_REGION: {{ .Values.s3.region | quote }}
+  {{- with .Values.s3.endpoint }}
+  VORELIS_S3_ENDPOINT: {{ . | quote }}
+  {{- end }}
+  VORELIS_SPOOL_DIR: /app/spool
+  VORELIS_GUILD_ID: {{ .Values.bot.guildId | quote }}
+  VORELIS_CHANNEL_ID: {{ .Values.bot.channelId | quote }}
+  VORELIS_SEGMENT_SECONDS: {{ .Values.bot.segmentSeconds | quote }}
+  VORELIS_API_PORT: {{ .Values.api.port | quote }}
+  VORELIS_PUBLIC_BASE_URL: {{ .Values.api.publicBaseUrl | quote }}
