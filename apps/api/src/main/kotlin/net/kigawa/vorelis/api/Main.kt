@@ -40,6 +40,7 @@ fun main() {
                         metrics.registerPendingJobs { db.jobs.countPending() }
                         apiModule(
                             config.web, authorization, tokens, oauth, MariaDbRecordingReads(db), metrics,
+                            RepositoryAuditSink(db.auditLogs), RateLimiter(config.rateLimit), config.rateLimit.trustedProxyHops,
                             storage::presignedGetUrl,
                         )
                     }.start(wait = true)
@@ -61,6 +62,7 @@ private class ApiConfig(
     val database: DatabaseConfig,
     val storage: S3StorageConfig,
     val metricsToken: String?,
+    val rateLimit: RateLimitConfig,
 ) {
     companion object {
         fun fromEnvironment(env: Map<String, String>): ApiConfig {
@@ -84,6 +86,7 @@ private class ApiConfig(
                 required("VORELIS_DISCORD_CLIENT_SECRET"), required("VORELIS_SESSION_SECRET").encodeToByteArray(),
                 DatabaseConfig.fromEnvironment(env), S3StorageConfig.fromEnvironment(env),
                 env["VORELIS_METRICS_TOKEN"]?.takeIf { it.isNotBlank() },
+                RateLimitConfig.fromEnvironment(env),
             )
         }
     }

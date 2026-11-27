@@ -1,7 +1,9 @@
 package net.kigawa.vorelis.persistence
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.put
 import org.flywaydb.core.Flyway
 import org.jetbrains.exposed.v1.jdbc.Database
 import org.jetbrains.exposed.v1.jdbc.transactions.TransactionManager
@@ -482,6 +484,40 @@ class MariaDbPersistenceTest {
     private fun databaseNow(): Instant = query("SELECT UTC_TIMESTAMP(3)") {
         check(it.next())
         it.getObject(1, LocalDateTime::class.java).toUtcInstant()
+    }
+
+    @Test
+    fun `audit log records entries and lists them per recording newest first`() {
+        val session = session(231u)
+        val other = session(232u)
+        val audit = persistence.auditLogs
+        fun details(id: UUID, tag: String) = kotlinx.serialization.json.buildJsonObject {
+            put("recordingId", id.toString())
+            put("tag", tag)
+        }
+        audit.record(session.guildId, 42u, "export.download", details(session.id, "first"))
+        Thread.sleep(5)
+        audit.record(session.guildId, null, "access.denied", details(session.id, "second"))
+        audit.record(other.guildId, ULong.MAX_VALUE, "export.download", details(other.id, "other"))
+        audit.record(null, 1u, "auth.login", kotlinx.serialization.json.buildJsonObject { put("guildCount", 2) })
+
+        val logs = audit.listBySession(session.id)
+        assertEquals(listOf("second", "first"), logs.map { (it.details["tag"] as JsonPrimitive).content })
+        assertEquals(listOf("access.denied", "export.download"), logs.map { it.action })
+        assertEquals(listOf(null, 42uL), logs.map { it.actorUserId })
+        assertTrue(logs.all { it.guildId == session.guildId })
+        assertEquals(listOf("first"), audit.listBySession(session.id, limit = 1, offset = 1).map { (it.details["tag"] as JsonPrimitive).content })
+        assertEquals(ULong.MAX_VALUE, audit.listBySession(other.id).single().actorUserId)
+        assertEquals(1L, count("SELECT COUNT(*) FROM audit_logs WHERE action = 'auth.login' AND guild_id IS NULL"))
+    }
+
+    @Test
+    fun `audit log rejects oversized details and invalid actions`() {
+        val audit = persistence.auditLogs
+        val big = kotlinx.serialization.json.buildJsonObject { put("x", "a".repeat(AuditLogRepository.MAX_DETAILS_CHARS)) }
+        assertThrows(IllegalArgumentException::class.java) { audit.record(null, null, "auth.login", big) }
+        assertThrows(IllegalArgumentException::class.java) { audit.record(null, null, "", JsonObject(emptyMap())) }
+        assertThrows(IllegalArgumentException::class.java) { audit.record(null, null, "a".repeat(65), JsonObject(emptyMap())) }
     }
 
     private fun count(sql: String): Long = query(sql) {

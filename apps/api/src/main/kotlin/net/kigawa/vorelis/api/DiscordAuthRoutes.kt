@@ -13,6 +13,8 @@ import io.ktor.server.routing.post
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import net.kigawa.vorelis.auth.DiscordAuthorization
 import net.kigawa.vorelis.auth.DiscordOAuthClient
 import net.kigawa.vorelis.auth.SessionTokens
@@ -29,6 +31,7 @@ internal fun Route.discordAuthRoutes(
     oauth: DiscordOAuthClient,
     reads: RecordingReads,
     cookies: AuthCookies,
+    audit: SafeAuditSink,
 ) {
     get("/auth/discord/login") {
         val redirect = safeRedirect(call.request.queryParameters["redirect"] ?: "/")
@@ -56,6 +59,7 @@ internal fun Route.discordAuthRoutes(
         val guildIds = withContext(Dispatchers.IO) {
             reads.guildsByDiscordIds(discordGuildIds).map { it.id.toString() }.toSet()
         }
+        audit.record(null, userId.toULongOrNull(), AuditActions.LOGIN, buildJsonObject { put("guildCount", guildIds.size) })
         cookies.writeSession(call, tokens.issue(userId, guildIds), tokens.lifetime.seconds.toInt())
         call.respondRedirect(web.origin + redirect)
     }

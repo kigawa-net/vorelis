@@ -16,7 +16,9 @@ import io.ktor.server.metrics.micrometer.MicrometerMetrics
 import io.ktor.server.plugins.calllogging.CallLogging
 import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.server.plugins.statuspages.StatusPages
+import io.ktor.server.plugins.origin
 import io.ktor.server.request.httpMethod
+import io.ktor.server.request.path
 import io.ktor.server.response.header
 import io.ktor.server.response.respond
 import io.ktor.server.response.respondText
@@ -29,6 +31,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import net.kigawa.vorelis.auth.DiscordAuthorization
 import net.kigawa.vorelis.auth.DiscordOAuthClient
 import net.kigawa.vorelis.auth.SessionClaims
@@ -48,7 +52,7 @@ internal fun Application.apiModule(
     oauth: DiscordOAuthClient,
     reads: RecordingReads,
     signDownload: suspend (ExportKey, Duration, Boolean) -> String,
-) = apiModule(web, authorization, tokens, oauth, reads, ApiMetrics(), signDownload)
+) = apiModule(web, authorization, tokens, oauth, reads, ApiMetrics(), signDownload = signDownload)
 
 internal fun Application.apiModule(
     web: WebConfig,
@@ -57,9 +61,13 @@ internal fun Application.apiModule(
     oauth: DiscordOAuthClient,
     reads: RecordingReads,
     metrics: ApiMetrics,
+    auditSink: AuditSink = AuditSink.None,
+    rateLimiter: RateLimiter = RateLimiter(),
+    trustedProxyHops: Int = 0,
     signDownload: suspend (ExportKey, Duration, Boolean) -> String,
 ) {
     val logger = environment.log
+    val audit = SafeAuditSink(auditSink, logger)
     install(ContentNegotiation) { json() }
     install(MicrometerMetrics) {
         // The default "address" tag comes from the client-controlled Host header, so drop it.
@@ -93,6 +101,23 @@ internal fun Application.apiModule(
     }
 
     val cookies = AuthCookies(web.secureCookies)
+    intercept(ApplicationCallPipeline.Plugins) {
+        val path = call.request.path()
+        if (path == "/healthz" || path == "/metrics") return@intercept
+        val session = readSession(call, tokens, cookies)
+        val decision = if (session != null) {
+            rateLimiter.checkUser(session.userId)
+        } else {
+            rateLimiter.checkAnonymous(
+                clientIp(call.request.origin.remoteAddress, call.request.headers.getAll("X-Forwarded-For").orEmpty(), trustedProxyHops),
+            )
+        }
+        if (decision is RateLimitDecision.Limited) {
+            call.response.header(HttpHeaders.RetryAfter, decision.retryAfterSeconds.toString())
+            call.respondError(ApiFailure(HttpStatusCode.TooManyRequests, "rate_limited", "Too many requests"))
+            finish()
+        }
+    }
     routing {
         get("/healthz") { call.respond(HealthResponse("ok")) }
         get("/metrics") {
@@ -110,14 +135,14 @@ internal fun Application.apiModule(
             }
         }
         route("/api/v1") {
-            discordAuthRoutes(web, authorization, tokens, oauth, reads, cookies)
-            authenticatedGet("/me", tokens, cookies) { session ->
+            discordAuthRoutes(web, authorization, tokens, oauth, reads, cookies, audit)
+            authenticatedGet("/me", tokens, cookies, audit) { session ->
                 val guilds = withContext(Dispatchers.IO) {
                     reads.guildsByIds(session.guildIds.mapTo(mutableSetOf(), UUID::fromString))
                 }
                 call.respond(MeResponse(session.userId, session.guildIds, guilds.map(::GuildResponse)))
             }
-            authenticatedGet("/recordings", tokens, cookies) { session ->
+            authenticatedGet("/recordings", tokens, cookies, audit) { session ->
                 val query = call.request.queryParameters
                 val guildId = parseUuid(query["guildId"])
                 requireGuild(session, guildId)
@@ -130,7 +155,7 @@ internal fun Application.apiModule(
                 }
                 call.respond(summaries)
             }
-            authenticatedGet("/recordings/{id}", tokens, cookies) { session ->
+            authenticatedGet("/recordings/{id}", tokens, cookies, audit) { session ->
                 val id = parseUuid(call.parameters["id"])
                 val detail = withContext(Dispatchers.IO) {
                     val recording = reads.authorizedRecording(id, session)
@@ -145,7 +170,7 @@ internal fun Application.apiModule(
                 }
                 call.respond(detail)
             }
-            authenticatedGet("/recordings/{id}/transcript", tokens, cookies) { session ->
+            authenticatedGet("/recordings/{id}/transcript", tokens, cookies, audit) { session ->
                 val id = parseUuid(call.parameters["id"])
                 val transcript = withContext(Dispatchers.IO) {
                     reads.authorizedRecording(id, session)
@@ -153,7 +178,7 @@ internal fun Application.apiModule(
                 }
                 call.respond(TranscriptResponse(transcript))
             }
-            authenticatedGet("/recordings/{id}/summary", tokens, cookies) { session ->
+            authenticatedGet("/recordings/{id}/summary", tokens, cookies, audit) { session ->
                 val id = parseUuid(call.parameters["id"])
                 val summary = withContext(Dispatchers.IO) {
                     reads.authorizedRecording(id, session)
@@ -161,7 +186,7 @@ internal fun Application.apiModule(
                 }
                 call.respond(SummaryResponse(summary))
             }
-            authenticatedGet("/recordings/{id}/exports/{exportId}/download", tokens, cookies) { session ->
+            authenticatedGet("/recordings/{id}/exports/{exportId}/download", tokens, cookies, audit) { session ->
                 val id = parseUuid(call.parameters["id"])
                 val exportId = parseUuid(call.parameters["exportId"])
                 val attachment = when (call.request.queryParameters["disposition"]) {
@@ -169,7 +194,7 @@ internal fun Application.apiModule(
                     "attachment" -> true
                     else -> throw badRequest()
                 }
-                val key = withContext(Dispatchers.IO) {
+                val (key, recording) = withContext(Dispatchers.IO) {
                     val recording = reads.authorizedRecording(id, session)
                     val export = reads.export(id, exportId) ?: throw notFound()
                     val channel = reads.channel(recording.channelId)?.takeIf { it.guildId == recording.guildId }
@@ -177,11 +202,16 @@ internal fun Application.apiModule(
                     val guild = reads.guild(recording.guildId) ?: throw notFound()
                     ExportKey.parse(export.objectKey).takeIf {
                         it.sessionId == id && it.channelId == channel.discordId && it.guildId == guild.discordId
-                    } ?: throw notFound()
+                    }?.let { it to recording } ?: throw notFound()
                 }
-                call.respond(DownloadResponse(signDownload(key, downloadLifetime, attachment), downloadLifetime.seconds))
+                val url = signDownload(key, downloadLifetime, attachment)
+                audit.record(recording.guildId, session.userId.toULongOrNull(), AuditActions.EXPORT_DOWNLOAD, buildJsonObject {
+                    put("recordingId", id.toString())
+                    put("exportId", exportId.toString())
+                })
+                call.respond(DownloadResponse(url, downloadLifetime.seconds))
             }
-            authenticatedGet("/guilds/{guildId}/channels", tokens, cookies) { session ->
+            authenticatedGet("/guilds/{guildId}/channels", tokens, cookies, audit) { session ->
                 val guildId = parseUuid(call.parameters["guildId"])
                 requireGuild(session, guildId)
                 val channels = withContext(Dispatchers.IO) { reads.channels(guildId).map(::ChannelResponse) }
@@ -191,32 +221,50 @@ internal fun Application.apiModule(
     }
 }
 
+private fun readSession(call: ApplicationCall, tokens: SessionTokens, cookies: AuthCookies): SessionClaims? {
+    val header = call.request.headers[HttpHeaders.Authorization]
+    val token = if (header == null) {
+        cookies.readSession(call)
+    } else {
+        header.takeIf { it.startsWith("Bearer ", ignoreCase = true) }?.substring(7)
+    }
+    return token?.let(tokens::verify)
+}
+
 private fun Route.authenticatedGet(
     path: String,
     tokens: SessionTokens,
     cookies: AuthCookies,
+    audit: SafeAuditSink,
     handler: suspend RoutingContext.(SessionClaims) -> Unit,
 ) {
     get(path) {
-        val header = call.request.headers[HttpHeaders.Authorization]
-        val token = if (header == null) {
-            cookies.readSession(call)
-        } else {
-            header.takeIf { it.startsWith("Bearer ", ignoreCase = true) }?.substring(7)
-        }
-        val session = token?.let(tokens::verify) ?: throw ApiFailure(
+        val session = readSession(call, tokens, cookies) ?: throw ApiFailure(
             HttpStatusCode.Unauthorized, "unauthorized", "A valid session is required",
         )
-        handler(session)
+        try {
+            handler(session)
+        } catch (failure: ApiFailure) {
+            failure.denial?.let { audit.denied(session, "/api/v1$path", it) }
+            throw failure
+        }
     }
 }
 
 private fun requireGuild(session: SessionClaims, guildId: UUID) {
-    if (guildId.toString() !in session.guildIds) throw forbidden()
+    if (guildId.toString() !in session.guildIds) {
+        throw ApiFailure(HttpStatusCode.Forbidden, "forbidden", "Access denied", Denial("guild_not_member"))
+    }
 }
 
 private fun RecordingReads.authorizedRecording(id: UUID, session: SessionClaims): RecordingSession =
-    recording(id)?.takeIf { it.guildId.toString() in session.guildIds } ?: throw notFound()
+    recording(id)?.also {
+        if (it.guildId.toString() !in session.guildIds) {
+            throw ApiFailure(
+                HttpStatusCode.NotFound, "not_found", "Resource not found", Denial("recording_other_guild", it.guildId, id),
+            )
+        }
+    } ?: throw notFound()
 
 private fun parseUuid(value: String?): UUID {
     val id = try {
@@ -228,7 +276,12 @@ private fun parseUuid(value: String?): UUID {
     return id
 }
 
-internal class ApiFailure(val status: HttpStatusCode, val code: String, message: String) : RuntimeException(message)
+internal class ApiFailure(
+    val status: HttpStatusCode,
+    val code: String,
+    message: String,
+    val denial: Denial? = null,
+) : RuntimeException(message)
 
 internal fun badRequest() = ApiFailure(HttpStatusCode.BadRequest, "bad_request", "Invalid request")
 
@@ -236,7 +289,7 @@ internal fun forbidden() = ApiFailure(HttpStatusCode.Forbidden, "forbidden", "Ac
 
 private fun notFound() = ApiFailure(HttpStatusCode.NotFound, "not_found", "Resource not found")
 
-private suspend fun ApplicationCall.respondError(failure: ApiFailure) {
+internal suspend fun ApplicationCall.respondError(failure: ApiFailure) {
     if (failure.status == HttpStatusCode.Unauthorized) response.header(HttpHeaders.WWWAuthenticate, "Bearer")
     val body = Json.encodeToString(ErrorResponse(ErrorDetails(failure.code, failure.message.orEmpty())))
     respondText(body, ContentType.Application.Json, failure.status)

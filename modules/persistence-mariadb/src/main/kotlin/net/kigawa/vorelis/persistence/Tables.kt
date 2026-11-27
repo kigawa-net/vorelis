@@ -112,4 +112,12 @@ internal object Jobs : UuidTable("processing_jobs") {
     val lastError = text("last_error").nullable()
 }
 
+internal object AuditLogs : UuidTable("audit_logs") {
+    val guildId = javaUUID("guild_id").nullable()
+    val actorUserId = ulong("actor_user_id").nullable()
+    val action = varchar("action", 64)
+    val details = text("details")
+    val createdAt = datetime("created_at").databaseGenerated()
+}
+
 internal val utcNow = CustomFunction("UTC_TIMESTAMP", JavaLocalDateTimeColumnType(), intLiteral(3))

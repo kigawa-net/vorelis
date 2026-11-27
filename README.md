@@ -264,6 +264,14 @@ curl -i http://localhost:8080/healthz
 | `VORELIS_S3_REGION` または `AWS_REGION` | いずれか必須。S3 リージョン |
 | `VORELIS_S3_ENDPOINT` | 任意。S3 互換サービスの URL。ダウンロードするクライアントから到達可能な URL を指定 |
 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` | AWS SDK の既定の認証チェーンを使用。環境変数で渡す場合は必要な値を設定 |
+| `VORELIS_RATE_LIMIT_PER_MINUTE` | 任意。認証済みセッションユーザーごとの上限（req/分）。既定は `60` |
+| `VORELIS_RATE_LIMIT_ANON_PER_MINUTE` | 任意。未認証クライアント（IP ごと）の上限（req/分）。既定は `120` |
+| `VORELIS_TRUSTED_PROXY_HOPS` | 任意。API の前段にある信頼できるリバースプロキシの段数。既定は `0`（`X-Forwarded-For` を信用せず直接の接続元 IP を使う） |
+
+`/healthz` と `/metrics` 以外はレート制限の対象で、超過すると `429` と `Retry-After`（秒）、
+`{"error":{"code":"rate_limited",...}}` を返す。カウンターはプロセス内のみ（単一インスタンス前提）。
+ログイン成功・ダウンロード URL 発行・権限外アクセスは `audit_logs` に記録される（閲覧 UI/API は未実装）。
+詳細は [ADR 0016](docs/adr/0016-rate-limit-and-audit.md)。
 
 `GET /api/v1/auth/discord/login?redirect=/` で Discord ログインを開始する。
 `redirect` は公開オリジン内のルート相対 URL で、既定は `/`。ログイン後に発行される
