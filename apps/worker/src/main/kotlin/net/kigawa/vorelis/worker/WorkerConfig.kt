@@ -4,6 +4,7 @@ import net.kigawa.vorelis.persistence.DatabaseConfig
 import net.kigawa.vorelis.storage.s3.S3StorageConfig
 import net.kigawa.vorelis.summarization.LlmConfig
 import net.kigawa.vorelis.transcription.TranscriberConfig
+import net.kigawa.vorelis.webhook.WebhookConfig
 import java.nio.file.Path
 import java.time.Duration
 import java.util.UUID
@@ -51,6 +52,7 @@ class WorkerConfig(
     val transcription: TranscriberConfig? = null,
     val llm: LlmConfig? = null,
     val retention: RetentionConfig = RetentionConfig(),
+    val webhook: WebhookConfig? = null,
 ) {
     val summaryEnabled: Boolean get() = llm != null
 
@@ -78,6 +80,7 @@ class WorkerConfig(
                         read("VORELIS_WORKER_SHUTDOWN_MS", 30_000L, String::toLongOrNull),
                     ),
                 ),
+                webhook = WebhookConfig.fromEnvironment(environment),
                 retention = RetentionConfig(
                     days = read("VORELIS_RETENTION_DAYS", 0, String::toIntOrNull),
                     sweepInterval = Duration.ofSeconds(

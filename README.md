@@ -205,6 +205,9 @@ FFmpeg で 1 本の Ogg Opus にまとめる。
 | `VORELIS_WORKER_SHUTDOWN_MS` | 終了時に実行中の処理を待つ時間（ミリ秒）。既定は `30000` |
 | `VORELIS_RETENTION_DAYS` | 任意。録音を終了から何日残すか。既定は `0`（自動削除しない）。正の値で、期限切れの録音を削除するジョブを定期的に登録する |
 | `VORELIS_RETENTION_SWEEP_SECONDS` | 任意。保持期間の判定を行う間隔（秒）。既定は `3600`。`VORELIS_RETENTION_DAYS` が `0` のときは使われない |
+| `VORELIS_WEBHOOK_URL` | 任意。録音の完了・削除を署名付き POST で通知する送信先。未設定なら無効。`https` のみ（`localhost` は `http` 可） |
+| `VORELIS_WEBHOOK_SECRET` | `VORELIS_WEBHOOK_URL` を設定する場合は必須。署名鍵（32 バイト以上） |
+| `VORELIS_WEBHOOK_TIMEOUT_SECONDS` | 任意。Webhook のタイムアウト（秒）。既定は `10`、範囲は `1`〜`120` |
 
 ```bash
 JAVA_HOME=/usr/lib/jvm/java-25-openjdk-amd64 ./gradlew :apps:worker:run
@@ -314,6 +317,9 @@ Cookie、または同じセッショントークンを入れた `Authorization: 
 所属外・存在しない録音は `404`。要求と削除は `audit_logs` に記録される。
 保持期間による自動削除は `VORELIS_RETENTION_DAYS` で有効にする。取り消しはできない。
 詳細は [ADR 0018](docs/adr/0018-retention-and-deletion.md)。
+
+Webhook 通知（`recording.completed` / `recording.deleted`）の署名方式・リトライ・ペイロードは
+[ADR 0019](docs/adr/0019-webhooks.md)。
 
 API テストは Discord のフェイクと Ktor MockEngine を使用する。統合テストには Docker と
 MariaDB 11.8、LocalStack 4.9.2 のイメージが必要。

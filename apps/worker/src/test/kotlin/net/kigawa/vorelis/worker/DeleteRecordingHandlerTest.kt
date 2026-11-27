@@ -6,7 +6,10 @@ import aws.sdk.kotlin.services.s3.model.CreateBucketRequest
 import aws.sdk.kotlin.services.s3.model.ListObjectsV2Request
 import aws.smithy.kotlin.runtime.net.url.Url
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import net.kigawa.vorelis.persistence.DatabaseConfig
@@ -20,6 +23,9 @@ import net.kigawa.vorelis.storage.api.ObjectKey
 import net.kigawa.vorelis.storage.local.LocalSpool
 import net.kigawa.vorelis.storage.s3.S3SegmentStorage
 import net.kigawa.vorelis.storage.s3.S3StorageConfig
+import net.kigawa.vorelis.webhook.WebhookConfig
+import net.kigawa.vorelis.webhook.WebhookEvents
+import net.kigawa.vorelis.webhook.WebhookSender
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
@@ -135,6 +141,54 @@ class DeleteRecordingHandlerTest {
         }
         assertNull(persistence.sessions.find(fixture.session))
         assertEquals(1, auditFor(fixture.session).size)
+    }
+
+    @Test
+    fun `enqueues the deleted webhook before deleting so it can still be sent afterwards`(@TempDir root: Path) = runBlocking {
+        val fixture = recording(605u, root)
+        val job = enqueueDelete(fixture.session, "api")
+        val secret = "delete-secret-0123456789abcdefghij"
+
+        S3SegmentStorage.open(s3Config, credentials).use { storage ->
+            val handler = DeleteRecordingHandler(fixture.spool, storage, persistence, webhookEnabled = true)
+            handler.handle(job)
+            handler.handle(job) // already deleted: no second webhook
+        }
+        assertNull(persistence.sessions.find(fixture.session))
+
+        val key = SendWebhookHandler.idempotencyKey(WebhookEvents.RECORDING_DELETED, fixture.session)
+        val webhookJob = persistence.jobs.enqueue(JobTypes.SEND_WEBHOOK, buildJsonObject { }, key)
+        assertEquals(JobTypes.SEND_WEBHOOK, webhookJob.type)
+        assertEquals(fixture.session.toString(), webhookJob.payload.jsonObject.getValue("sessionId").jsonPrimitive.content)
+
+        TestWebhookReceiver().use { receiver ->
+            WebhookSender(WebhookConfig(receiver.url, secret)).use { sender ->
+                SendWebhookHandler(persistence, sender).handle(webhookJob)
+            }
+            val request = receiver.requests.single()
+            assertEquals(
+                "sha256=${WebhookSender.sign(secret, request.headers.getValue("x-vorelis-timestamp"), request.body)}",
+                request.headers["x-vorelis-signature"],
+            )
+            assertEquals("recording.deleted", request.headers["x-vorelis-event"])
+            val recording = Json.parseToJsonElement(request.body).jsonObject.getValue("recording").jsonObject
+            assertEquals(fixture.session.toString(), recording.getValue("id").jsonPrimitive.content)
+            assertEquals("605", recording.getValue("guildId").jsonPrimitive.content)
+            assertEquals("1605", recording.getValue("channelId").jsonPrimitive.content)
+            assertEquals("DELETED", recording.getValue("status").jsonPrimitive.content)
+            assertEquals(start.plusSeconds(60).toString(), recording.getValue("endedAt").jsonPrimitive.content)
+        }
+    }
+
+    @Test
+    fun `no webhook job is enqueued when webhooks are disabled`(@TempDir root: Path) = runBlocking {
+        val fixture = recording(606u, root)
+        S3SegmentStorage.open(s3Config, credentials).use { storage ->
+            DeleteRecordingHandler(fixture.spool, storage, persistence).handle(enqueueDelete(fixture.session, "api"))
+        }
+        val key = SendWebhookHandler.idempotencyKey(WebhookEvents.RECORDING_DELETED, fixture.session)
+        val probe = persistence.jobs.enqueue(JobTypes.SEND_WEBHOOK, buildJsonObject { put("probe", true) }, key)
+        assertEquals(true, probe.payload.jsonObject.containsKey("probe"))
     }
 
     @Test

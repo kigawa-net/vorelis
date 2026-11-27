@@ -12,6 +12,7 @@ import net.kigawa.vorelis.storage.s3.S3SegmentStorage
 import net.kigawa.vorelis.summarization.OpenAiCompatibleChatClient
 import net.kigawa.vorelis.summarization.SummaryGenerator
 import net.kigawa.vorelis.transcription.OpenAiCompatibleTranscriber
+import net.kigawa.vorelis.webhook.WebhookSender
 import org.slf4j.LoggerFactory
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -35,18 +36,20 @@ fun main() {
                 stt?.let(::OpenAiCompatibleTranscriber).use { transcriber ->
                     val llm = config.llm
                     llm?.let(::OpenAiCompatibleChatClient).use { chat ->
+                    config.webhook?.let(::WebhookSender).use { webhookSender ->
                         val spool = LocalSpool(config.spoolDir)
                         val handlers = buildList {
                             add(UploadSegmentHandler(spool, storage, persistence))
                             add(FinalizeRecordingHandler(persistence.sessions, persistence.jobs))
-                            add(MixAudioHandler(persistence, storage, sttEnabled = transcriber != null))
+                            add(MixAudioHandler(persistence, storage, sttEnabled = transcriber != null, webhookEnabled = webhookSender != null))
                             if (transcriber != null && stt != null) {
                                 add(TranscribeAudioHandler(persistence, storage, transcriber, stt.model, stt.language, config.summaryEnabled))
                             }
                             if (chat != null && llm != null) {
                                 add(GenerateSummaryHandler(persistence, SummaryGenerator(chat, llm.maxInputChars)))
                             }
-                            add(DeleteRecordingHandler(spool, storage, persistence))
+                            add(DeleteRecordingHandler(spool, storage, persistence, webhookEnabled = webhookSender != null))
+                            if (webhookSender != null) add(SendWebhookHandler(persistence, webhookSender))
                         }
                         val loop = WorkerLoop(persistence.jobs, handlers, config.loop, metrics)
                         val sweeper = RetentionSweeper(persistence.recordingDeletions, persistence.jobs, config.retention)
@@ -66,6 +69,7 @@ fun main() {
                                 loop.run()
                             }
                         }
+                    }
                     }
                 }
             }

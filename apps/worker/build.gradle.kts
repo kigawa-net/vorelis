@@ -32,6 +32,7 @@ dependencies {
     implementation(project(":modules:storage-s3"))
     implementation(project(":modules:transcription"))
     implementation(project(":modules:summarization"))
+    implementation(project(":modules:webhook"))
     implementation(libs.kotlinx.coroutines)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.slf4j.api)

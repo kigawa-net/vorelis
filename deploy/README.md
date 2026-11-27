@@ -57,6 +57,19 @@ sweeper は worker の 1 レプリカだけで動かしてください（複数�
 Flyway V7 で `recording_sessions` に `(status, ended_at)` の索引が追加されます。
 詳細は [ADR 0018](../docs/adr/0018-retention-and-deletion.md)。
 
+Webhook 通知は既定で無効です。有効にする場合は worker の環境に以下を設定します。
+鍵は Secret の `secretKeyRef` で渡してください（32 バイト以上、ログには出力されません）。
+
+```dotenv
+VORELIS_WEBHOOK_URL=https://example.com/vorelis/hook
+VORELIS_WEBHOOK_SECRET=<32 バイト以上のランダム文字列>
+VORELIS_WEBHOOK_TIMEOUT_SECONDS=10
+```
+
+送信先は `https` のみです（開発用に `localhost` の `http` を許可）。リダイレクトは追いません。
+配送は at-least-once のため、受信側は `X-Vorelis-Delivery` で重複を除いてください。
+詳細は [ADR 0019](../docs/adr/0019-webhooks.md)。
+
 
 録音する場合は `.env` に `VORELIS_TOKEN`、`VORELIS_GUILD_ID`、`VORELIS_CHANNEL_ID` を設定し、
 `docker compose --profile bot up --build --wait` を実行する。bot と worker は同じ `spool`

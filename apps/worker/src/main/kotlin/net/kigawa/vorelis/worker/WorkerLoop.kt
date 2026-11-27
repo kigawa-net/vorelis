@@ -16,6 +16,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import net.kigawa.vorelis.persistence.Job
 import net.kigawa.vorelis.persistence.JobLeaseQueue
 import net.kigawa.vorelis.summarization.ChatException
+import net.kigawa.vorelis.webhook.WebhookException
 import net.kigawa.vorelis.transcription.TranscriptionException
 import org.slf4j.LoggerFactory
 import kotlinx.coroutines.Job as CoroutineJob
@@ -145,6 +146,10 @@ class WorkerLoop(
                 error = "STT request failed (HTTP status ${failure.status ?: "unavailable"})"
                 permanent = failure.isConfigurationError
             } catch (failure: ChatException) {
+                currentCoroutineContext().ensureActive()
+                error = failure.message
+                permanent = failure.isConfigurationError
+            } catch (failure: WebhookException) {
                 currentCoroutineContext().ensureActive()
                 error = failure.message
                 permanent = failure.isConfigurationError

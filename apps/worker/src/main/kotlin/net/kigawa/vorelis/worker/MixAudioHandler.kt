@@ -14,6 +14,7 @@ import net.kigawa.vorelis.persistence.RecordingStatus.PROCESSING
 import net.kigawa.vorelis.storage.api.ExportKey
 import net.kigawa.vorelis.storage.api.ObjectKey
 import net.kigawa.vorelis.storage.s3.S3SegmentStorage
+import net.kigawa.vorelis.webhook.WebhookEvents
 import org.slf4j.LoggerFactory
 import java.nio.file.Files
 import java.util.UUID
@@ -25,11 +26,33 @@ class MixAudioHandler internal constructor(
     private val findSession: (UUID) -> RecordingSession?,
     private val transitionToCompleted: (UUID) -> Boolean,
     private val mixAndStore: suspend (RecordingSession) -> Unit,
+    private val onCompleted: (UUID) -> Unit,
 ) : JobHandler {
-    constructor(persistence: MariaDbPersistence, storage: S3SegmentStorage, sttEnabled: Boolean = false) : this(
+    internal constructor(
+        findSession: (UUID) -> RecordingSession?,
+        transitionToCompleted: (UUID) -> Boolean,
+        mixAndStore: suspend (RecordingSession) -> Unit,
+    ) : this(findSession, transitionToCompleted, mixAndStore, {})
+
+    constructor(
+        persistence: MariaDbPersistence,
+        storage: S3SegmentStorage,
+        sttEnabled: Boolean = false,
+        webhookEnabled: Boolean = false,
+    ) : this(
         persistence.sessions::find,
         { persistence.completeMix(it, sttEnabled) },
         { session -> mixAndStore(session, persistence, storage) },
+        { id ->
+            if (webhookEnabled) {
+                persistence.jobs.enqueue(
+                    JobTypes.SEND_WEBHOOK,
+                    SendWebhookHandler.completedPayload(id),
+                    SendWebhookHandler.idempotencyKey(WebhookEvents.RECORDING_COMPLETED, id),
+                    sessionId = id,
+                )
+            }
+        },
     )
 
     override val type = JobTypes.MIX_AUDIO
@@ -37,7 +60,11 @@ class MixAudioHandler internal constructor(
     override suspend fun handle(job: Job): Unit = withContext(Dispatchers.IO) {
         val id = job.recordingSessionId()
         val session = findSession(id) ?: throw RecordingSessionNotFoundException()
-        if (session.status == COMPLETED) return@withContext
+        if (session.status == COMPLETED) {
+            // A retry after a crash between completion and enqueue; the idempotency key makes this safe.
+            onCompleted(id)
+            return@withContext
+        }
         check(session.status == PROCESSING) { "Recording session is not ready to mix" }
 
         mixAndStore(session)
@@ -45,6 +72,7 @@ class MixAudioHandler internal constructor(
         check(transitionToCompleted(id) || findSession(id)?.status == COMPLETED) {
             "Recording session could not be completed"
         }
+        onCompleted(id)
     }
 
     private companion object {

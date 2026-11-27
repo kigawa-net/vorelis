@@ -15,6 +15,7 @@ import net.kigawa.vorelis.storage.api.ExportKey
 import net.kigawa.vorelis.storage.api.ObjectKey
 import net.kigawa.vorelis.storage.local.LocalSpool
 import net.kigawa.vorelis.storage.s3.S3SegmentStorage
+import net.kigawa.vorelis.webhook.WebhookEvents
 import java.util.UUID
 
 /**
@@ -26,6 +27,7 @@ class DeleteRecordingHandler(
     private val spool: LocalSpool,
     private val storage: S3SegmentStorage,
     private val persistence: MariaDbPersistence,
+    private val webhookEnabled: Boolean = false,
 ) : JobHandler {
     override val type = JobTypes.DELETE_RECORDING
 
@@ -35,6 +37,8 @@ class DeleteRecordingHandler(
         ensureActive()
 
         val targets = persistence.recordingDeletions.findTargets(sessionId) ?: return@withContext
+        // Before anything is removed: afterwards the guild, channel and end time can no longer be read.
+        if (webhookEnabled) enqueueDeletedWebhook(sessionId)
         for (raw in targets.segmentObjectKeys) storage.delete(ObjectKey.parse(raw))
         for (raw in targets.exportObjectKeys) storage.delete(ExportKey.parse(raw))
         ensureActive()
@@ -46,6 +50,24 @@ class DeleteRecordingHandler(
             put("exports", deleted.exports)
             put("source", source)
         })
+    }
+
+    private fun enqueueDeletedWebhook(sessionId: UUID) {
+        val session = persistence.sessions.find(sessionId) ?: return
+        val guild = checkNotNull(persistence.guilds.find(session.guildId))
+        val channel = checkNotNull(persistence.channels.find(session.channelId))
+        persistence.jobs.enqueue(
+            JobTypes.SEND_WEBHOOK,
+            buildJsonObject {
+                put("sessionId", sessionId.toString())
+                put("event", WebhookEvents.RECORDING_DELETED)
+                put("guildDiscordId", guild.discordId.toString())
+                put("channelDiscordId", channel.discordId.toString())
+                session.endedAt?.let { put("endedAt", it.toString()) }
+            },
+            SendWebhookHandler.idempotencyKey(WebhookEvents.RECORDING_DELETED, sessionId),
+            sessionId = null, // the session row is about to be deleted
+        )
     }
 
     private fun parse(job: Job): Pair<UUID, String> = try {
