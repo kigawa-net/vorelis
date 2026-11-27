@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { createMemoryRouter, RouterProvider } from "react-router"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { api, ApiError } from "./api"
-import type { RecordingDetail, RecordingSummary } from "./api"
+import type { RecordingDetail, RecordingSummary, Transcript } from "./api"
 import { routes } from "./App"
 import { visit } from "./navigation"
 
@@ -13,6 +13,8 @@ vi.mock("./api", async (importOriginal) => ({
     channels: vi.fn(),
     recordings: vi.fn(),
     recording: vi.fn(),
+    transcript: vi.fn(),
+    summary: vi.fn(),
     exportUrl: vi.fn(),
   },
 }))
@@ -46,6 +48,17 @@ const detail: RecordingDetail = {
   exports: [{ id: "export-1", trackId: null, format: "ogg", bytes: 1024, createdAt: summary.endedAt! }],
 }
 const signed = { url: "https://storage.example.test/export.ogg?signature=example", expiresInSeconds: 300 }
+const transcript: Transcript = {
+  language: "ja",
+  model: "whisper",
+  text: "議題を確認します。 Action item を決めます。",
+  durationSeconds: 215,
+  segments: [
+    { startMillis: 0, endMillis: 4600, text: "議題を確認します。" },
+    { startMillis: 61000, endMillis: 67000, text: "Action item を決めます。" },
+  ],
+}
+const clipboardDescriptor = Object.getOwnPropertyDescriptor(navigator, "clipboard")
 let router: ReturnType<typeof createMemoryRouter> | undefined
 
 function open(path = "/") {
@@ -59,6 +72,8 @@ beforeEach(() => {
   vi.mocked(api.channels).mockResolvedValue([channel])
   vi.mocked(api.recordings).mockResolvedValue([summary])
   vi.mocked(api.recording).mockResolvedValue(detail)
+  vi.mocked(api.transcript).mockResolvedValue(transcript)
+  vi.mocked(api.summary).mockResolvedValue({ model: "meeting-model", markdown: "議題を確認した。", createdAt: summary.endedAt! })
   vi.mocked(api.exportUrl).mockResolvedValue(signed)
 })
 
@@ -66,6 +81,8 @@ afterEach(() => {
   cleanup()
   router?.dispose()
   router = undefined
+  if (clipboardDescriptor) Object.defineProperty(navigator, "clipboard", clipboardDescriptor)
+  else Reflect.deleteProperty(navigator, "clipboard")
 })
 
 describe("Recordings", () => {
@@ -148,6 +165,81 @@ describe("Recordings", () => {
 })
 
 describe("Recording detail", () => {
+  it("renders transcript metadata and time ranges, and filters segments by substring", async () => {
+    open("/recordings/recording-1")
+    expect(await screen.findByText("ja")).toBeTruthy()
+    expect(screen.getByText("whisper")).toBeTruthy()
+    expect(screen.getByText("215 秒")).toBeTruthy()
+    const segments = within(screen.getByRole("region", { name: "文字起こしのセグメント" }))
+    expect(segments.getByText("00:00 – 00:04").closest("li")?.textContent).toContain("議題を確認します。")
+    expect(segments.getByText("01:01 – 01:07").closest("li")?.textContent).toContain("Action item")
+
+    const search = screen.getByRole("searchbox", { name: "セグメントを検索" })
+    fireEvent.change(search, { target: { value: "TION IT" } })
+    expect(segments.getAllByRole("listitem")).toHaveLength(1)
+    expect(segments.getByText("Action item を決めます。")).toBeTruthy()
+    fireEvent.change(search, { target: { value: "該当なし" } })
+    expect(screen.getByText("一致するセグメントはありません。").getAttribute("role")).toBe("status")
+  })
+
+  it("shows the missing state for both document endpoints on 404", async () => {
+    const missing = new ApiError(404, "not_found", "Resource not found")
+    vi.mocked(api.transcript).mockRejectedValue(missing)
+    vi.mocked(api.summary).mockRejectedValue(missing)
+    open("/recordings/recording-1")
+    expect(await screen.findByText("文字起こしはまだありません。")).toBeTruthy()
+    expect(await screen.findByText("議事録はまだありません。")).toBeTruthy()
+    expect(screen.queryByRole("button", { name: "再試行" })).toBeNull()
+  })
+
+  it("announces loading and retries just the failed document", async () => {
+    let rejectTranscript!: (error: Error) => void
+    vi.mocked(api.transcript).mockImplementationOnce(() => new Promise((_, reject) => { rejectTranscript = reject }))
+    open("/recordings/recording-1")
+    expect((await screen.findByText("文字起こしを読み込み中…")).getAttribute("role")).toBe("status")
+    expect(await screen.findByText("議題を確認した。")).toBeTruthy()
+    rejectTranscript(new ApiError(500, "request_failed", "Server error"))
+    expect((await screen.findByRole("alert")).textContent).toBe("文字起こしを読み込めませんでした。")
+    fireEvent.click(screen.getByRole("button", { name: "再試行" }))
+    expect(await screen.findByText("議題を確認します。")).toBeTruthy()
+    expect(api.transcript).toHaveBeenCalledTimes(2)
+    expect(api.summary).toHaveBeenCalledTimes(1)
+  })
+
+  it("renders supported Markdown and keeps script tags and event attributes as text", async () => {
+    const script = '<script>alert("xss")</script>'
+    const html = '<button onclick="alert(1)">危険</button>'
+    const markdown = ["# 決定事項", "", "- **担当者** と *期限*", "", script, html,
+      "", "```html", '<img src=x onerror="alert(1)">', "```"].join("\n")
+    vi.mocked(api.summary).mockResolvedValue({ model: null, markdown, createdAt: summary.endedAt! })
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } })
+    open("/recordings/recording-1")
+    const minutes = await screen.findByRole("region", { name: "議事録本文" })
+    expect(within(minutes).getByRole("heading", { name: "決定事項" })).toBeTruthy()
+    expect(minutes.querySelector("li strong")?.textContent).toBe("担当者")
+    expect(minutes.querySelector("li em")?.textContent).toBe("期限")
+    expect(minutes.textContent).toContain(script)
+    expect(minutes.textContent).toContain(html)
+    expect(minutes.querySelector("pre code")?.textContent).toBe('<img src=x onerror="alert(1)">')
+    expect(minutes.querySelector("script, button, img, [onclick], [onerror]")).toBeNull()
+
+    fireEvent.click(screen.getByRole("button", { name: "Markdown をコピー" }))
+    expect(await screen.findByText("コピーしました。")).toBeTruthy()
+    expect(writeText).toHaveBeenCalledWith(markdown)
+  })
+
+  it("announces clipboard failure and sends the full transcript even after filtering", async () => {
+    const writeText = vi.fn().mockRejectedValue(new Error("Clipboard denied"))
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } })
+    open("/recordings/recording-1")
+    const search = await screen.findByRole("searchbox", { name: "セグメントを検索" })
+    fireEvent.change(search, { target: { value: "Action" } })
+    fireEvent.click(screen.getByRole("button", { name: "全文をコピー" }))
+    expect((await screen.findByRole("alert")).textContent).toBe("コピーできませんでした。")
+    expect(writeText).toHaveBeenCalledWith(transcript.text)
+  })
+
   it("requests a signed attachment URL before navigating to it", async () => {
     open("/recordings/recording-1")
     const button = await screen.findByRole("button", { name: "ダウンロード" })

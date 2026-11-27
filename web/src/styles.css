@@ -85,6 +85,45 @@ td { font-variant-numeric: tabular-nums; }
 .export-header { align-items: center; justify-content: space-between; }
 audio { display: block; max-width: 100%; margin-top: .75rem; }
 
+.recording-document { margin-top: 1rem; overflow-wrap: anywhere; }
+.recording-document summary { cursor: pointer; }
+.recording-document summary h2 { display: inline; }
+.transcript-metadata { margin: .75rem 0 0; padding: 0; }
+.document-actions, .copy-action { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.document-actions { margin-top: .75rem; }
+.segment-search { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; min-width: 0; max-width: 100%; }
+.segment-search input {
+  font: inherit;
+  color: inherit;
+  background: var(--panel);
+  border: 1px solid #aab8c5;
+  border-radius: .45rem;
+  min-height: 2.6rem;
+  min-width: 0;
+  max-width: 100%;
+  padding: .4rem .8rem;
+}
+.document-scroll {
+  max-height: min(26rem, 60vh);
+  overflow: auto;
+  margin-top: .75rem;
+  padding: .75rem;
+  border: 1px solid var(--border);
+  border-radius: .45rem;
+}
+.transcript-list li { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem .75rem; }
+.transcript-list li:first-child { padding-top: 0; }
+.transcript-list span { margin: 0; }
+.segment-time { font-variant-numeric: tabular-nums; }
+.transcript-list .segment-text { flex: 1 1 12rem; min-width: 0; color: inherit; font-size: inherit; }
+.segment-text { white-space: pre-wrap; }
+.minutes > * { margin: 0; }
+.minutes > * + * { margin-top: .75rem; }
+.minutes ul, .minutes ol { padding-inline-start: 1.5rem; }
+.minutes code { background: var(--border); border-radius: .25rem; padding: .1rem .25rem; }
+.minutes pre { background: var(--border); border-radius: .45rem; padding: .75rem; white-space: pre-wrap; }
+.minutes pre code { padding: 0; }
+
 .login { min-height: 100vh; display: grid; place-items: center; padding: 1rem; }
 .login-card { background: var(--panel); border: 1px solid var(--border); border-radius: .85rem; padding: 2rem; width: min(100%, 28rem); }
 .login-card p { color: var(--muted); margin: .75rem 0 1.5rem; }

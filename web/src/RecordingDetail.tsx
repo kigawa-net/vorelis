@@ -5,6 +5,7 @@ import { api, ApiError } from "./api"
 import type { RecordingExport } from "./api"
 import { formatDuration, formatNumber, formatTime } from "./format"
 import { loginPath, visit } from "./navigation"
+import { RecordingDocuments } from "./RecordingDocuments"
 import { StatusBadge } from "./Recordings"
 
 export function loadRecording({ params, request }: LoaderFunctionArgs) {
@@ -70,6 +71,7 @@ export function RecordingDetailPage() {
           </ul>
         ) : <p>エクスポートはありません。</p>}
       </section>
+      <RecordingDocuments key={recording.id} recordingId={recording.id} />
     </>
   )
 }

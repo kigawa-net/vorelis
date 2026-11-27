@@ -36,6 +36,20 @@ it("uses the configured base URL for requests and the login endpoint", async () 
   )
 })
 
+it("requests both recording documents with the encoded ID and abort signal", async () => {
+  const fetchMock = vi.fn().mockImplementation(() => Promise.resolve(Response.json({})))
+  vi.stubGlobal("fetch", fetchMock)
+  const { signal } = new AbortController()
+
+  await api.transcript("id/one", signal)
+  await api.summary("id/one", signal)
+
+  expect(fetchMock.mock.calls).toEqual([
+    ["/api/v1/recordings/id%2Fone/transcript", { credentials: "include", signal }],
+    ["/api/v1/recordings/id%2Fone/summary", { credentials: "include", signal }],
+  ])
+})
+
 it("exposes HTTP status and the API error body", async () => {
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({
     error: { code: "unauthorized", message: "A valid session is required" },

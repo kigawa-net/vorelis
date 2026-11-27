@@ -31,6 +31,20 @@ export interface RecordingDetail extends Omit<RecordingSummary, "channelId" | "p
   exports: RecordingExport[]
 }
 
+export interface Transcript {
+  language: string | null
+  model: string | null
+  text: string | null
+  durationSeconds: number | null
+  segments: { startMillis: number; endMillis: number; text: string }[]
+}
+
+export interface MeetingSummary {
+  model: string | null
+  markdown: string
+  createdAt: string
+}
+
 export class ApiError extends Error {
   constructor(readonly status: number, readonly code: string, message: string) {
     super(message)
@@ -59,6 +73,10 @@ export const api = {
   },
   recording: (id: string, signal: AbortSignal) =>
     get<RecordingDetail>(`/recordings/${encodeURIComponent(id)}`, signal),
+  transcript: (id: string, signal: AbortSignal) =>
+    get<Transcript>(`/recordings/${encodeURIComponent(id)}/transcript`, signal),
+  summary: (id: string, signal: AbortSignal) =>
+    get<MeetingSummary>(`/recordings/${encodeURIComponent(id)}/summary`, signal),
   exportUrl: (recordingId: string, exportId: string, disposition: "inline" | "attachment", signal: AbortSignal) =>
     get<{ url: string; expiresInSeconds: number }>(
       `/recordings/${encodeURIComponent(recordingId)}/exports/${encodeURIComponent(exportId)}/download?disposition=${disposition}`,
