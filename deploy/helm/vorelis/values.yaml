@@ -41,11 +41,20 @@ s3:
   # Omit for AWS S3. For a compatible service, use a URL reachable by pods and download clients.
   endpoint: ""
 
+# Prometheus metrics (see docs/adr/0015-metrics.md). Disabled unless a token Secret is configured.
+# The worker and bot serve GET /metrics on this port; the API serves it on api.port.
+# No Service or ServiceMonitor is created: scrape the pods with your own Prometheus configuration.
+metrics:
+  enabled: false
+  port: 9101
+
 # Existing Secret names in the release namespace. See deploy/README.md for keys.
 secrets:
   database: vorelis-database
   api: vorelis-api
   bot: vorelis-bot
+  # Required when metrics.enabled. Key: VORELIS_METRICS_TOKEN.
+  metrics: ""
   # Leave empty to use the AWS SDK's default credential chain without a Secret.
   s3: ""
 

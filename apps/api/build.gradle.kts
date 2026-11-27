@@ -27,6 +27,7 @@ sourceSets.configureEach {
 
 dependencies {
     implementation(project(":modules:authentication"))
+    implementation(project(":modules:metrics"))
     implementation(project(":modules:persistence-mariadb"))
     implementation(project(":modules:storage-api"))
     implementation(project(":modules:storage-s3"))
@@ -35,6 +36,7 @@ dependencies {
     implementation(libs.ktor.server.content.negotiation)
     implementation(libs.ktor.server.status.pages)
     implementation(libs.ktor.server.call.logging)
+    implementation(libs.ktor.server.metrics.micrometer)
     implementation(libs.ktor.serialization.json)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.kotlinx.coroutines)

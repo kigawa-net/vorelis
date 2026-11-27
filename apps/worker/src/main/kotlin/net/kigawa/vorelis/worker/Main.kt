@@ -1,6 +1,9 @@
 package net.kigawa.vorelis.worker
 
 import kotlinx.coroutines.runBlocking
+import net.kigawa.vorelis.metrics.MetricsServer
+import net.kigawa.vorelis.metrics.MetricsServerConfig
+import net.kigawa.vorelis.metrics.newPrometheusRegistry
 import net.kigawa.vorelis.persistence.MariaDbPersistence
 import net.kigawa.vorelis.storage.local.LocalSpool
 import net.kigawa.vorelis.storage.s3.S3SegmentStorage
@@ -20,7 +23,11 @@ fun main() {
     var exitCode = 0
     try {
         val config = WorkerConfig.fromEnvironment()
+        val registry = newPrometheusRegistry()
+        val metrics = WorkerMetrics(registry)
+        MetricsServerConfig.fromEnvironment()?.let { MetricsServer(registry, it.token, it.port) }.use {
         MariaDbPersistence.open(config.database).use { persistence ->
+            metrics.registerPendingJobs { persistence.jobs.countPending() }
             S3SegmentStorage.open(config.storage).use { storage ->
                 val stt = config.transcription
                 stt?.let(::OpenAiCompatibleTranscriber).use { transcriber ->
@@ -38,7 +45,7 @@ fun main() {
                                 add(GenerateSummaryHandler(persistence, SummaryGenerator(chat, llm.maxInputChars)))
                             }
                         }
-                        val loop = WorkerLoop(persistence.jobs, handlers, config.loop)
+                        val loop = WorkerLoop(persistence.jobs, handlers, config.loop, metrics)
                         val shutdown = Thread({
                             loop.requestShutdown()
                             if (!stopped.await(config.loop.shutdownTimeout.toMillis(), TimeUnit.MILLISECONDS)) {
@@ -52,6 +59,7 @@ fun main() {
                     }
                 }
             }
+        }
         }
     } catch (failure: Exception) {
         logger.error("Worker stopped due to an error ({})", failure.javaClass.simpleName)

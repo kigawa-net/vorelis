@@ -1,0 +1,36 @@
+package net.kigawa.vorelis.worker
+
+import io.micrometer.core.instrument.Counter
+import io.micrometer.core.instrument.MeterRegistry
+import io.micrometer.core.instrument.Timer
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry
+import net.kigawa.vorelis.metrics.MetricNames
+import net.kigawa.vorelis.metrics.cachedGauge
+import net.kigawa.vorelis.persistence.JobTypes
+import java.time.Duration
+
+/** Job types are a fixed set; anything else is reported as "unknown" to keep the tag low-cardinality. */
+class WorkerMetrics(private val registry: MeterRegistry = SimpleMeterRegistry()) {
+    private val knownTypes = setOf(
+        JobTypes.UPLOAD_SEGMENT, JobTypes.FINALIZE_RECORDING, JobTypes.EXPORT_TRACK, JobTypes.MIX_AUDIO,
+        JobTypes.TRANSCRIBE_AUDIO, JobTypes.GENERATE_SUMMARY, JobTypes.SEND_WEBHOOK, JobTypes.DELETE_RECORDING,
+    )
+    private val uploadFailures = Counter.builder(MetricNames.UPLOAD_FAILURES)
+        .description("Segment upload jobs that failed").register(registry)
+
+    private fun tag(type: String) = if (type in knownTypes) type else "unknown"
+
+    /** Counts pending jobs in the database at most once per [ttl]. */
+    fun registerPendingJobs(ttl: Duration = Duration.ofSeconds(10), count: () -> Long) {
+        registry.cachedGauge(MetricNames.JOBS_PENDING, "Jobs waiting to run", ttl, count)
+    }
+
+    fun jobFinished(type: String, success: Boolean, durationNanos: Long) {
+        val type = tag(type)
+        Timer.builder(MetricNames.JOB_DURATION).description("Job handler duration").tag("type", type)
+            .register(registry).record(durationNanos, java.util.concurrent.TimeUnit.NANOSECONDS)
+        Counter.builder(MetricNames.JOBS).description("Finished jobs").tag("type", type)
+            .tag("result", if (success) "success" else "failure").register(registry).increment()
+        if (!success && type == JobTypes.UPLOAD_SEGMENT) uploadFailures.increment()
+    }
+}

@@ -18,6 +18,7 @@ import java.util.UUID
 internal class RecordingRun(
     val sessionId: UUID,
     private val recorder: SegmentRecorder,
+    private val metrics: BotMetrics = BotMetrics(),
     private val transition: (RecordingStatus, RecordingStatus) -> Boolean,
 ) {
     private val log = LoggerFactory.getLogger(RecordingRun::class.java)
@@ -30,6 +31,8 @@ internal class RecordingRun(
         setReceiver: (RecordingReceiveHandler?) -> Unit,
     ) {
         var status = IDLE
+        var sessionCounted = false
+        var voiceCounted = false
         fun moveTo(next: RecordingStatus) {
             check(transition(status, next)) { "Recording state changed unexpectedly" }
             status = next
@@ -37,6 +40,8 @@ internal class RecordingRun(
 
         try {
             moveTo(CONNECTING)
+            metrics.sessionStarted()
+            sessionCounted = true
             if (!stop.isCompleted) connect()
             val joined = withTimeout(30_000) {
                 select {
@@ -50,11 +55,16 @@ internal class RecordingRun(
                 return
             }
 
+            metrics.voiceConnected()
+            voiceCounted = true
             moveTo(RECORDING)
-            val handler = RecordingReceiveHandler()
+            val handler = RecordingReceiveHandler(metrics = metrics)
             val stoppedNormally = coroutineScope {
                 val consumer = launch(Dispatchers.IO) {
-                    for (packet in handler.packets) recorder.append(packet)
+                    for (packet in handler.packets) {
+                        handler.packetConsumed()
+                        recorder.append(packet)
+                    }
                     recorder.flush()
                 }
                 val stopped = try {
@@ -85,6 +95,9 @@ internal class RecordingRun(
                 log.error("Could not mark session {} failed ({})", sessionId, transitionFailure.javaClass.simpleName)
             }
             throw failure
+        } finally {
+            if (voiceCounted) metrics.voiceDisconnected()
+            if (sessionCounted) metrics.sessionEnded()
         }
     }
 }

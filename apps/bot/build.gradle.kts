@@ -27,6 +27,7 @@ sourceSets.configureEach {
 
 dependencies {
     implementation(project(":modules:audio-codec"))
+    implementation(project(":modules:metrics"))
     implementation(project(":modules:persistence-mariadb"))
     implementation(project(":modules:storage-local"))
     implementation(libs.jda)

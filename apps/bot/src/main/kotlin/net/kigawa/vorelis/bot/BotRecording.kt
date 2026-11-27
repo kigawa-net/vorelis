@@ -18,17 +18,18 @@ internal fun prepareRecording(
     channelId: ULong,
     channelName: String,
     segmentMillis: Long,
+    metrics: BotMetrics = BotMetrics(),
 ): RecordingRun {
     val guild = persistence.guilds.upsert(guildId, guildName)
     val channel = persistence.channels.upsert(guild.id, channelId, channelName)
     val session = persistence.sessions.create(guild.id, channel.id)
     val recorder = SegmentRecorder(guildId, channelId, session.id, segmentMillis) { segment ->
         val track = persistence.tracks.upsert(session.id, segment.key.userId, segment.ssrc)
-        spoolAndEnqueue(segment, spool, track.id) { idempotencyKey, payload ->
+        spoolAndEnqueue(segment, spool, track.id, metrics) { idempotencyKey, payload ->
             persistence.jobs.enqueue(JobTypes.UPLOAD_SEGMENT, payload, idempotencyKey, sessionId = session.id)
         }
     }
-    return RecordingRun(session.id, recorder) { expected, next ->
+    return RecordingRun(session.id, recorder, metrics) { expected, next ->
         when (next) {
             RecordingStatus.RECORDING -> persistence.startRecording(session.id, Instant.now())
             RecordingStatus.FINALIZING -> persistence.finalizeRecording(session.id, Instant.now(), maxAttempts = 12)
@@ -41,10 +42,12 @@ internal fun spoolAndEnqueue(
     segment: RecordedSegment,
     spool: LocalSpool,
     trackId: UUID,
+    metrics: BotMetrics,
     enqueue: (String, JsonObject) -> Unit,
 ) {
     val key = segment.key.toString()
     spool.write(segment.key, segment.bytes)
+    metrics.spooled(segment.bytes.size)
     val payload = buildJsonObject {
         put("objectKey", key)
         put("trackId", trackId.toString())
@@ -54,3 +57,10 @@ internal fun spoolAndEnqueue(
     }
     enqueue("${JobTypes.UPLOAD_SEGMENT}:$key", payload)
 }
+
+internal fun spoolAndEnqueue(
+    segment: RecordedSegment,
+    spool: LocalSpool,
+    trackId: UUID,
+    enqueue: (String, JsonObject) -> Unit,
+) = spoolAndEnqueue(segment, spool, trackId, BotMetrics(), enqueue)

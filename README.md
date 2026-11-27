@@ -273,6 +273,7 @@ Cookie、または同じセッショントークンを入れた `Authorization: 
 | GET | 取得内容 |
 | --- | --- |
 | `/healthz` | プロセスの稼働状況（認証不要） |
+| `/metrics` | Prometheus 形式のメトリクス。`VORELIS_METRICS_TOKEN` が未設定なら 404。設定時は `Authorization: Bearer <token>` または `X-Metrics-Token` が必要（不一致は 401） |
 | `/api/v1/me` | Discord の `userId`、登録済み所属 Guild の `guilds`（内部 UUID、Discord ID、名前）、従来の `guildIds`（内部 UUID） |
 | `/api/v1/recordings?guildId=...&limit=...&offset=...` | 録音一覧。limit は 1–100（既定 100）、offset は 0 以上（既定 0） |
 | `/api/v1/recordings/{id}` | 録音メタデータ、参加者、トラック、セグメント数、エクスポート |
@@ -282,6 +283,21 @@ Cookie、または同じセッショントークンを入れた `Authorization: 
 API テストは Discord のフェイクと Ktor MockEngine を使用する。統合テストには Docker と
 MariaDB 11.8、LocalStack 4.9.2 のイメージが必要。
 [認証と認可の設計](docs/adr/0008-api-auth-and-authorization.md)
+
+## メトリクス（Prometheus）
+
+API、worker、bot が Micrometer + Prometheus 形式のメトリクスを公開する（pull 方式。OpenTelemetry は未対応）。
+メトリクスの一覧、タグ、認可、カーディナリティ方針は [ADR 0015](docs/adr/0015-metrics.md) を参照。
+
+| 環境変数 | 内容 |
+| --- | --- |
+| `VORELIS_METRICS_TOKEN` | API・worker・bot 共通のスクレイプ用トークン。未設定なら無効（API は `/metrics` が 404、worker・bot は HTTP サーバーを起動しない） |
+| `VORELIS_METRICS_PORT` | worker・bot の `/metrics` の待ち受けポート。既定は `9101`（API は `VORELIS_API_PORT` を使用） |
+
+```sh
+curl -H "Authorization: Bearer $VORELIS_METRICS_TOKEN" http://localhost:8080/metrics   # API
+curl -H "X-Metrics-Token: $VORELIS_METRICS_TOKEN" http://localhost:9101/metrics        # worker / bot
+```
 
 ## 文字起こし（Phase 05）
 

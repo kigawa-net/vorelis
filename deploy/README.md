@@ -99,7 +99,13 @@ helm upgrade --install vorelis deploy/helm/vorelis --kube-context "$KUBE_CONTEXT
 | `secrets.database` | `VORELIS_DB_PASSWORD` | bot、worker、API |
 | `secrets.api` | `VORELIS_SESSION_SECRET`、`VORELIS_DISCORD_CLIENT_ID`、`VORELIS_DISCORD_CLIENT_SECRET` | API |
 | `secrets.bot` | `VORELIS_TOKEN` | bot |
+| `secrets.metrics` | `VORELIS_METRICS_TOKEN`（`metrics.enabled` のとき必須） | bot、worker、API |
 | `secrets.s3` | `AWS_ACCESS_KEY_ID`、`AWS_SECRET_ACCESS_KEY`、任意の `AWS_SESSION_TOKEN` | worker、API |
+
+`metrics.enabled=true` にすると、各 Pod に `VORELIS_METRICS_TOKEN` と `VORELIS_METRICS_PORT` を渡し、
+bot と worker の Pod に `metrics` ポート（既定 9101）を公開する。API は `api.port` の `/metrics` を使う。
+Service と ServiceMonitor は作らないため、Pod スクレイプは利用者側の Prometheus 設定で行う
+（[ADR 0015](../docs/adr/0015-metrics.md)）。
 
 セッションの秘密値には UTF-8 で 32 バイト以上のランダムな値を使い、API レプリカ間で共有する。
 AWS SDK の既定の認証チェーンを使う場合は `secrets.s3` を空欄にできる。ワークロード ID を使う環境

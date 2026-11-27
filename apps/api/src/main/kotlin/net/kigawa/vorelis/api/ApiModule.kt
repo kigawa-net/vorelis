@@ -1,6 +1,8 @@
 package net.kigawa.vorelis.api
 
 import io.ktor.http.ContentType
+import io.micrometer.core.instrument.config.MeterFilter
+import io.micrometer.prometheusmetrics.PrometheusMeterRegistry
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.serialization.kotlinx.json.json
@@ -10,6 +12,7 @@ import io.ktor.server.application.ApplicationCallPipeline
 import io.ktor.server.application.call
 import io.ktor.server.application.install
 import io.ktor.server.plugins.BadRequestException
+import io.ktor.server.metrics.micrometer.MicrometerMetrics
 import io.ktor.server.plugins.calllogging.CallLogging
 import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.server.plugins.statuspages.StatusPages
@@ -30,6 +33,7 @@ import net.kigawa.vorelis.auth.DiscordAuthorization
 import net.kigawa.vorelis.auth.DiscordOAuthClient
 import net.kigawa.vorelis.auth.SessionClaims
 import net.kigawa.vorelis.auth.SessionTokens
+import net.kigawa.vorelis.metrics.isAuthorizedMetricsRequest
 import net.kigawa.vorelis.persistence.RecordingSession
 import net.kigawa.vorelis.storage.api.ExportKey
 import java.time.Duration
@@ -44,9 +48,26 @@ internal fun Application.apiModule(
     oauth: DiscordOAuthClient,
     reads: RecordingReads,
     signDownload: suspend (ExportKey, Duration, Boolean) -> String,
+) = apiModule(web, authorization, tokens, oauth, reads, ApiMetrics(), signDownload)
+
+internal fun Application.apiModule(
+    web: WebConfig,
+    authorization: DiscordAuthorization,
+    tokens: SessionTokens,
+    oauth: DiscordOAuthClient,
+    reads: RecordingReads,
+    metrics: ApiMetrics,
+    signDownload: suspend (ExportKey, Duration, Boolean) -> String,
 ) {
     val logger = environment.log
     install(ContentNegotiation) { json() }
+    install(MicrometerMetrics) {
+        // The default "address" tag comes from the client-controlled Host header, so drop it.
+        metrics.registry.config().meterFilter(MeterFilter.ignoreTags("address"))
+        registry = metrics.registry
+        // JVM binders are added by newPrometheusRegistry(); avoid registering them twice.
+        meterBinders = emptyList()
+    }
     install(CallLogging) {
         format { call -> "${call.request.httpMethod.value} ${call.response.status()?.value ?: "-"}" }
     }
@@ -74,6 +95,20 @@ internal fun Application.apiModule(
     val cookies = AuthCookies(web.secureCookies)
     routing {
         get("/healthz") { call.respond(HealthResponse("ok")) }
+        get("/metrics") {
+            val token = metrics.token
+            val registry = metrics.registry as? PrometheusMeterRegistry
+            when {
+                token == null || registry == null -> throw notFound()
+                !isAuthorizedMetricsRequest(
+                    token, call.request.headers[HttpHeaders.Authorization], call.request.headers["X-Metrics-Token"],
+                ) -> {
+                    call.response.header(HttpHeaders.WWWAuthenticate, "Bearer")
+                    throw ApiFailure(HttpStatusCode.Unauthorized, "unauthorized", "A valid metrics token is required")
+                }
+                else -> call.respondText(registry.scrape(), ContentType.parse("text/plain; version=0.0.4; charset=utf-8"))
+            }
+        }
         route("/api/v1") {
             discordAuthRoutes(web, authorization, tokens, oauth, reads, cookies)
             authenticatedGet("/me", tokens, cookies) { session ->

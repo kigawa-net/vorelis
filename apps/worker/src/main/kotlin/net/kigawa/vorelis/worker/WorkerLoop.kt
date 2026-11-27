@@ -24,6 +24,7 @@ class WorkerLoop(
     private val queue: JobLeaseQueue,
     handlers: Collection<JobHandler>,
     private val config: WorkerLoopConfig,
+    private val metrics: WorkerMetrics = WorkerMetrics(),
 ) {
     private val logger = LoggerFactory.getLogger(WorkerLoop::class.java)
     private val handlersByType = handlers.associateBy { it.type }
@@ -95,6 +96,7 @@ class WorkerLoop(
     private suspend fun process(job: Job) {
         val handler = handlersByType[job.type]
         if (handler == null) {
+            metrics.jobFinished(job.type, success = false, durationNanos = 0)
             recordResult(job, "Unsupported job type", permanent = true)
             return
         }
@@ -126,6 +128,7 @@ class WorkerLoop(
 
             var error: String? = null
             var permanent = false
+            val startedAt = System.nanoTime()
             try {
                 handler.handle(job)
             } catch (_: InvalidJobPayloadException) {
@@ -151,6 +154,7 @@ class WorkerLoop(
             } finally {
                 handlerFinished.complete(Unit)
             }
+            metrics.jobFinished(job.type, error == null, System.nanoTime() - startedAt)
             heartbeat.join()
             recordResult(job, error, permanent)
         }

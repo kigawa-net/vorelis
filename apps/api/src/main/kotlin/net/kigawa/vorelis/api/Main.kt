@@ -9,6 +9,7 @@ import io.ktor.server.netty.Netty
 import net.kigawa.vorelis.auth.DiscordAuthorization
 import net.kigawa.vorelis.auth.DiscordHttpOAuthClient
 import net.kigawa.vorelis.auth.SessionTokens
+import net.kigawa.vorelis.metrics.newPrometheusRegistry
 import net.kigawa.vorelis.persistence.DatabaseConfig
 import net.kigawa.vorelis.persistence.MariaDbPersistence
 import net.kigawa.vorelis.storage.s3.S3SegmentStorage
@@ -34,7 +35,13 @@ fun main() {
                         connector { port = config.port }
                         maxHeaderSize = 16_384
                     }) {
-                        apiModule(config.web, authorization, tokens, oauth, MariaDbRecordingReads(db), storage::presignedGetUrl)
+                        val registry = newPrometheusRegistry()
+                        val metrics = ApiMetrics(registry, config.metricsToken)
+                        metrics.registerPendingJobs { db.jobs.countPending() }
+                        apiModule(
+                            config.web, authorization, tokens, oauth, MariaDbRecordingReads(db), metrics,
+                            storage::presignedGetUrl,
+                        )
                     }.start(wait = true)
                 }
             }
@@ -53,6 +60,7 @@ private class ApiConfig(
     val secret: ByteArray,
     val database: DatabaseConfig,
     val storage: S3StorageConfig,
+    val metricsToken: String?,
 ) {
     companion object {
         fun fromEnvironment(env: Map<String, String>): ApiConfig {
@@ -75,6 +83,7 @@ private class ApiConfig(
                 port, WebConfig(origin, secure), required("VORELIS_DISCORD_CLIENT_ID"),
                 required("VORELIS_DISCORD_CLIENT_SECRET"), required("VORELIS_SESSION_SECRET").encodeToByteArray(),
                 DatabaseConfig.fromEnvironment(env), S3StorageConfig.fromEnvironment(env),
+                env["VORELIS_METRICS_TOKEN"]?.takeIf { it.isNotBlank() },
             )
         }
     }

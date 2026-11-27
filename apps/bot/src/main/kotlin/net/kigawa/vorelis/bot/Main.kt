@@ -18,6 +18,9 @@ import net.dv8tion.jda.api.hooks.ListenerAdapter
 import net.dv8tion.jda.api.requests.GatewayIntent
 import net.dv8tion.jda.api.utils.MemberCachePolicy
 import net.dv8tion.jda.api.utils.cache.CacheFlag
+import net.kigawa.vorelis.metrics.MetricsServer
+import net.kigawa.vorelis.metrics.MetricsServerConfig
+import net.kigawa.vorelis.metrics.newPrometheusRegistry
 import net.kigawa.vorelis.persistence.MariaDbPersistence
 import net.kigawa.vorelis.storage.local.LocalSpool
 import org.slf4j.LoggerFactory
@@ -40,7 +43,10 @@ fun main() {
         check(LibDave.getMaxSupportedProtocolVersion().toInt() > 0) { "DAVE native is unavailable" }
         MariaDbPersistence.open(config.database).use { persistence ->
             val spool = LocalSpool(config.spoolDir)
-            runBlocking(Dispatchers.IO) { runBot(config, persistence, spool, stop) }
+            val registry = newPrometheusRegistry()
+            MetricsServerConfig.fromEnvironment()?.let { MetricsServer(registry, it.token, it.port) }.use {
+                runBlocking(Dispatchers.IO) { runBot(config, persistence, spool, stop, BotMetrics(registry)) }
+            }
         }
         0
     } catch (failure: Throwable) {
@@ -58,6 +64,7 @@ private suspend fun runBot(
     persistence: MariaDbPersistence,
     spool: LocalSpool,
     stop: CompletableDeferred<Unit>,
+    metrics: BotMetrics,
 ) {
     if (stop.isCompleted) return
 
@@ -93,7 +100,7 @@ private suspend fun runBot(
             "Configured voice channel is unavailable"
         }
         val recording = prepareRecording(
-            persistence, spool, config.guildId, guild.name, config.channelId, channel.name, config.segmentMillis,
+            persistence, spool, config.guildId, guild.name, config.channelId, channel.name, config.segmentMillis, metrics,
         )
         val manager = guild.audioManager
         val connected = CompletableDeferred<Unit>()

@@ -18,3 +18,6 @@ data:
   VORELIS_SEGMENT_SECONDS: {{ .Values.bot.segmentSeconds | quote }}
   VORELIS_API_PORT: {{ .Values.api.port | quote }}
   VORELIS_PUBLIC_BASE_URL: {{ .Values.api.publicBaseUrl | quote }}
+  {{- if .Values.metrics.enabled }}
+  VORELIS_METRICS_PORT: {{ .Values.metrics.port | quote }}
+  {{- end }}

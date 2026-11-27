@@ -26,6 +26,7 @@ sourceSets.configureEach {
 }
 
 dependencies {
+    implementation(project(":modules:metrics"))
     implementation(project(":modules:persistence-mariadb"))
     implementation(project(":modules:audio-ffmpeg"))
     implementation(project(":modules:storage-s3"))

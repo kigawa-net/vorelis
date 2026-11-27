@@ -210,7 +210,7 @@ class ApiRoutesTest {
         }
     }
 
-    private class FakeRecordingReads : RecordingReads {
+    internal class FakeRecordingReads : RecordingReads {
         val guildA = Guild(UUID.randomUUID(), 101u, "Guild A")
         val guildB = Guild(UUID.randomUUID(), 102u, "Guild B")
         val channelA = Channel(UUID.randomUUID(), guildA.id, 201u, "voice-a")

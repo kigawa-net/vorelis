@@ -97,6 +97,11 @@ class JobQueue internal constructor(private val database: Database) : JobLeaseQu
         Jobs.selectAll().where { Jobs.id eq id }.singleOrNull()?.toJob()
     }
 
+    /** Number of jobs in every status that are waiting to run (including retries scheduled for later). */
+    fun countPending(): Long = transaction(database) {
+        Jobs.selectAll().where { Jobs.status eq JobStatus.PENDING }.count()
+    }
+
     fun hasOutstanding(sessionId: UUID, type: String): Boolean = transaction(database) {
         !Jobs.select(Jobs.id).where {
             (Jobs.sessionId eq sessionId) and (Jobs.type eq type) and

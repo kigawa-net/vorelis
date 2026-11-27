@@ -80,6 +80,9 @@ spec:
             {{- else if eq $name "api" }}
             {{- include "vorelis.secretEnv" (dict "name" (required "secrets.api is required" $.Values.secrets.api) "keys" (list "VORELIS_SESSION_SECRET" "VORELIS_DISCORD_CLIENT_ID" "VORELIS_DISCORD_CLIENT_SECRET")) | nindent 12 }}
             {{- end }}
+            {{- if $.Values.metrics.enabled }}
+            {{- include "vorelis.secretEnv" (dict "name" (required "secrets.metrics is required when metrics.enabled" $.Values.secrets.metrics) "keys" (list "VORELIS_METRICS_TOKEN")) | nindent 12 }}
+            {{- end }}
             {{- if and (ne $name "bot") $.Values.secrets.s3 }}
             {{- include "vorelis.secretEnv" (dict "name" $.Values.secrets.s3 "keys" (list "AWS_ACCESS_KEY_ID" "AWS_SECRET_ACCESS_KEY")) | nindent 12 }}
             - name: AWS_SESSION_TOKEN
@@ -89,10 +92,17 @@ spec:
                   key: AWS_SESSION_TOKEN
                   optional: true
             {{- end }}
-          {{- if eq $name "api" }}
+          {{- if or (eq $name "api") $.Values.metrics.enabled }}
           ports:
+            {{- if eq $name "api" }}
             - name: http
               containerPort: {{ $app.port }}
+            {{- else }}
+            - name: metrics
+              containerPort: {{ $.Values.metrics.port }}
+            {{- end }}
+          {{- end }}
+          {{- if eq $name "api" }}
           startupProbe:
             httpGet:
               path: /healthz
