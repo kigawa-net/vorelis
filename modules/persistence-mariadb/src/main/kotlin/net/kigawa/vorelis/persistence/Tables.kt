@@ -73,6 +73,23 @@ internal object Exports : UuidTable("recording_exports") {
     val createdAt = datetime("created_at").databaseGenerated()
 }
 
+internal object Transcripts : UuidTable("transcripts") {
+    val sessionId = reference("session_id", Sessions.id)
+    val language = varchar("language", 35).nullable()
+    val model = text("model").nullable()
+    val fullText = text("text").nullable()
+    val durationSeconds = double("duration_seconds").nullable()
+    val createdAt = datetime("created_at").databaseGenerated()
+}
+
+internal object TranscriptSegments : UuidTable("transcript_segments") {
+    val transcriptId = reference("transcript_id", Transcripts.id)
+    val userId = ulong("user_id").nullable()
+    val startMillis = long("start_millis")
+    val endMillis = long("end_millis")
+    val segmentText = text("text")
+}
+
 internal object Jobs : UuidTable("processing_jobs") {
     val sessionId = javaUUID("session_id").nullable()
     val type = varchar("type", 64)

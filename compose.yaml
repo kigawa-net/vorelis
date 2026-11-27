@@ -102,6 +102,14 @@ services:
     environment:
       <<: [*db-env, *s3-env]
       VORELIS_SPOOL_DIR: /app/spool
+      # Set VORELIS_STT_ENABLED=true, VORELIS_STT_BASE_URL (e.g. https://stt.example.test/v1),
+      # and VORELIS_STT_MODEL in .env to enable external STT.
+      VORELIS_STT_ENABLED: ${VORELIS_STT_ENABLED:-false}
+      VORELIS_STT_BASE_URL: ${VORELIS_STT_BASE_URL:-}
+      VORELIS_STT_API_KEY: ${VORELIS_STT_API_KEY:-}
+      VORELIS_STT_MODEL: ${VORELIS_STT_MODEL:-}
+      VORELIS_STT_LANGUAGE: ${VORELIS_STT_LANGUAGE:-}
+      VORELIS_STT_TIMEOUT_SECONDS: ${VORELIS_STT_TIMEOUT_SECONDS:-120}
     volumes:
       - spool:/app/spool
     stop_grace_period: 45s

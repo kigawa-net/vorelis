@@ -25,6 +25,9 @@ import net.kigawa.vorelis.storage.api.ObjectKey
 import net.kigawa.vorelis.storage.local.LocalSpool
 import net.kigawa.vorelis.storage.s3.S3SegmentStorage
 import net.kigawa.vorelis.storage.s3.S3StorageConfig
+import net.kigawa.vorelis.transcription.Transcriber
+import net.kigawa.vorelis.transcription.TranscriptionResult
+import net.kigawa.vorelis.transcription.TranscriptionSegment
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -330,6 +333,93 @@ class WorkerIntegrationTest {
         assertEquals(JobStatus.COMPLETED, persistence.jobs.find(mix.id)?.status)
         assertEquals(RecordingStatus.COMPLETED, persistence.sessions.find(key.sessionId)?.status)
         assertEquals(1, persistence.exports.listBySession(key.sessionId).size)
+        assertEquals(0L, count("SELECT COUNT(*) FROM processing_jobs WHERE type = 'TRANSCRIBE_AUDIO'"))
+    }
+
+    @Test
+    fun `enabled STT transcribes the S3 mix and replaces its transcript when redelivered`() = runBlocking {
+        assumeTrue(commandAvailable("ffmpeg"), "ffmpeg is required")
+        val key = recordingKey()
+        val sessionId = key.sessionId
+        assertTrue(persistence.sessions.transition(sessionId, RecordingStatus.IDLE, RecordingStatus.FINALIZING))
+        val finalize = enqueueFinalize(key)
+
+        S3SegmentStorage.open(s3Config, credentials).use { storage ->
+            val mixer = MixAudioHandler(persistence, storage, sttEnabled = true)
+            runOneClaim(FinalizeRecordingHandler(persistence.sessions, persistence.jobs))
+            val mix = runOneClaim(mixer).single()
+            assertEquals(JobTypes.MIX_AUDIO, mix.type)
+            assertEquals(JobStatus.COMPLETED, persistence.jobs.find(mix.id)?.status)
+            assertEquals(RecordingStatus.COMPLETED, persistence.sessions.find(sessionId)?.status)
+            mixer.handle(mix)
+            assertEquals(1L, count("SELECT COUNT(*) FROM processing_jobs WHERE type = 'TRANSCRIBE_AUDIO'"))
+
+            val expectedAudio = storage.get(key)
+            assertEquals("OggS", expectedAudio.decodeToString(0, 4))
+            var attempt = 0
+            val fake = Transcriber { audio, filename, language ->
+                assertArrayEquals(expectedAudio, audio)
+                assertEquals("mixed.ogg", filename)
+                assertEquals("ja", language)
+                attempt++
+                TranscriptionResult(
+                    "text $attempt", "ja", 0.02,
+                    listOf(TranscriptionSegment(10, 20, "second $attempt"), TranscriptionSegment(0, 10, "first $attempt")),
+                )
+            }
+            val handler = TranscribeAudioHandler(persistence, storage, fake, "fake-model", "ja")
+            val job = runOneClaim(handler).single()
+            assertEquals(JobTypes.TRANSCRIBE_AUDIO, job.type)
+            assertEquals("TRANSCRIBE_AUDIO:$sessionId", job.idempotencyKey)
+            assertEquals(finalize.payload, job.payload)
+            assertEquals(JobStatus.COMPLETED, persistence.jobs.find(job.id)?.status)
+            val first = checkNotNull(persistence.transcripts.findBySession(sessionId))
+            assertEquals("fake-model", first.model)
+            assertEquals("ja", first.language)
+            assertEquals("text 1", first.text)
+            assertEquals(listOf(0L, 10L), first.segments.map { it.startMillis })
+            assertEquals(listOf("first 1", "second 1"), first.segments.map { it.text })
+
+            execute("""
+                UPDATE processing_jobs
+                SET status = 'RUNNING', owner = 'interrupted-worker',
+                    lease_until = UTC_TIMESTAMP(3) - INTERVAL 1 SECOND
+                WHERE type = 'TRANSCRIBE_AUDIO'
+            """.trimIndent())
+            assertEquals(job.id, runOneClaim(handler).single().id)
+            assertEquals(JobStatus.COMPLETED, persistence.jobs.find(job.id)?.status)
+            assertEquals(2, persistence.jobs.find(job.id)?.attempts)
+            val replayed = checkNotNull(persistence.transcripts.findBySession(sessionId))
+            assertEquals(first.id, replayed.id)
+            assertEquals("text 2", replayed.text)
+            assertEquals(listOf("first 2", "second 2"), replayed.segments.map { it.text })
+            assertEquals(1L, count("SELECT COUNT(*) FROM transcripts"))
+            assertEquals(2L, count("SELECT COUNT(*) FROM transcript_segments"))
+            assertEquals(2L, count("SELECT COUNT(*) FROM transcript_segments WHERE user_id IS NULL"))
+            assertEquals(RecordingStatus.COMPLETED, persistence.sessions.find(sessionId)?.status)
+        }
+    }
+
+    @Test
+    fun `transcription is retried if the mixed export has not been registered`() = runBlocking {
+        val key = recordingKey()
+        val sessionId = key.sessionId
+        assertTrue(persistence.sessions.transition(sessionId, RecordingStatus.IDLE, RecordingStatus.COMPLETED))
+        val job = persistence.jobs.enqueue(
+            JobTypes.TRANSCRIBE_AUDIO,
+            buildJsonObject { put("sessionId", JsonPrimitive(sessionId.toString())) },
+            "TRANSCRIBE_AUDIO:$sessionId",
+            sessionId = sessionId,
+        )
+        S3SegmentStorage.open(s3Config, credentials).use { storage ->
+            val fake = Transcriber { _, _, _ -> error("Unexpected STT request") }
+            runOneClaim(TranscribeAudioHandler(persistence, storage, fake, "fake-model"))
+        }
+        val pending = checkNotNull(persistence.jobs.find(job.id))
+        assertEquals(JobStatus.PENDING, pending.status)
+        assertEquals(1, pending.attempts)
+        assertTrue(pending.runAt.isAfter(job.runAt))
+        assertNull(persistence.transcripts.findBySession(sessionId))
     }
 
     @Test
@@ -554,6 +644,16 @@ class WorkerIntegrationTest {
         assertEquals(1, failed.attempts)
         assertEquals(error, failed.lastError)
     }
+
+    private fun count(sql: String): Long =
+        DriverManager.getConnection(mariaDb.jdbcUrl, mariaDb.username, mariaDb.password).use { connection ->
+            connection.createStatement().use { statement ->
+                statement.executeQuery(sql).use { rows ->
+                    check(rows.next())
+                    rows.getLong(1)
+                }
+            }
+        }
 
     private fun execute(sql: String) {
         DriverManager.getConnection(mariaDb.jdbcUrl, mariaDb.username, mariaDb.password).use { connection ->

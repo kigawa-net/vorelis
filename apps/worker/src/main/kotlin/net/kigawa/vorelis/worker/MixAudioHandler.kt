@@ -26,9 +26,9 @@ class MixAudioHandler internal constructor(
     private val transitionToCompleted: (UUID) -> Boolean,
     private val mixAndStore: suspend (RecordingSession) -> Unit,
 ) : JobHandler {
-    constructor(persistence: MariaDbPersistence, storage: S3SegmentStorage) : this(
+    constructor(persistence: MariaDbPersistence, storage: S3SegmentStorage, sttEnabled: Boolean = false) : this(
         persistence.sessions::find,
-        { persistence.sessions.transition(it, PROCESSING, COMPLETED) },
+        { persistence.completeMix(it, sttEnabled) },
         { session -> mixAndStore(session, persistence, storage) },
     )
 

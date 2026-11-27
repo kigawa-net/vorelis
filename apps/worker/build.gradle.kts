@@ -29,6 +29,7 @@ dependencies {
     implementation(project(":modules:persistence-mariadb"))
     implementation(project(":modules:audio-ffmpeg"))
     implementation(project(":modules:storage-s3"))
+    implementation(project(":modules:transcription"))
     implementation(libs.kotlinx.coroutines)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.slf4j.api)

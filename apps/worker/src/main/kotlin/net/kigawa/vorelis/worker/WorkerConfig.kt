@@ -2,6 +2,7 @@ package net.kigawa.vorelis.worker
 
 import net.kigawa.vorelis.persistence.DatabaseConfig
 import net.kigawa.vorelis.storage.s3.S3StorageConfig
+import net.kigawa.vorelis.transcription.TranscriberConfig
 import java.nio.file.Path
 import java.time.Duration
 import java.util.UUID
@@ -29,6 +30,7 @@ class WorkerConfig(
     val storage: S3StorageConfig,
     val spoolDir: Path,
     val loop: WorkerLoopConfig,
+    val transcription: TranscriberConfig? = null,
 ) {
     companion object {
         fun fromEnvironment(environment: Map<String, String> = System.getenv()): WorkerConfig {
@@ -36,7 +38,9 @@ class WorkerConfig(
                 environment[name]?.let { requireNotNull(parse(it)) { "Invalid $name" } } ?: default
 
             val hostname = environment["HOSTNAME"]?.take(180) ?: "worker"
+            val sttEnabled = read("VORELIS_STT_ENABLED", false, String::toBooleanStrictOrNull)
             return WorkerConfig(
+                transcription = if (sttEnabled) TranscriberConfig.fromEnvironment(environment) else null,
                 database = DatabaseConfig.fromEnvironment(environment),
                 storage = S3StorageConfig.fromEnvironment(environment),
                 spoolDir = Path.of(environment["VORELIS_SPOOL_DIR"] ?: "./spool"),

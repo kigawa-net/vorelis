@@ -90,6 +90,40 @@ class MariaDbPersistenceTest {
     }
 
     @Test
+    fun `transcript replacement is ordered and rolls back metadata and segments together`() {
+        val sessionId = session(213u).id
+        val transcripts = persistence.transcripts
+        assertNull(transcripts.findBySession(sessionId))
+        val id = transcripts.create(sessionId, null, "initial")
+        val early = TranscriptSegment(10, 100, "early")
+        val late = TranscriptSegment(200, 300, "late")
+        transcripts.replaceSegments(id, listOf(late, early))
+        assertEquals(listOf(early, late), transcripts.findBySession(sessionId)?.segments)
+
+        assertEquals(id, transcripts.save(sessionId, "ja", "model", "transcription", 0.3, listOf(late, early)))
+        val saved = checkNotNull(transcripts.findBySession(sessionId))
+        assertEquals("ja", saved.language)
+        assertEquals("model", saved.model)
+        assertEquals("transcription", saved.text)
+        assertEquals(0.3, saved.durationSeconds)
+        assertEquals(listOf(early, late), saved.segments)
+
+        assertThrows(SQLException::class.java) {
+            transcripts.save(sessionId, "en", "broken", "invalid", null, listOf(TranscriptSegment(10, 5, "invalid")))
+        }
+        assertEquals(saved, transcripts.findBySession(sessionId))
+        assertEquals(1L, count("SELECT COUNT(*) FROM transcripts"))
+        assertEquals(2L, count("SELECT COUNT(*) FROM transcript_segments WHERE user_id IS NULL"))
+
+        assertEquals(id, transcripts.save(sessionId, null, "model", "text only", null, emptyList()))
+        val textOnly = checkNotNull(transcripts.findBySession(sessionId))
+        assertEquals("text only", textOnly.text)
+        assertNull(textOnly.durationSeconds)
+        assertTrue(textOnly.segments.isEmpty())
+        assertEquals(0L, count("SELECT COUNT(*) FROM transcript_segments"))
+    }
+
+    @Test
     fun `export registration retains the original row and uses case-sensitive object keys`() {
         val session = session(211u)
         val otherSession = session(212u)

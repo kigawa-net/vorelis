@@ -64,6 +64,7 @@ class MariaDbPersistence private constructor(
     val tracks = TrackRepository(database)
     val segments = SegmentRepository(database)
     val exports = ExportRepository(database)
+    val transcripts = TranscriptRepository(database)
     val gaps = GapRepository(database)
     val jobs = JobQueue(database)
 
@@ -87,6 +88,21 @@ class MariaDbPersistence private constructor(
             maxAttempts = maxAttempts,
             sessionId = sessionId,
         )
+        true
+    }
+
+    fun completeMix(sessionId: UUID, sttEnabled: Boolean): Boolean = transaction(database) {
+        if (!sessions.transition(sessionId, RecordingStatus.PROCESSING, RecordingStatus.COMPLETED)) {
+            return@transaction false
+        }
+        if (sttEnabled) {
+            jobs.enqueue(
+                JobTypes.TRANSCRIBE_AUDIO,
+                buildJsonObject { put("sessionId", sessionId.toString()) },
+                "${JobTypes.TRANSCRIBE_AUDIO}:$sessionId",
+                sessionId = sessionId,
+            )
+        }
         true
     }
 

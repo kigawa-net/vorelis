@@ -283,6 +283,27 @@ API テストは Discord のフェイクと Ktor MockEngine を使用する。�
 MariaDB 11.8、LocalStack 4.9.2 のイメージが必要。
 [認証と認可の設計](docs/adr/0008-api-auth-and-authorization.md)
 
+## 文字起こし（Phase 05）
+
+文字起こしは既定で無効です。有効化すると、ワーカーはミックス完了後に録音全体の
+`mixed.ogg` を外部の OpenAI 互換 STT に送信し、全文と取得できたタイムスタンプを MariaDB に保存します。
+Compose には STT サービスやモデルを同梱していません。ワーカーから到達可能な接続先を用意してください。
+
+Compose ではルートの `.env` に、直接起動する場合は worker の環境に以下を設定します。
+
+```dotenv
+VORELIS_STT_ENABLED=true
+VORELIS_STT_BASE_URL=https://stt.example.test/v1
+VORELIS_STT_MODEL=whisper-1
+VORELIS_STT_LANGUAGE=ja
+VORELIS_STT_TIMEOUT_SECONDS=120
+```
+
+`VORELIS_STT_BASE_URL` は `/audio/transcriptions` を付ける前の URL です。
+`VORELIS_STT_MODEL` は接続先が受け付けるモデル名を指定します。認証が必要な場合は
+`VORELIS_STT_API_KEY` をワーカーに渡してください。言語指定を省略すると自動判定を接続先に委ねます。
+タイムアウトの既定は 120 秒です。設計と制約は [ADR 0012](docs/adr/0012-transcription.md) を参照してください。
+
 ## MCP サーバー（Phase 05）
 
 `vorelis-mcp` は録音一覧・詳細と S3 エクスポートの署名付き GET URL を公開する stdio サーバー。
