@@ -10,8 +10,16 @@ internal class BotConfig(
     val database: DatabaseConfig,
     val spoolDir: Path,
     val segmentMillis: Long,
+    val autoStart: Boolean = false,
 ) {
     companion object {
+        /** Recording starts at launch only when explicitly enabled; commands are the default way to start. */
+        internal fun parseAutoStart(value: String?): Boolean = when (value?.trim()?.lowercase()) {
+            null, "", "false" -> false
+            "true" -> true
+            else -> throw IllegalArgumentException("VORELIS_AUTO_START must be true or false")
+        }
+
         fun fromEnvironment(environment: Map<String, String> = System.getenv()): BotConfig {
             fun id(name: String): ULong {
                 val value = environment[name]?.toULongOrNull()
@@ -29,6 +37,7 @@ internal class BotConfig(
                 DatabaseConfig.fromEnvironment(environment),
                 Path.of(environment["VORELIS_SPOOL_DIR"] ?: "./spool"),
                 seconds * 1000,
+                parseAutoStart(environment["VORELIS_AUTO_START"]),
             )
         }
     }

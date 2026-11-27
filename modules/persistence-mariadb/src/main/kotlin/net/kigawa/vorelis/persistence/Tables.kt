@@ -121,3 +121,11 @@ internal object AuditLogs : UuidTable("audit_logs") {
 }
 
 internal val utcNow = CustomFunction("UTC_TIMESTAMP", JavaLocalDateTimeColumnType(), intLiteral(3))
+
+internal object UserConsents : Table("user_consents") {
+    val guildId = reference("guild_id", Guilds.id)
+    val userId = ulong("user_id")
+    val granted = bool("granted")
+    val updatedAt = datetime("updated_at")
+    override val primaryKey = PrimaryKey(guildId, userId)
+}

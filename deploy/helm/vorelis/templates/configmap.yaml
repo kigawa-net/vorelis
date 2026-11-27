@@ -15,6 +15,7 @@ data:
   VORELIS_SPOOL_DIR: /app/spool
   VORELIS_GUILD_ID: {{ .Values.bot.guildId | quote }}
   VORELIS_CHANNEL_ID: {{ .Values.bot.channelId | quote }}
+  VORELIS_AUTO_START: {{ .Values.bot.autoStart | quote }}
   VORELIS_SEGMENT_SECONDS: {{ .Values.bot.segmentSeconds | quote }}
   VORELIS_API_PORT: {{ .Values.api.port | quote }}
   VORELIS_PUBLIC_BASE_URL: {{ .Values.api.publicBaseUrl | quote }}

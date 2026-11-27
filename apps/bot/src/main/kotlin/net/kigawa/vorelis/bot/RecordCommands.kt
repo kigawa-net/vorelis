@@ -1,0 +1,121 @@
+package net.kigawa.vorelis.bot
+
+import net.dv8tion.jda.api.Permission
+import net.dv8tion.jda.api.entities.channel.ChannelType
+import net.dv8tion.jda.api.events.interaction.command.SlashCommandInteractionEvent
+import net.dv8tion.jda.api.hooks.ListenerAdapter
+import net.dv8tion.jda.api.interactions.InteractionContextType
+import net.dv8tion.jda.api.interactions.commands.OptionType
+import net.dv8tion.jda.api.interactions.commands.build.Commands
+import net.dv8tion.jda.api.interactions.commands.build.OptionData
+import net.dv8tion.jda.api.interactions.commands.build.SlashCommandData
+import net.dv8tion.jda.api.interactions.commands.build.SubcommandData
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
+import net.kigawa.vorelis.persistence.RecordingStatus
+import org.slf4j.LoggerFactory
+
+/** Who may run a subcommand. Discord cannot set permissions per subcommand, so this is enforced in code. */
+internal enum class RecordSubcommand(val key: String, val description: String, val requiresManage: Boolean) {
+    START("start", "録音を開始します", true),
+    STOP("stop", "録音を停止します", true),
+    STATUS("status", "録音の状態を表示します", true),
+    CONSENT("consent", "自分の音声を録音・保存することに同意します", false),
+    REVOKE("revoke", "録音への同意を取り消します", false),
+    ;
+
+    companion object {
+        fun find(key: String?) = entries.firstOrNull { it.key == key }
+    }
+}
+
+/** Permission a caller needs to run the management subcommands. ADMINISTRATOR satisfies it in Discord. */
+internal val MANAGE_PERMISSION = Permission.MANAGE_SERVER
+
+internal const val RECORD_COMMAND = "record"
+internal const val CHANNEL_OPTION = "channel"
+
+/** Pure definition of the guild command; registered at startup and checked in tests. */
+internal fun recordCommandData(): SlashCommandData =
+    Commands.slash(RECORD_COMMAND, "Vorelis の録音を操作します")
+        .setContexts(InteractionContextType.GUILD)
+        .addSubcommands(
+            SubcommandData(RecordSubcommand.START.key, RecordSubcommand.START.description)
+                .addOptions(
+                    OptionData(OptionType.CHANNEL, CHANNEL_OPTION, "録音するボイスチャンネル(省略時は既定)", false)
+                        .setChannelTypes(ChannelType.VOICE),
+                ),
+            SubcommandData(RecordSubcommand.STOP.key, RecordSubcommand.STOP.description),
+            SubcommandData(RecordSubcommand.STATUS.key, RecordSubcommand.STATUS.description),
+            SubcommandData(RecordSubcommand.CONSENT.key, RecordSubcommand.CONSENT.description),
+            SubcommandData(RecordSubcommand.REVOKE.key, RecordSubcommand.REVOKE.description),
+        )
+
+/** Discord-independent command logic; every reply is plain text meant to be shown ephemerally. */
+internal class RecordCommandHandler(
+    private val control: RecordingControl,
+    private val consent: ConsentService,
+) {
+    suspend fun handle(subcommand: RecordSubcommand, actor: Actor, channelId: ULong? = null): String = when (subcommand) {
+        // consent and revoke take no user argument: they only ever act on the caller.
+        RecordSubcommand.CONSENT ->
+            if (consent.grant(actor.userId)) "録音への同意を保存しました。以後あなたの音声が録音されます。" else "すでに同意済みです。"
+        RecordSubcommand.REVOKE ->
+            if (consent.revoke(actor.userId)) "同意を取り消しました。これ以降あなたの音声は保存されません。" else "同意していません。"
+        RecordSubcommand.START -> when (val result = control.start(actor, channelId)) {
+            is StartResult.Started -> "録音を開始します(<#${result.channelId}>)。同意したユーザーの音声のみ保存されます。"
+            is StartResult.AlreadyRecording -> "すでに録音中です(<#${result.channelId}>、状態: ${statusName(result.status)})。"
+            StartResult.Denied -> DENIED
+            StartResult.InvalidChannel -> "指定されたボイスチャンネルを利用できません。"
+            StartResult.Failed -> "録音を開始できませんでした。"
+        }
+        RecordSubcommand.STOP -> when (val result = control.stop(actor)) {
+            is StopResult.Stopped ->
+                if (result.finished) "録音を停止しました。" else "停止を要求しました。確定処理は継続しています。"
+            StopResult.NotRecording -> "録音していません。"
+            StopResult.Denied -> DENIED
+        }
+        RecordSubcommand.STATUS -> when (val result = control.status(actor)) {
+            is StatusResult.Idle -> "録音していません。同意済みユーザー: ${result.consentedUsers} 人"
+            is StatusResult.Active ->
+                "録音中(<#${result.channelId}>、状態: ${statusName(result.status)})。同意済みユーザー: ${result.consentedUsers} 人"
+            StatusResult.Denied -> DENIED
+        }
+    }
+
+    private fun statusName(status: RecordingStatus?) = status?.name ?: "不明"
+
+    private companion object {
+        const val DENIED = "このコマンドにはサーバー管理権限が必要です。"
+    }
+}
+
+/** Thin JDA adapter: maps an interaction to [RecordCommandHandler] and replies ephemerally. */
+internal class RecordCommandListener(
+    private val guildId: Long,
+    private val handler: RecordCommandHandler,
+    private val scope: CoroutineScope,
+) : ListenerAdapter() {
+    private val log = LoggerFactory.getLogger(RecordCommandListener::class.java)
+
+    override fun onSlashCommandInteraction(event: SlashCommandInteractionEvent) {
+        if (event.name != RECORD_COMMAND) return
+        val subcommand = RecordSubcommand.find(event.subcommandName)
+        if (subcommand == null || event.guild?.idLong != guildId) {
+            event.reply("このコマンドは利用できません。").setEphemeral(true).queue()
+            return
+        }
+        val actor = Actor(event.user.idLong.toULong(), event.member?.hasPermission(MANAGE_PERMISSION) == true)
+        val channelId = event.getOption(CHANNEL_OPTION)?.asChannel?.idLong?.toULong()
+        event.deferReply(true).queue()
+        scope.launch {
+            val message = try {
+                handler.handle(subcommand, actor, channelId)
+            } catch (failure: Exception) {
+                log.error("Command {} failed ({})", subcommand.key, failure.javaClass.simpleName)
+                "コマンドの実行に失敗しました。"
+            }
+            event.hook.editOriginal(message).queue()
+        }
+    }
+}

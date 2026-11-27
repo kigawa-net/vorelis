@@ -21,7 +21,7 @@ import java.util.UUID
 class SegmentRecorderTest {
     private val sessionId = UUID.randomUUID()
     private val segments = mutableListOf<RecordedSegment>()
-    private val recorder = SegmentRecorder(1u, 2u, sessionId, 60_000, segments::add)
+    private val recorder = SegmentRecorder(1u, 2u, sessionId, 60_000) { segments.add(it) }
 
     @Test
     fun `20 ms packets rotate at 60 seconds and leave a partial segment to flush`(@TempDir root: Path) {

@@ -3,8 +3,11 @@ package net.kigawa.vorelis.bot
 import net.kigawa.vorelis.audio.OpusPackWriter
 import net.kigawa.vorelis.audio.RecordedPacket
 import net.kigawa.vorelis.storage.api.ObjectKey
+import org.slf4j.LoggerFactory
 import java.io.ByteArrayOutputStream
+import java.security.MessageDigest
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicLong
 
 internal data class RecordedSegment(
     val key: ObjectKey,
@@ -20,8 +23,20 @@ internal class SegmentRecorder(
     private val channelId: ULong,
     private val sessionId: UUID,
     private val segmentMillis: Long,
+    private val consent: ConsentGate = ConsentGate.ALLOW_ALL,
     private val publish: (RecordedSegment) -> Unit,
 ) {
+    private val log = LoggerFactory.getLogger(SegmentRecorder::class.java)
+    private val discarded = AtomicLong()
+    private val discardedUsers = mutableSetOf<ULong>()
+    private val salt = UUID.randomUUID().toString()
+
+    /** Packets dropped because their speaker has not consented. */
+    val unconsentedPackets: Long get() = discarded.get()
+
+    /** Distinct speakers that were dropped. */
+    val unconsentedUsers: Int get() = synchronized(discardedUsers) { discardedUsers.size }
+
     private data class Stream(val userId: ULong, val ssrc: UInt)
 
     private class Segment(val key: ObjectKey, val openedAt: Long) {
@@ -47,7 +62,12 @@ internal class SegmentRecorder(
     }
 
     fun append(packet: RecordedPacket) {
-        val stream = Stream(packet.userId.toULong(), packet.ssrc.toUInt())
+        val userId = packet.userId.toULong()
+        if (!consent.isAllowed(userId)) {
+            discardUnconsented(userId)
+            return
+        }
+        val stream = Stream(userId, packet.ssrc.toUInt())
         val current = active[stream]
         val segment = if (current != null && packet.sessionMillis - current.openedAt < segmentMillis) {
             current
@@ -63,6 +83,23 @@ internal class SegmentRecorder(
         }
         segment.append(packet)
     }
+
+    /** Drops the packet, and any audio of this user still buffered in memory (it was consented when recorded, but is no longer). */
+    private fun discardUnconsented(userId: ULong) {
+        discarded.incrementAndGet()
+        val first = synchronized(discardedUsers) { discardedUsers.add(userId) }
+        if (first) log.info("Discarding audio from a user without consent (user hash {})", hash(userId))
+        for ((stream, segment) in active.toMap()) {
+            if (stream.userId != userId) continue
+            segment.writer.close()
+            active.remove(stream)
+        }
+    }
+
+    /** Log-safe, per-recorder pseudonym; the real ID is never written to logs. */
+    private fun hash(userId: ULong): String =
+        MessageDigest.getInstance("SHA-256").digest("$salt:$userId".toByteArray())
+            .take(4).joinToString("") { "%02x".format(it) }
 
     fun flush() {
         for ((stream, segment) in active.toMap()) flush(stream, segment)

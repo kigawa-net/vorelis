@@ -85,6 +85,12 @@ internal class RecordingRun(
                 stopped
             }
             log.info("Stopped receiving for session {} with {} dropped packets", sessionId, handler.droppedPackets)
+            if (recorder.unconsentedPackets > 0) {
+                log.info(
+                    "Session {} discarded {} packets from {} users without consent",
+                    sessionId, recorder.unconsentedPackets, recorder.unconsentedUsers,
+                )
+            }
             check(stoppedNormally) { "Voice connection lost" }
             moveTo(FINALIZING)
             log.info("Queued finalization for session {}", sessionId)

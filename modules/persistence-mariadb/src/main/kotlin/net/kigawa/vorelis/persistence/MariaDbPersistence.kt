@@ -69,6 +69,7 @@ class MariaDbPersistence private constructor(
     val gaps = GapRepository(database)
     val jobs = JobQueue(database)
     val auditLogs = AuditLogRepository(database)
+    val consents = ConsentRepository(database)
 
     fun startRecording(sessionId: UUID, startedAt: Instant): Boolean = transaction(database) {
         if (!sessions.transition(sessionId, RecordingStatus.CONNECTING, RecordingStatus.RECORDING)) {

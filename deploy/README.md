@@ -48,6 +48,9 @@ MCP を起動する前に API または worker で Flyway V5 を適用してく�
 録音する場合は `.env` に `VORELIS_TOKEN`、`VORELIS_GUILD_ID`、`VORELIS_CHANNEL_ID` を設定し、
 `docker compose --profile bot up --build --wait` を実行する。bot と worker は同じ `spool`
 ボリュームを UID/GID `10001:10001` で読み書きする。`docker compose --profile bot down` で停止する。
+bot は既定では録音を始めず、Discord の `/record start`（サーバー管理権限が必要）で開始する。
+起動直後に自動で録音するには `VORELIS_AUTO_START=true`（Helm は `bot.autoStart=true`）を設定する。
+同意したユーザーの音声だけが保存される（[ADR 0017](../docs/adr/0017-consent-and-commands.md)）。
 `down --volumes` は MariaDB とスプールのデータを削除する。
 
 個別にイメージをビルドする場合は次を実行する。

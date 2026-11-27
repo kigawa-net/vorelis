@@ -3,6 +3,11 @@ package net.kigawa.vorelis.bot
 import club.minnced.discord.jdave.ffi.LibDave
 import club.minnced.discord.jdave.interop.JDaveSessionFactory
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.selects.select
@@ -96,40 +101,69 @@ private suspend fun runBot(
             }
         } ?: return
         val guild = requireNotNull(online.getGuildById(config.guildId.toString())) { "Configured guild is unavailable" }
-        val channel = requireNotNull(guild.getVoiceChannelById(config.channelId.toString())) {
-            "Configured voice channel is unavailable"
+        val guildRecord = persistence.guilds.upsert(config.guildId, guild.name)
+        val consent = ConsentService(RepositoryConsentStore(persistence.consents, guildRecord.id)) { action, userId ->
+            persistence.auditLogs.record(guildRecord.id, userId, action, buildJsonObject { put("source", "discord-command") })
         }
-        val recording = prepareRecording(
-            persistence, spool, config.guildId, guild.name, config.channelId, channel.name, config.segmentMillis, metrics,
-        )
         val manager = guild.audioManager
-        val connected = CompletableDeferred<Unit>()
-        try {
-            recording.run(
-                stop, connected, disconnected,
-                connect = {
-                    manager.setAutoReconnect(false)
-                    manager.connectionListener = object : ConnectionListener {
-                        override fun onStatusChange(status: ConnectionStatus) {
-                            when (status) {
-                                ConnectionStatus.CONNECTED -> connected.complete(Unit)
-                                ConnectionStatus.CONNECTING_AWAITING_ENDPOINT,
-                                ConnectionStatus.CONNECTING_AWAITING_WEBSOCKET_CONNECT,
-                                ConnectionStatus.CONNECTING_AWAITING_AUTHENTICATION,
-                                ConnectionStatus.CONNECTING_ATTEMPTING_UDP_DISCOVERY,
-                                ConnectionStatus.CONNECTING_AWAITING_READY -> Unit
-                                else -> disconnected.complete(Unit)
-                            }
-                        }
-                    }
-                    manager.openAudioConnection(channel)
-                },
-                setReceiver = { manager.receivingHandler = it },
+
+        fun prepare(channelId: ULong): PreparedRecording {
+            val channel = guild.getVoiceChannelById(channelId.toString())
+                ?: throw InvalidChannelException("Voice channel is unavailable")
+            val recording = prepareRecording(
+                persistence, spool, config.guildId, guild.name, channelId, channel.name, config.segmentMillis, consent, metrics,
             )
-        } finally {
-            manager.connectionListener = null
-            manager.closeAudioConnection()
+            return PreparedRecording(recording.sessionId, channelId) { stopSignal ->
+                val connected = CompletableDeferred<Unit>()
+                // The voice connection can drop at any time; the gateway going down ends every recording.
+                val voiceLost = CompletableDeferred<Unit>()
+                disconnected.invokeOnCompletion { voiceLost.complete(Unit) }
+                try {
+                    recording.run(
+                        stopSignal, connected, voiceLost,
+                        connect = {
+                            manager.setAutoReconnect(false)
+                            manager.connectionListener = object : ConnectionListener {
+                                override fun onStatusChange(status: ConnectionStatus) {
+                                    when (status) {
+                                        ConnectionStatus.CONNECTED -> connected.complete(Unit)
+                                        ConnectionStatus.CONNECTING_AWAITING_ENDPOINT,
+                                        ConnectionStatus.CONNECTING_AWAITING_WEBSOCKET_CONNECT,
+                                        ConnectionStatus.CONNECTING_AWAITING_AUTHENTICATION,
+                                        ConnectionStatus.CONNECTING_ATTEMPTING_UDP_DISCOVERY,
+                                        ConnectionStatus.CONNECTING_AWAITING_READY -> Unit
+                                        else -> voiceLost.complete(Unit)
+                                    }
+                                }
+                            }
+                            manager.openAudioConnection(channel)
+                        },
+                        setReceiver = { manager.receivingHandler = it },
+                    )
+                } finally {
+                    manager.connectionListener = null
+                    manager.closeAudioConnection()
+                }
+            }
         }
+
+        val controlScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val control = RecordingControl(
+            controlScope, config.channelId, consent, ::prepare,
+            { persistence.sessions.find(it)?.status },
+        )
+        online.addEventListener(RecordCommandListener(guild.idLong, RecordCommandHandler(control, consent), controlScope))
+        guild.updateCommands().addCommands(recordCommandData()).complete()
+        if (config.autoStart) {
+            log.info("Auto-start enabled; starting a recording in the default channel")
+            check(control.start(Actor(0u, canManage = true)) is StartResult.Started) { "Auto-start failed" }
+        }
+        select<Unit> {
+            stop.onAwait { }
+            disconnected.onAwait { }
+        }
+        control.shutdown()
+        controlScope.cancel()
     } finally {
         jda.shutdownNow()
     }

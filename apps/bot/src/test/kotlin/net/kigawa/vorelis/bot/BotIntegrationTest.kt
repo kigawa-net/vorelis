@@ -35,7 +35,7 @@ class BotIntegrationTest {
             )
             MariaDbPersistence.open(config).use { persistence ->
                 val spool = LocalSpool(root)
-                val recording = prepareRecording(persistence, spool, 1u, "Guild", 2u, "Voice", 60_000)
+                val recording = prepareRecording(persistence, spool, 1u, "Guild", 2u, "Voice", 60_000, ConsentGate.ALLOW_ALL)
                 val sessionId = recording.sessionId
                 val guild = checkNotNull(persistence.guilds.findByDiscordId(1u))
                 val channel = checkNotNull(persistence.channels.findByDiscordId(2u))

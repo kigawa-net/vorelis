@@ -76,13 +76,14 @@ class MariaDbPersistenceTest {
     }
 
     @Test
-    fun `migration creates all sixteen InnoDB tables in an empty database`() {
+    fun `migration creates all seventeen InnoDB tables in an empty database`() {
         val schema = tables()
         assertEquals(
             setOf(
                 "guilds", "channels", "recording_policies", "recording_sessions", "recording_participants",
                 "recording_consents", "recording_tracks", "recording_segments", "recording_gaps", "recording_exports",
                 "processing_jobs", "recording_leases", "transcripts", "transcript_segments", "summaries", "audit_logs",
+                "user_consents",
             ),
             schema.keys - "flyway_schema_history",
         )
@@ -484,6 +485,38 @@ class MariaDbPersistenceTest {
     private fun databaseNow(): Instant = query("SELECT UTC_TIMESTAMP(3)") {
         check(it.next())
         it.getObject(1, LocalDateTime::class.java).toUtcInstant()
+    }
+
+    @Test
+    fun `consent grant revoke and upsert are per guild and user`() {
+        val guild = persistence.guilds.upsert(9_001u, "Consent A")
+        val other = persistence.guilds.upsert(9_002u, "Consent B")
+        val consents = persistence.consents
+        assertFalse(consents.isGranted(guild.id, 1u))
+        assertTrue(consents.listGranted(guild.id).isEmpty())
+
+        consents.grant(guild.id, 1u)
+        consents.grant(guild.id, ULong.MAX_VALUE)
+        consents.grant(guild.id, 1u)
+        consents.upsert(other.id, 2u, true)
+        assertTrue(consents.isGranted(guild.id, 1u))
+        assertFalse(consents.isGranted(other.id, 1u))
+        assertEquals(setOf(1uL, ULong.MAX_VALUE), consents.listGranted(guild.id))
+
+        consents.revoke(guild.id, 1u)
+        assertFalse(consents.isGranted(guild.id, 1u))
+        assertEquals(setOf(ULong.MAX_VALUE), consents.listGranted(guild.id))
+        assertEquals(listOf(1uL to false, ULong.MAX_VALUE to true), consents.list(guild.id).map { it.userId to it.granted })
+        assertEquals(setOf(2uL), consents.listGranted(other.id))
+
+        consents.upsert(guild.id, 1u, true)
+        assertTrue(consents.isGranted(guild.id, 1u))
+        assertEquals(2, consents.list(guild.id).size)
+    }
+
+    @Test
+    fun `consent requires an existing guild`() {
+        assertThrows(Exception::class.java) { persistence.consents.grant(UUID.randomUUID(), 1u) }
     }
 
     @Test

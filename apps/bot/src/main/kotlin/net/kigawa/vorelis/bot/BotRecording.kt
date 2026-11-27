@@ -18,12 +18,13 @@ internal fun prepareRecording(
     channelId: ULong,
     channelName: String,
     segmentMillis: Long,
+    consent: ConsentGate,
     metrics: BotMetrics = BotMetrics(),
 ): RecordingRun {
     val guild = persistence.guilds.upsert(guildId, guildName)
     val channel = persistence.channels.upsert(guild.id, channelId, channelName)
     val session = persistence.sessions.create(guild.id, channel.id)
-    val recorder = SegmentRecorder(guildId, channelId, session.id, segmentMillis) { segment ->
+    val recorder = SegmentRecorder(guildId, channelId, session.id, segmentMillis, consent) { segment ->
         val track = persistence.tracks.upsert(session.id, segment.key.userId, segment.ssrc)
         spoolAndEnqueue(segment, spool, track.id, metrics) { idempotencyKey, payload ->
             persistence.jobs.enqueue(JobTypes.UPLOAD_SEGMENT, payload, idempotencyKey, sessionId = session.id)

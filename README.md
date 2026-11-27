@@ -14,6 +14,7 @@ Phase 02 では MariaDB の永続化基盤とジョブキュー、音声セグ�
 - ジョブワーカーの設計: [docs/adr/0005-worker-loop.md](docs/adr/0005-worker-loop.md)
 - Docker Compose と Helm による配備: [配備ガイド](deploy/README.md)
 - Web 管理画面の設計: [docs/adr/0010-web-ui.md](docs/adr/0010-web-ui.md)
+- 録音コマンドと同意管理: [docs/adr/0017-consent-and-commands.md](docs/adr/0017-consent-and-commands.md)
 - 保存形式: [docs/specs/opuspack-v0.md](docs/specs/opuspack-v0.md)
 
 ## 構成
@@ -54,6 +55,24 @@ export JAVA_HOME=/usr/lib/jvm/java-25-openjdk-amd64
 
 `--check-dave` は Discord に接続せず、libdave のネイティブライブラリのロードと
 プロトコルバージョンの取得だけを行う。
+
+## 録音コマンドと同意
+
+bot は Guild にスラッシュコマンド `/record` を登録する。応答は本人にだけ見える（ephemeral）。
+
+| コマンド | 内容 | 権限 |
+| --- | --- | --- |
+| `/record start [channel]` | 録音を開始する。`channel` 省略時は `VORELIS_CHANNEL_ID`。録音中なら状態を返すだけ | サーバー管理（管理者も可） |
+| `/record stop` | 録音を停止して確定処理を開始する | サーバー管理（管理者も可） |
+| `/record status` | 録音状態と同意済み人数を表示する | サーバー管理（管理者も可） |
+| `/record consent` | 自分の音声の録音・保存に同意する | 誰でも（本人のみ） |
+| `/record revoke` | 同意を取り消す。以降の音声は保存されない | 誰でも（本人のみ） |
+
+**同意していないユーザーの音声は保存しない。** 同意は Guild とユーザーごとに永続し、撤回は次のパケットから有効になる。
+
+| 環境変数 | 既定 | 内容 |
+| --- | --- | --- |
+| `VORELIS_AUTO_START` | `false` | `true` のとき、起動直後に既定チャンネルの録音を開始する。それ以外はコマンドで開始する |
 
 ## Web 管理画面
 

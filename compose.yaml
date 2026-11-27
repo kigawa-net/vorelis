@@ -139,6 +139,7 @@ services:
       VORELIS_TOKEN: ${VORELIS_TOKEN:-}
       VORELIS_GUILD_ID: ${VORELIS_GUILD_ID:-}
       VORELIS_CHANNEL_ID: ${VORELIS_CHANNEL_ID:-}
+      VORELIS_AUTO_START: ${VORELIS_AUTO_START:-false}
       VORELIS_SPOOL_DIR: /app/spool
     volumes:
       - spool:/app/spool
