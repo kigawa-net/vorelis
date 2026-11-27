@@ -1,0 +1,106 @@
+package net.kigawa.vorelis.summarization
+
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.HttpClientEngineFactory
+import io.ktor.client.engine.cio.CIO
+import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.request.bearerAuth
+import io.ktor.client.request.preparePost
+import io.ktor.client.request.setBody
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.ContentType
+import io.ktor.http.contentType
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+
+class OpenAiCompatibleChatClient internal constructor(
+    private val config: LlmConfig,
+    engine: HttpClientEngineFactory<*>,
+    private val backoff: suspend (Long) -> Unit = { delay(it) },
+) : ChatClient, AutoCloseable {
+    constructor(config: LlmConfig) : this(config, CIO)
+
+    private val endpoint = "${config.baseUrl.trimEnd('/')}/chat/completions"
+    private val client = HttpClient(engine) {
+        followRedirects = false
+        expectSuccess = false
+        install(HttpTimeout) {
+            requestTimeoutMillis = config.timeout.toMillis()
+            connectTimeoutMillis = config.timeout.toMillis()
+            socketTimeoutMillis = config.timeout.toMillis()
+        }
+    }
+
+    override suspend fun complete(system: String, user: String): SummaryResult {
+        val request = ChatRequest(config.model, 0.2, 2048, listOf(Message("system", system), Message("user", user)))
+        repeat(3) { attempt ->
+            try {
+                return send(request)
+            } catch (failure: ChatException) {
+                if (!failure.retryableHttpStatus) throw failure
+                backoff(250L shl attempt)
+            }
+        }
+        return send(request)
+    }
+
+    private suspend fun send(request: ChatRequest): SummaryResult {
+        var status: Int? = null
+        try {
+            return client.preparePost(endpoint) {
+                config.apiKey?.takeIf(String::isNotBlank)?.let { bearerAuth(it) }
+                contentType(ContentType.Application.Json)
+                setBody(json.encodeToString(request))
+            }.execute { response ->
+                status = response.status.value
+                if (response.status.value !in 200..299) throw ChatException(status)
+                val body = json.decodeFromString<ChatResponse>(response.bodyAsText())
+                val markdown = body.choices.firstOrNull()?.message?.content?.trim()
+                if (markdown.isNullOrEmpty()) throw ChatException(status)
+                SummaryResult(markdown, body.model?.takeIf(String::isNotBlank) ?: config.model)
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: ChatException) {
+            throw failure
+        } catch (_: Exception) {
+            // Request and decoder exceptions can contain credentials or excerpts of the input and response.
+            throw ChatException(status)
+        }
+    }
+
+    override fun close() = client.close()
+
+    @Serializable
+    private data class ChatRequest(
+        val model: String,
+        val temperature: Double,
+        @SerialName("max_tokens") val maxTokens: Int,
+        val messages: List<Message>,
+    )
+
+    @Serializable
+    private data class Message(val role: String, val content: String)
+
+    @Serializable
+    private data class ChatResponse(val choices: List<Choice>, val model: String? = null)
+
+    @Serializable
+    private data class Choice(val message: Completion)
+
+    @Serializable
+    private data class Completion(val content: String? = null)
+
+    private companion object {
+        val json = Json { ignoreUnknownKeys = true }
+    }
+}
+
+class ChatException(val status: Int?) :
+    Exception("LLM request failed (HTTP status ${status ?: "unavailable"})") {
+    internal val retryableHttpStatus: Boolean get() = status == 429 || status in 500..599
+    val isConfigurationError: Boolean get() = status in 400..499 && status != 429
+}

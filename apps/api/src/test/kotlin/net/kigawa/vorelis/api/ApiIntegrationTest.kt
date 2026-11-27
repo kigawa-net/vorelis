@@ -4,6 +4,7 @@ import aws.sdk.kotlin.services.s3.S3Client
 import aws.sdk.kotlin.services.s3.model.CreateBucketRequest
 import aws.sdk.kotlin.runtime.auth.credentials.StaticCredentialsProvider
 import aws.smithy.kotlin.runtime.net.url.Url as AwsUrl
+import io.ktor.client.request.bearerAuth
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.parameter
@@ -17,6 +18,7 @@ import net.kigawa.vorelis.auth.SessionTokens
 import net.kigawa.vorelis.persistence.DatabaseConfig
 import net.kigawa.vorelis.persistence.MariaDbPersistence
 import net.kigawa.vorelis.persistence.SegmentMetadata
+import net.kigawa.vorelis.persistence.TranscriptSegment
 import net.kigawa.vorelis.storage.api.ExportKey
 import net.kigawa.vorelis.storage.api.ObjectKey
 import net.kigawa.vorelis.storage.s3.S3SegmentStorage
@@ -46,6 +48,58 @@ class ApiIntegrationTest {
                 )
                 val s3 = S3StorageConfig("vorelis-api-exports", "us-east-1", localStack.endpoint.toString())
                 verifyApi(database, s3)
+            }
+        }
+    }
+
+    @Test
+    fun `authorized API reads persisted transcripts and summaries and hides unavailable artifacts`() {
+        MariaDBContainer("mariadb:11.8").withPassword(UUID.randomUUID().toString()).use { mariaDb ->
+            mariaDb.start()
+            val config = DatabaseConfig(
+                mariaDb.host, mariaDb.getMappedPort(3306), mariaDb.databaseName, mariaDb.username, mariaDb.password,
+            )
+            MariaDbPersistence.open(config).use { db ->
+                val allowed = db.guilds.upsert(101u, "Guild A")
+                val other = db.guilds.upsert(102u, "Guild B")
+                val channel = db.channels.upsert(allowed.id, 201u, "voice-a")
+                val otherChannel = db.channels.upsert(other.id, 202u, "voice-b")
+                val recordingId = db.sessions.create(allowed.id, channel.id).id
+                val emptyId = db.sessions.create(allowed.id, channel.id).id
+                val otherId = db.sessions.create(other.id, otherChannel.id).id
+                val segments = listOf(TranscriptSegment(25, 1400, "来週に延期"))
+                val transcriptId = db.transcripts.save(recordingId, "ja", "stt-model", "来週に延期", 1.4, segments)
+                db.summaries.upsert(transcriptId, "## 決定事項\n- 来週に延期", "chat-model")
+                val createdAt = checkNotNull(db.summaries.findByTranscript(transcriptId)).createdAt.toString()
+                val otherTranscriptId = db.transcripts.save(otherId, null, "stt-model", "other", null, emptyList())
+                db.summaries.upsert(otherTranscriptId, "other", "chat-model")
+
+                testApplication {
+                    val tokens = SessionTokens(testSecret())
+                    val session = tokens.issue("42", setOf(allowed.id.toString()))
+                    val authorization = DiscordAuthorization(testSecret(), "client", testWeb.callbackUri)
+                    application {
+                        apiModule(testWeb, authorization, tokens, FakeDiscordOAuth(), MariaDbRecordingReads(db)) { _, _, _ ->
+                            error("Unexpected download signing")
+                        }
+                    }
+                    val base = "/api/v1/recordings"
+                    val transcript = client.get("$base/$recordingId/transcript") { bearerAuth(session) }
+                    assertEquals(HttpStatusCode.OK, transcript.status)
+                    assertEquals(
+                        TranscriptResponse("ja", "stt-model", "来週に延期", 1.4, segments.map(::TranscriptSegmentResponse)),
+                        transcript.json<TranscriptResponse>(),
+                    )
+                    val summary = client.get("$base/$recordingId/summary") { bearerAuth(session) }
+                    assertEquals(HttpStatusCode.OK, summary.status)
+                    assertEquals(SummaryResponse("chat-model", "## 決定事項\n- 来週に延期", createdAt), summary.json<SummaryResponse>())
+                    for (id in listOf(emptyId, otherId, UUID.randomUUID())) {
+                        for (artifact in listOf("transcript", "summary")) {
+                            assertError(client.get("$base/$id/$artifact") { bearerAuth(session) },
+                                HttpStatusCode.NotFound, "not_found")
+                        }
+                    }
+                }
             }
         }
     }

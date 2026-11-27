@@ -7,6 +7,8 @@ import net.kigawa.vorelis.persistence.RecordingExport
 import net.kigawa.vorelis.persistence.RecordingParticipant
 import net.kigawa.vorelis.persistence.RecordingSession
 import net.kigawa.vorelis.persistence.RecordingTrack
+import net.kigawa.vorelis.persistence.Summary
+import net.kigawa.vorelis.persistence.Transcript
 import java.util.UUID
 
 internal interface RecordingCatalog {
@@ -20,6 +22,8 @@ internal interface RecordingCatalog {
     fun tracks(id: UUID): List<RecordingTrack>
     fun segmentCount(id: UUID): Long
     fun exports(id: UUID): List<RecordingExport>
+    fun transcript(id: UUID): Transcript?
+    fun summary(id: UUID): Summary?
     fun export(id: UUID, exportId: UUID): RecordingExport?
 }
 
@@ -34,5 +38,7 @@ internal class MariaDbRecordingCatalog(private val db: MariaDbPersistence) : Rec
     override fun tracks(id: UUID) = db.tracks.listBySession(id)
     override fun segmentCount(id: UUID) = db.segments.countBySession(id)
     override fun exports(id: UUID) = db.exports.listBySession(id)
+    override fun transcript(id: UUID) = db.transcripts.findBySession(id)
+    override fun summary(id: UUID) = db.summaries.findBySession(id)
     override fun export(id: UUID, exportId: UUID) = db.exports.findBySession(id, exportId)
 }

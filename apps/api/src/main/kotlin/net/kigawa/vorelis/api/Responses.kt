@@ -8,6 +8,9 @@ import net.kigawa.vorelis.persistence.RecordingParticipant
 import net.kigawa.vorelis.persistence.RecordingSession
 import net.kigawa.vorelis.persistence.RecordingStatus
 import net.kigawa.vorelis.persistence.RecordingTrack
+import net.kigawa.vorelis.persistence.Summary
+import net.kigawa.vorelis.persistence.Transcript
+import net.kigawa.vorelis.persistence.TranscriptSegment
 
 @Serializable
 internal data class HealthResponse(val status: String)
@@ -92,3 +95,27 @@ internal data class ExportResponse(
 
 @Serializable
 internal data class DownloadResponse(val url: String, val expiresInSeconds: Long)
+
+@Serializable
+internal data class TranscriptResponse(
+    val language: String?,
+    val model: String?,
+    val text: String?,
+    val durationSeconds: Double?,
+    val segments: List<TranscriptSegmentResponse>,
+) {
+    constructor(transcript: Transcript) : this(
+        transcript.language, transcript.model, transcript.text, transcript.durationSeconds,
+        transcript.segments.map(::TranscriptSegmentResponse),
+    )
+}
+
+@Serializable
+internal data class TranscriptSegmentResponse(val startMillis: Long, val endMillis: Long, val text: String) {
+    constructor(segment: TranscriptSegment) : this(segment.startMillis, segment.endMillis, segment.text)
+}
+
+@Serializable
+internal data class SummaryResponse(val model: String?, val markdown: String, val createdAt: String) {
+    constructor(summary: Summary) : this(summary.model, summary.markdown, summary.createdAt.toString())
+}

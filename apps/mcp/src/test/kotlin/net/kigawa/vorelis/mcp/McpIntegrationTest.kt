@@ -14,6 +14,7 @@ import kotlinx.serialization.json.long
 import net.kigawa.vorelis.persistence.DatabaseConfig
 import net.kigawa.vorelis.persistence.MariaDbPersistence
 import net.kigawa.vorelis.persistence.SegmentMetadata
+import net.kigawa.vorelis.persistence.TranscriptSegment
 import net.kigawa.vorelis.storage.api.ExportKey
 import net.kigawa.vorelis.storage.api.ObjectKey
 import net.kigawa.vorelis.storage.s3.S3SegmentStorage
@@ -96,6 +97,15 @@ class McpIntegrationTest {
                 val exportA = db.exports.register(recordingA.id, "ogg", keyA.toString(), expectedBytes.size.toLong())
                 val exportB = db.exports.register(recordingB.id, "ogg", keyB.toString(), 1)
 
+                val transcriptText = "a".repeat(60_000) + "末尾"
+                val transcriptA = db.transcripts.save(
+                    recordingA.id, "ja", "stt", transcriptText, 1.0, listOf(TranscriptSegment(10, 1000, "末尾")),
+                )
+                val transcriptB = db.transcripts.save(recordingB.id, null, "stt", "other", null, emptyList())
+                val markdown = "## 決定事項\n- 記載なし"
+                db.summaries.upsert(transcriptA, markdown, "llm")
+                db.summaries.upsert(transcriptB, "other", "llm")
+
                 val env = mapOf(
                     "VORELIS_MCP_GUILD_IDS" to a.discordId.toString(),
                     "VORELIS_DB_HOST" to database.host,
@@ -139,6 +149,18 @@ class McpIntegrationTest {
                     val content = server.request("resources/read", """{"uri":"$uri"}""")
                         .getValue("contents").jsonArray.single().jsonObject
                     assertEquals(detail, objectFrom(content.getValue("text").jsonPrimitive.content))
+
+                    val transcript = server.call("get_transcript", recordingArgs(recordingA.id)).toolJson().jsonObject
+                    assertEquals(transcriptText, transcript.getValue("text").jsonPrimitive.content)
+                    assertEquals(objectFrom("""{"startMillis":10,"endMillis":1000,"text":"末尾"}"""),
+                        transcript.getValue("segments").jsonArray.single())
+                    assertEquals(markdown, server.call("get_summary", recordingArgs(recordingA.id)).toolJson().jsonObject
+                        .getValue("markdown").jsonPrimitive.content)
+                    for (tool in listOf("get_transcript", "get_summary")) {
+                        val absent = server.call(tool, recordingArgs(UUID.randomUUID()))
+                        assertToolError(absent, "not_found")
+                        assertEquals(absent, server.call(tool, recordingArgs(recordingB.id)))
+                    }
 
                     val download = server.call("create_download_url", downloadArgs(recordingA.id, exportA.id))
                         .toolJson().jsonObject

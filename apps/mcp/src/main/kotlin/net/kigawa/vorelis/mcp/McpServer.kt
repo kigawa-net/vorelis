@@ -43,6 +43,8 @@ import java.io.OutputStream
 
 private const val LIST_RECORDINGS = "list_recordings"
 private const val GET_RECORDING = "get_recording"
+private const val GET_TRANSCRIPT = "get_transcript"
+private const val GET_SUMMARY = "get_summary"
 private const val CREATE_DOWNLOAD_URL = "create_download_url"
 private const val JSON_MIME_TYPE = "application/json"
 private val logger = LoggerFactory.getLogger("net.kigawa.vorelis.mcp")
@@ -69,15 +71,9 @@ private val tools = listOf(
         ),
         annotations = ToolAnnotations(readOnlyHint = true),
     ),
-    Tool(
-        name = GET_RECORDING,
-        description = "Get recording metadata, participants, tracks, segment count and exports.",
-        inputSchema = ToolSchema(
-            properties = buildJsonObject { put("recordingId", recordingIdSchema) },
-            required = listOf("recordingId"),
-        ),
-        annotations = ToolAnnotations(readOnlyHint = true),
-    ),
+    recordingTool(GET_RECORDING, "Get recording metadata, participants, tracks, segment count and exports."),
+    recordingTool(GET_TRANSCRIPT, "Get the full recording transcript and timestamped segments."),
+    recordingTool(GET_SUMMARY, "Get the recording's Markdown meeting summary."),
     Tool(
         name = CREATE_DOWNLOAD_URL,
         description = "Sign a temporary download URL for a recording export.",
@@ -91,6 +87,16 @@ private val tools = listOf(
         ),
         annotations = ToolAnnotations(readOnlyHint = true),
     ),
+)
+
+private fun recordingTool(name: String, description: String) = Tool(
+    name = name,
+    description = description,
+    inputSchema = ToolSchema(
+        properties = buildJsonObject { put("recordingId", recordingIdSchema) },
+        required = listOf("recordingId"),
+    ),
+    annotations = ToolAnnotations(readOnlyHint = true),
 )
 
 internal fun reserveProtocolOutput(): OutputStream = System.out.also {
@@ -162,15 +168,18 @@ internal suspend fun callTool(access: RecordingAccess, name: String, args: JsonO
                 val offset = args.integer("offset", 0, 0..Long.MAX_VALUE)
                 access.list(guildId, limit.toInt(), offset)
             }
-            GET_RECORDING, CREATE_DOWNLOAD_URL -> {
+            GET_RECORDING, GET_TRANSCRIPT, GET_SUMMARY, CREATE_DOWNLOAD_URL -> {
                 val id = parseRecordingId(args.requiredString("recordingId")) ?: invalidArgument("Invalid recordingId")
                 audit["recordingId"] = JsonPrimitive(id.toString())
-                if (name == GET_RECORDING) {
-                    access.detail(id, onGuild = ::recordGuild)
-                } else {
-                    val exportId = parseRecordingId(args.requiredString("exportId")) ?: invalidArgument("Invalid exportId")
-                    val expiry = args.integer("expiresInSeconds", DEFAULT_EXPIRY, 1..MAX_EXPIRY)
-                    access.download(id, exportId, expiry, ::recordGuild)
+                when (name) {
+                    GET_RECORDING -> access.detail(id, onGuild = ::recordGuild)
+                    GET_TRANSCRIPT -> access.transcript(id, ::recordGuild)
+                    GET_SUMMARY -> access.summary(id, ::recordGuild)
+                    else -> {
+                        val exportId = parseRecordingId(args.requiredString("exportId")) ?: invalidArgument("Invalid exportId")
+                        val expiry = args.integer("expiresInSeconds", DEFAULT_EXPIRY, 1..MAX_EXPIRY)
+                        access.download(id, exportId, expiry, ::recordGuild)
+                    }
                 }
             }
             else -> throw RequestFailure("unknown_tool", "Unknown tool")

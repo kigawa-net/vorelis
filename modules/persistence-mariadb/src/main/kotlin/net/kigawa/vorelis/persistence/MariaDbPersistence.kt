@@ -65,6 +65,7 @@ class MariaDbPersistence private constructor(
     val segments = SegmentRepository(database)
     val exports = ExportRepository(database)
     val transcripts = TranscriptRepository(database)
+    val summaries = SummaryRepository(database)
     val gaps = GapRepository(database)
     val jobs = JobQueue(database)
 
@@ -104,6 +105,26 @@ class MariaDbPersistence private constructor(
             )
         }
         true
+    }
+
+    fun saveTranscript(
+        sessionId: UUID,
+        language: String?,
+        model: String,
+        text: String,
+        durationSeconds: Double?,
+        segments: List<TranscriptSegment>,
+        summaryEnabled: Boolean,
+    ): Unit = transaction(database) {
+        transcripts.save(sessionId, language, model, text, durationSeconds, segments)
+        if (summaryEnabled) {
+            jobs.enqueue(
+                JobTypes.GENERATE_SUMMARY,
+                buildJsonObject { put("sessionId", sessionId.toString()) },
+                "${JobTypes.GENERATE_SUMMARY}:$sessionId",
+                sessionId = sessionId,
+            )
+        }
     }
 
     override fun close() {

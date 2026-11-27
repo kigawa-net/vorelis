@@ -199,6 +199,17 @@ class ApiRoutesTest {
         }
     }
 
+    @Test
+    fun `transcript and summary require a session and a valid recording ID`() = withApi {
+        for (artifact in listOf("transcript", "summary")) {
+            val path = "/api/v1/recordings/${reads.recordingA.id}/$artifact"
+            assertError(client.get(path), HttpStatusCode.Unauthorized, "unauthorized")
+            assertError(client.get("/api/v1/recordings/invalid/$artifact") { bearerAuth(session) },
+                HttpStatusCode.BadRequest, "bad_request")
+            assertError(client.get(path) { bearerAuth(session) }, HttpStatusCode.NotFound, "not_found")
+        }
+    }
+
     private class FakeRecordingReads : RecordingReads {
         val guildA = Guild(UUID.randomUUID(), 101u, "Guild A")
         val guildB = Guild(UUID.randomUUID(), 102u, "Guild B")
@@ -238,6 +249,8 @@ class ApiRoutesTest {
         override fun tracks(sessionId: UUID) = listOf(track).filter { it.sessionId == sessionId }
         override fun segmentCount(sessionId: UUID) = if (sessionId == recordingA.id) 2L else 0L
         override fun exports(sessionId: UUID) = listOf(exportA, exportB).filter { it.sessionId == sessionId }
+        override fun transcript(sessionId: UUID) = null
+        override fun summary(sessionId: UUID) = null
         override fun export(sessionId: UUID, exportId: UUID) = exports(sessionId).singleOrNull { it.id == exportId }
     }
 }

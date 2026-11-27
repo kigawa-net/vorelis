@@ -9,6 +9,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
@@ -23,10 +24,10 @@ class McpProtocolTest {
             server.initialize()
             val tools = server.request("tools/list").getValue("tools").jsonArray
             assertEquals(
-                setOf("list_recordings", "get_recording", "create_download_url"),
+                setOf("list_recordings", "get_recording", "get_transcript", "get_summary", "create_download_url"),
                 tools.map { it.jsonObject.getValue("name").jsonPrimitive.content }.toSet(),
             )
-            assertEquals(3, tools.size)
+            assertEquals(5, tools.size)
 
             val result = server.call("list_recordings", """{"guildId":"101"}""")
             val recording = result.toolJson().jsonArray.single().jsonObject
@@ -42,7 +43,21 @@ class McpProtocolTest {
             val detail = server.call("get_recording", """{"recordingId":"$id"}""").toolJson()
             assertEquals(detail, Json.parseToJsonElement(read.single().jsonObject.getValue("text").jsonPrimitive.content))
 
+            val recordingArgs = """{"recordingId":"$id"}"""
+            assertEquals(
+                objectFrom("""
+                    {"language":"ja","model":"mock-stt","text":"fixture transcript","durationSeconds":1.0,
+                     "segments":[{"startMillis":0,"endMillis":1000,"text":"fixture transcript"}]}
+                """.trimIndent()),
+                server.call("get_transcript", recordingArgs).toolJson(),
+            )
+            assertEquals(
+                objectFrom("""{"model":"mock-llm","markdown":"## Fixture minutes","createdAt":"1970-01-01T00:00:00Z"}"""),
+                server.call("get_summary", recordingArgs).toolJson(),
+            )
+
             val stderr = server.finish()
+            assertFalse("fixture transcript" in stderr || "Fixture minutes" in stderr)
             val logs = stderr.lineSequence().filter { it.startsWith("INFO {") }.map {
                 Json.parseToJsonElement(it.substringAfter("INFO ")).jsonObject
             }.toList()
@@ -50,6 +65,8 @@ class McpProtocolTest {
                 listOf(
                     objectFrom("""{"event":"mcp_tool_call","tool":"list_recordings","guildId":"101"}"""),
                     objectFrom("""{"event":"mcp_tool_call","tool":"get_recording","recordingId":"$id","guildId":"101"}"""),
+                    objectFrom("""{"event":"mcp_tool_call","tool":"get_transcript","recordingId":"$id","guildId":"101"}"""),
+                    objectFrom("""{"event":"mcp_tool_call","tool":"get_summary","recordingId":"$id","guildId":"101"}"""),
                 ),
                 logs,
             )

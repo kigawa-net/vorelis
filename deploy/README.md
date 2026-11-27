@@ -29,6 +29,22 @@ LocalStack の公開はループバックに限られ、データはコンテナ
 文字起こしを有効にする場合は、worker から到達可能な外部 STT が必要です。既定では無効です。
 同じキューを処理する worker には共通の STT 設定を渡してください。[環境変数の設定例](../README.md#文字起こしphase-05)
 
+AI 議事録も既定では無効です。新しい録音から自動生成するには、文字起こしを有効にしたうえで、
+Compose の `.env` または worker の環境に以下を設定します。同じキューを処理する worker で設定を揃えてください。
+
+```dotenv
+VORELIS_SUMMARY_ENABLED=true
+VORELIS_LLM_BASE_URL=https://llm.example.test/v1
+VORELIS_LLM_MODEL=your-chat-model
+VORELIS_LLM_TIMEOUT_SECONDS=120
+VORELIS_LLM_MAX_INPUT_CHARS=60000
+```
+
+認証が必要なら `VORELIS_LLM_API_KEY` を worker の環境へ渡します。Kubernetes では worker の
+Deployment に上記の環境変数を設定し、キーは Secret の `secretKeyRef` で参照します。
+MCP を起動する前に API または worker で Flyway V5 を適用してください。
+
+
 録音する場合は `.env` に `VORELIS_TOKEN`、`VORELIS_GUILD_ID`、`VORELIS_CHANNEL_ID` を設定し、
 `docker compose --profile bot up --build --wait` を実行する。bot と worker は同じ `spool`
 ボリュームを UID/GID `10001:10001` で読み書きする。`docker compose --profile bot down` で停止する。

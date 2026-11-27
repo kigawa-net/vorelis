@@ -110,6 +110,22 @@ internal fun Application.apiModule(
                 }
                 call.respond(detail)
             }
+            authenticatedGet("/recordings/{id}/transcript", tokens, cookies) { session ->
+                val id = parseUuid(call.parameters["id"])
+                val transcript = withContext(Dispatchers.IO) {
+                    reads.authorizedRecording(id, session)
+                    reads.transcript(id) ?: throw notFound()
+                }
+                call.respond(TranscriptResponse(transcript))
+            }
+            authenticatedGet("/recordings/{id}/summary", tokens, cookies) { session ->
+                val id = parseUuid(call.parameters["id"])
+                val summary = withContext(Dispatchers.IO) {
+                    reads.authorizedRecording(id, session)
+                    reads.summary(id) ?: throw notFound()
+                }
+                call.respond(SummaryResponse(summary))
+            }
             authenticatedGet("/recordings/{id}/exports/{exportId}/download", tokens, cookies) { session ->
                 val id = parseUuid(call.parameters["id"])
                 val exportId = parseUuid(call.parameters["exportId"])

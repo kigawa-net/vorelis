@@ -90,6 +90,14 @@ internal object TranscriptSegments : UuidTable("transcript_segments") {
     val segmentText = text("text")
 }
 
+internal object Summaries : UuidTable("summaries") {
+    val transcriptId = reference("transcript_id", Transcripts.id)
+    val markdown = text("text")
+    val model = text("model").nullable()
+    val createdAt = datetime("created_at").databaseGenerated()
+    val updatedAt = datetime("updated_at").databaseGenerated()
+}
+
 internal object Jobs : UuidTable("processing_jobs") {
     val sessionId = javaUUID("session_id").nullable()
     val type = varchar("type", 64)

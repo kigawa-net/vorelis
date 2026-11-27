@@ -18,6 +18,7 @@ class TranscribeAudioHandler(
     private val transcriber: Transcriber,
     private val model: String,
     private val language: String? = null,
+    private val summaryEnabled: Boolean = false,
 ) : JobHandler {
     override val type = JobTypes.TRANSCRIBE_AUDIO
 
@@ -40,9 +41,10 @@ class TranscribeAudioHandler(
 
         val result = transcriber.transcribe(storage.get(key), key.path, language)
         ensureActive()
-        persistence.transcripts.save(
+        persistence.saveTranscript(
             sessionId, result.language ?: language, model, result.text, result.durationSeconds,
             result.segments.map { TranscriptSegment(it.startMillis, it.endMillis, it.text) },
+            summaryEnabled,
         )
     }
 }

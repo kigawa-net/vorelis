@@ -2,6 +2,7 @@ package net.kigawa.vorelis.worker
 
 import net.kigawa.vorelis.persistence.DatabaseConfig
 import net.kigawa.vorelis.storage.s3.S3StorageConfig
+import net.kigawa.vorelis.summarization.LlmConfig
 import net.kigawa.vorelis.transcription.TranscriberConfig
 import java.nio.file.Path
 import java.time.Duration
@@ -31,7 +32,10 @@ class WorkerConfig(
     val spoolDir: Path,
     val loop: WorkerLoopConfig,
     val transcription: TranscriberConfig? = null,
+    val llm: LlmConfig? = null,
 ) {
+    val summaryEnabled: Boolean get() = llm != null
+
     companion object {
         fun fromEnvironment(environment: Map<String, String> = System.getenv()): WorkerConfig {
             fun <T : Any> read(name: String, default: T, parse: (String) -> T?): T =
@@ -39,7 +43,9 @@ class WorkerConfig(
 
             val hostname = environment["HOSTNAME"]?.take(180) ?: "worker"
             val sttEnabled = read("VORELIS_STT_ENABLED", false, String::toBooleanStrictOrNull)
+            val summaryEnabled = read("VORELIS_SUMMARY_ENABLED", false, String::toBooleanStrictOrNull)
             return WorkerConfig(
+                llm = if (summaryEnabled) LlmConfig.fromEnvironment(environment) else null,
                 transcription = if (sttEnabled) TranscriberConfig.fromEnvironment(environment) else null,
                 database = DatabaseConfig.fromEnvironment(environment),
                 storage = S3StorageConfig.fromEnvironment(environment),

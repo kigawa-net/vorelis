@@ -7,6 +7,9 @@ import net.kigawa.vorelis.persistence.RecordingParticipant
 import net.kigawa.vorelis.persistence.RecordingSession
 import net.kigawa.vorelis.persistence.RecordingStatus
 import net.kigawa.vorelis.persistence.RecordingTrack
+import net.kigawa.vorelis.persistence.Summary
+import net.kigawa.vorelis.persistence.Transcript
+import net.kigawa.vorelis.persistence.TranscriptSegment
 import net.kigawa.vorelis.storage.api.ExportKey
 import java.time.Instant
 import java.util.UUID
@@ -19,6 +22,11 @@ internal class FakeRecordingCatalog : RecordingCatalog {
     val otherSession = session(UUID.randomUUID(), otherGuild.id)
     val key = ExportKey(guild.discordId, voice.discordId, session.id, "mix.ogg")
     val savedExport = RecordingExport(UUID.randomUUID(), session.id, null, "ogg", key.toString(), 4, Instant.EPOCH)
+    private val transcript = Transcript(
+        UUID.randomUUID(), session.id, "ja", "mock-stt", "fixture transcript", 1.0, Instant.EPOCH,
+        listOf(TranscriptSegment(0, 1000, "fixture transcript")),
+    )
+    private val summary = Summary(UUID.randomUUID(), transcript.id, "## Fixture minutes", "mock-llm", Instant.EPOCH, Instant.EPOCH)
     val sessions = mutableListOf(session, otherSession)
     var lastList: Pair<Int, Long>? = null
 
@@ -39,5 +47,7 @@ internal class FakeRecordingCatalog : RecordingCatalog {
     override fun tracks(id: UUID) = emptyList<RecordingTrack>()
     override fun segmentCount(id: UUID) = 0L
     override fun exports(id: UUID) = listOf(savedExport).filter { it.sessionId == id }
+    override fun transcript(id: UUID) = transcript.takeIf { id == session.id }
+    override fun summary(id: UUID) = summary.takeIf { id == session.id }
     override fun export(id: UUID, exportId: UUID) = savedExport.takeIf { it.sessionId == id && it.id == exportId }
 }

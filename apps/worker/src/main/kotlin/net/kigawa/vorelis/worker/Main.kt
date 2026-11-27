@@ -4,6 +4,8 @@ import kotlinx.coroutines.runBlocking
 import net.kigawa.vorelis.persistence.MariaDbPersistence
 import net.kigawa.vorelis.storage.local.LocalSpool
 import net.kigawa.vorelis.storage.s3.S3SegmentStorage
+import net.kigawa.vorelis.summarization.OpenAiCompatibleChatClient
+import net.kigawa.vorelis.summarization.SummaryGenerator
 import net.kigawa.vorelis.transcription.OpenAiCompatibleTranscriber
 import org.slf4j.LoggerFactory
 import java.util.concurrent.CountDownLatch
@@ -22,26 +24,32 @@ fun main() {
             S3SegmentStorage.open(config.storage).use { storage ->
                 val stt = config.transcription
                 stt?.let(::OpenAiCompatibleTranscriber).use { transcriber ->
-                    val spool = LocalSpool(config.spoolDir)
-                    val handlers = buildList {
-                        add(UploadSegmentHandler(spool, storage, persistence))
-                        add(FinalizeRecordingHandler(persistence.sessions, persistence.jobs))
-                        add(MixAudioHandler(persistence, storage, sttEnabled = transcriber != null))
-                        if (transcriber != null && stt != null) {
-                            add(TranscribeAudioHandler(persistence, storage, transcriber, stt.model, stt.language))
+                    val llm = config.llm
+                    llm?.let(::OpenAiCompatibleChatClient).use { chat ->
+                        val spool = LocalSpool(config.spoolDir)
+                        val handlers = buildList {
+                            add(UploadSegmentHandler(spool, storage, persistence))
+                            add(FinalizeRecordingHandler(persistence.sessions, persistence.jobs))
+                            add(MixAudioHandler(persistence, storage, sttEnabled = transcriber != null))
+                            if (transcriber != null && stt != null) {
+                                add(TranscribeAudioHandler(persistence, storage, transcriber, stt.model, stt.language, config.summaryEnabled))
+                            }
+                            if (chat != null && llm != null) {
+                                add(GenerateSummaryHandler(persistence, SummaryGenerator(chat, llm.maxInputChars)))
+                            }
                         }
+                        val loop = WorkerLoop(persistence.jobs, handlers, config.loop)
+                        val shutdown = Thread({
+                            loop.requestShutdown()
+                            if (!stopped.await(config.loop.shutdownTimeout.toMillis(), TimeUnit.MILLISECONDS)) {
+                                logger.warn("Worker did not stop within the shutdown timeout")
+                            }
+                        }, "vorelis-worker-shutdown")
+                        runtime.addShutdownHook(shutdown)
+                        shutdownHook = shutdown
+                        logger.info("Worker started")
+                        runBlocking { loop.run() }
                     }
-                    val loop = WorkerLoop(persistence.jobs, handlers, config.loop)
-                    val shutdown = Thread({
-                        loop.requestShutdown()
-                        if (!stopped.await(config.loop.shutdownTimeout.toMillis(), TimeUnit.MILLISECONDS)) {
-                            logger.warn("Worker did not stop within the shutdown timeout")
-                        }
-                    }, "vorelis-worker-shutdown")
-                    runtime.addShutdownHook(shutdown)
-                    shutdownHook = shutdown
-                    logger.info("Worker started")
-                    runBlocking { loop.run() }
                 }
             }
         }

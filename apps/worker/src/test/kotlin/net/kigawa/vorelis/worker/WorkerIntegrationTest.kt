@@ -25,6 +25,10 @@ import net.kigawa.vorelis.storage.api.ObjectKey
 import net.kigawa.vorelis.storage.local.LocalSpool
 import net.kigawa.vorelis.storage.s3.S3SegmentStorage
 import net.kigawa.vorelis.storage.s3.S3StorageConfig
+import net.kigawa.vorelis.summarization.ChatClient
+import net.kigawa.vorelis.summarization.ChatException
+import net.kigawa.vorelis.summarization.SummaryGenerator
+import net.kigawa.vorelis.summarization.SummaryResult
 import net.kigawa.vorelis.transcription.Transcriber
 import net.kigawa.vorelis.transcription.TranscriptionResult
 import net.kigawa.vorelis.transcription.TranscriptionSegment
@@ -393,12 +397,93 @@ class WorkerIntegrationTest {
             assertEquals(first.id, replayed.id)
             assertEquals("text 2", replayed.text)
             assertEquals(listOf("first 2", "second 2"), replayed.segments.map { it.text })
-            assertEquals(1L, count("SELECT COUNT(*) FROM transcripts"))
-            assertEquals(2L, count("SELECT COUNT(*) FROM transcript_segments"))
-            assertEquals(2L, count("SELECT COUNT(*) FROM transcript_segments WHERE user_id IS NULL"))
+            val transcriptRow = "UNHEX(REPLACE('${first.id}', '-', ''))"
+            assertEquals(1L, count("SELECT COUNT(*) FROM transcripts WHERE id = $transcriptRow"))
+            assertEquals(2L, count("SELECT COUNT(*) FROM transcript_segments WHERE transcript_id = $transcriptRow"))
+            assertEquals(2L, count("SELECT COUNT(*) FROM transcript_segments WHERE transcript_id = $transcriptRow AND user_id IS NULL"))
+            assertEquals(0L, count("SELECT COUNT(*) FROM processing_jobs WHERE type = 'GENERATE_SUMMARY'"))
             assertEquals(RecordingStatus.COMPLETED, persistence.sessions.find(sessionId)?.status)
         }
     }
+
+    @Test
+    fun `enabled summary follows mock transcription and replays update one MariaDB row`() = runBlocking {
+        val key = recordingKey()
+        val sessionId = key.sessionId
+        val bytes = byteArrayOf(1, 2, 3)
+        assertTrue(persistence.sessions.transition(sessionId, RecordingStatus.IDLE, RecordingStatus.COMPLETED))
+        persistence.exports.register(sessionId, "ogg", key.toString(), bytes.size.toLong())
+
+        S3SegmentStorage.open(s3Config, credentials).use { storage ->
+            storage.put(key, bytes)
+            val transcriber = Transcriber { audio, _, _ ->
+                assertArrayEquals(bytes, audio)
+                TranscriptionResult("来週までに確認", "ja", 1.0, listOf(TranscriptionSegment(0, 1000, "来週までに確認")))
+            }
+            val handler = TranscribeAudioHandler(persistence, storage, transcriber, "mock-stt", summaryEnabled = true)
+            val transcriptionJob = enqueueRecordingJob(JobTypes.TRANSCRIBE_AUDIO, sessionId)
+            runOneClaim(handler)
+            assertEquals(JobStatus.COMPLETED, persistence.jobs.find(transcriptionJob.id)?.status)
+            val transcript = checkNotNull(persistence.transcripts.findBySession(sessionId))
+            assertTrue(persistence.jobs.hasOutstanding(sessionId, JobTypes.GENERATE_SUMMARY))
+
+            handler.handle(transcriptionJob)
+            assertEquals(1L, count("SELECT COUNT(*) FROM processing_jobs WHERE type = 'GENERATE_SUMMARY'"))
+            var calls = 0
+            val generator = SummaryGenerator(ChatClient { _, user ->
+                assertTrue("来週までに確認" in user)
+                assertTrue("[0–1000 ms] 来週までに確認" in user)
+                SummaryResult("## 次アクション\n- 来週までに確認 ${++calls}", "mock-llm")
+            })
+            val summaryHandler = GenerateSummaryHandler(persistence, generator)
+            val summaryJob = runOneClaim(summaryHandler).single()
+            assertEquals("GENERATE_SUMMARY:$sessionId", summaryJob.idempotencyKey)
+            assertEquals(sessionId, summaryJob.sessionId)
+            assertEquals(JobStatus.COMPLETED, persistence.jobs.find(summaryJob.id)?.status)
+            val first = checkNotNull(persistence.summaries.findByTranscript(transcript.id))
+            assertEquals("mock-llm", first.model)
+            assertEquals("## 次アクション\n- 来週までに確認 1", first.markdown)
+
+            summaryHandler.handle(summaryJob)
+            val second = checkNotNull(persistence.summaries.findBySession(sessionId))
+            assertEquals(first.id, second.id)
+            assertEquals(first.createdAt, second.createdAt)
+            assertEquals("## 次アクション\n- 来週までに確認 2", second.markdown)
+        }
+    }
+
+    @Test
+    fun `summary jobs retry missing transcripts and transient LLM errors but fail permanently for 4xx`() = runBlocking {
+        val missing = recordingKey().sessionId
+        val missingJob = enqueueRecordingJob(JobTypes.GENERATE_SUMMARY, missing)
+        val scenarios = listOf(401 to JobStatus.FAILED, 429 to JobStatus.PENDING, 503 to JobStatus.PENDING, null to JobStatus.PENDING)
+        val jobs = scenarios.map { (status, expected) ->
+            val id = recordingKey().sessionId
+            persistence.transcripts.save(id, null, "mock-stt", status.toString(), null, emptyList())
+            enqueueRecordingJob(JobTypes.GENERATE_SUMMARY, id) to expected
+        }
+        val generator = SummaryGenerator(ChatClient { _, user ->
+            throw ChatException(user.lineSequence().drop(1).first().toIntOrNull())
+        })
+        val handler = GenerateSummaryHandler(persistence, generator)
+        runOneClaim(handler)
+        runOneClaim(handler)
+
+        for ((job, expected) in jobs + (missingJob to JobStatus.PENDING)) {
+            val result = checkNotNull(persistence.jobs.find(job.id))
+            assertEquals(expected, result.status, result.lastError)
+            assertEquals(1, result.attempts)
+            assertNull(persistence.summaries.findBySession(checkNotNull(job.sessionId)))
+        }
+    }
+
+    private fun enqueueRecordingJob(type: String, sessionId: UUID) = persistence.jobs.enqueue(
+        type,
+        buildJsonObject { put("sessionId", JsonPrimitive(sessionId.toString())) },
+        "$type:$sessionId",
+        runAt = Instant.EPOCH,
+        sessionId = sessionId,
+    )
 
     @Test
     fun `transcription is retried if the mixed export has not been registered`() = runBlocking {

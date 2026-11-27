@@ -94,6 +94,34 @@ internal class RecordingAccess(
         }
     }
 
+    fun transcript(id: UUID, onGuild: (ULong) -> Unit): JsonObject {
+        authorizedRecording(id, onGuild = onGuild)
+        val transcript = catalog.transcript(id) ?: notFound()
+        return buildJsonObject {
+            put("language", transcript.language)
+            put("model", transcript.model)
+            put("text", transcript.text)
+            put("durationSeconds", transcript.durationSeconds)
+            put("segments", JsonArray(transcript.segments.map { segment ->
+                buildJsonObject {
+                    put("startMillis", segment.startMillis)
+                    put("endMillis", segment.endMillis)
+                    put("text", segment.text)
+                }
+            }))
+        }
+    }
+
+    fun summary(id: UUID, onGuild: (ULong) -> Unit): JsonObject {
+        authorizedRecording(id, onGuild = onGuild)
+        val summary = catalog.summary(id) ?: notFound()
+        return buildJsonObject {
+            put("model", summary.model)
+            put("markdown", summary.markdown)
+            put("createdAt", summary.createdAt.toString())
+        }
+    }
+
     suspend fun download(id: UUID, exportId: UUID, expiry: Long, onGuild: (ULong) -> Unit): JsonObject {
         val (recording, guildId) = authorizedRecording(id, onGuild = onGuild)
         val export = catalog.export(id, exportId) ?: notFound()

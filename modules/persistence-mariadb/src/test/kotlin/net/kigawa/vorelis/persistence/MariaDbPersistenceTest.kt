@@ -2,6 +2,7 @@ package net.kigawa.vorelis.persistence
 
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
+import org.flywaydb.core.Flyway
 import org.jetbrains.exposed.v1.jdbc.Database
 import org.jetbrains.exposed.v1.jdbc.transactions.TransactionManager
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
@@ -112,7 +113,7 @@ class MariaDbPersistenceTest {
             transcripts.save(sessionId, "en", "broken", "invalid", null, listOf(TranscriptSegment(10, 5, "invalid")))
         }
         assertEquals(saved, transcripts.findBySession(sessionId))
-        assertEquals(1L, count("SELECT COUNT(*) FROM transcripts"))
+        assertEquals(1L, count("SELECT COUNT(*) FROM transcripts WHERE session_id = UNHEX(REPLACE('$sessionId', '-', ''))"))
         assertEquals(2L, count("SELECT COUNT(*) FROM transcript_segments WHERE user_id IS NULL"))
 
         assertEquals(id, transcripts.save(sessionId, null, "model", "text only", null, emptyList()))
@@ -121,6 +122,76 @@ class MariaDbPersistenceTest {
         assertNull(textOnly.durationSeconds)
         assertTrue(textOnly.segments.isEmpty())
         assertEquals(0L, count("SELECT COUNT(*) FROM transcript_segments"))
+    }
+
+    @Test
+    fun `summary upsert replaces Markdown and model while preserving identity and creation time`() {
+        val sessionId = session(214u).id
+        val transcriptId = persistence.transcripts.save(sessionId, "ja", "stt", "確認しました", 1.0, emptyList())
+        val summaries = persistence.summaries
+        assertNull(summaries.findByTranscript(transcriptId))
+        assertNull(summaries.findBySession(sessionId))
+
+        summaries.upsert(transcriptId, "## 決定事項", "first-model")
+        val first = checkNotNull(summaries.findBySession(sessionId))
+        assertEquals(transcriptId, first.transcriptId)
+        assertEquals("## 決定事項", first.markdown)
+        assertEquals("first-model", first.model)
+
+        summaries.upsert(transcriptId, "## 次アクション", "second-model")
+        val second = checkNotNull(summaries.findByTranscript(transcriptId))
+        assertEquals(first.copy(markdown = "## 次アクション", model = "second-model", updatedAt = second.updatedAt), second)
+        assertFalse(second.updatedAt.isBefore(first.updatedAt))
+        assertEquals(second, summaries.findBySession(sessionId))
+        assertEquals(1L, count("SELECT COUNT(*) FROM summaries WHERE transcript_id = UNHEX(REPLACE('$transcriptId', '-', ''))"))
+    }
+
+    @Test
+    fun `V5 retains the newest legacy summary and initializes its metadata`() {
+        val url = "jdbc:mariadb://${container.host}:${container.getMappedPort(3306)}/summary_upgrade"
+        DriverManager.getConnection(container.jdbcUrl, "root", container.password).use { connection ->
+            connection.createStatement().use { it.executeUpdate("CREATE DATABASE summary_upgrade") }
+        }
+        Flyway.configure().dataSource(url, "root", container.password).target("4").load().migrate()
+        val config = DatabaseConfig(container.host, container.getMappedPort(3306), "summary_upgrade", "root", container.password)
+        val transcriptId = UUID.randomUUID()
+        val guildId = UUID.randomUUID()
+        val channelId = UUID.randomUUID()
+        val recordingId = UUID.randomUUID()
+        fun binary(id: UUID) = "UNHEX(REPLACE('$id', '-', ''))"
+
+        DriverManager.getConnection(url, "root", container.password).use { connection ->
+            connection.createStatement().use { statement ->
+                statement.executeUpdate("INSERT INTO guilds (id, discord_id, name) VALUES (${binary(guildId)}, 1, 'Guild')")
+                statement.executeUpdate("""
+                    INSERT INTO channels (id, guild_id, discord_id, name)
+                    VALUES (${binary(channelId)}, ${binary(guildId)}, 2, 'Channel')
+                """.trimIndent())
+                statement.executeUpdate("""
+                    INSERT INTO recording_sessions (id, guild_id, channel_id, status)
+                    VALUES (${binary(recordingId)}, ${binary(guildId)}, ${binary(channelId)}, 'IDLE')
+                """.trimIndent())
+                statement.executeUpdate("""
+                    INSERT INTO transcripts (id, session_id) VALUES (${binary(transcriptId)}, ${binary(recordingId)})
+                """.trimIndent())
+                statement.executeUpdate("""
+                    INSERT INTO summaries (id, transcript_id, text, created_at) VALUES
+                    (UNHEX('00000000000000000000000000000003'), ${binary(transcriptId)}, 'old', '2026-01-01 00:00:00'),
+                    (UNHEX('00000000000000000000000000000001'), ${binary(transcriptId)}, 'tie', '2026-01-02 00:00:00'),
+                    (UNHEX('00000000000000000000000000000002'), ${binary(transcriptId)}, 'retained', '2026-01-02 00:00:00')
+                """.trimIndent())
+            }
+        }
+
+        MariaDbPersistence.open(config).use { migrated ->
+            val retained = checkNotNull(migrated.summaries.findBySession(recordingId))
+            val created = Instant.parse("2026-01-02T00:00:00Z")
+            assertEquals(UUID(0, 2), retained.id)
+            assertEquals("retained", retained.markdown)
+            assertEquals(created, retained.createdAt)
+            assertEquals(created, retained.updatedAt)
+            assertNull(retained.model)
+        }
     }
 
     @Test
