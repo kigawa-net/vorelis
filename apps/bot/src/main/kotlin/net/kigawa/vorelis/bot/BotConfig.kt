@@ -13,6 +13,7 @@ internal class BotConfig(
     val autoStart: Boolean = false,
     val reconnectAttempts: Int = ReconnectPolicy.DEFAULT_ATTEMPTS,
     val reconnectInitialMillis: Long = ReconnectPolicy.DEFAULT_INITIAL_MILLIS,
+    val gapMinMillis: Long = DEFAULT_GAP_MIN_MILLIS,
 ) {
     companion object {
         /** Recording starts at launch only when explicitly enabled; commands are the default way to start. */
@@ -42,6 +43,11 @@ internal class BotConfig(
                     "VORELIS_RECONNECT_INITIAL_MS must be a positive number of milliseconds up to 60000"
                 }
             } ?: ReconnectPolicy.DEFAULT_INITIAL_MILLIS
+            val gapMin = environment["VORELIS_GAP_MIN_MILLIS"]?.let {
+                requireNotNull(it.toLongOrNull()?.takeIf { n -> n in 0..3_600_000 }) {
+                    "VORELIS_GAP_MIN_MILLIS must be a number of milliseconds from 0 to 3600000"
+                }
+            } ?: DEFAULT_GAP_MIN_MILLIS
             return BotConfig(
                 requireNotNull(environment["VORELIS_TOKEN"]?.takeIf { it.isNotBlank() }) { "VORELIS_TOKEN must be set" },
                 id("VORELIS_GUILD_ID"),
@@ -52,6 +58,7 @@ internal class BotConfig(
                 parseAutoStart(environment["VORELIS_AUTO_START"]),
                 attempts,
                 initial,
+                gapMin,
             )
         }
     }

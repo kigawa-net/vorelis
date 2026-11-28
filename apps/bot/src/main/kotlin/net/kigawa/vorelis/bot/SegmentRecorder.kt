@@ -18,12 +18,26 @@ internal data class RecordedSegment(
     val bytes: ByteArray,
 )
 
+/** Where [SegmentRecorder] stores packet-loss gaps. Calls block, and are made from the consuming thread only. */
+internal interface PacketGapSink {
+    /** Returns the track of a speaker stream, creating it on first use. */
+    fun trackFor(userId: ULong, ssrc: UInt): UUID
+
+    fun record(trackId: UUID, startMillis: Long, endMillis: Long)
+}
+
+internal const val PACKET_LOSS_GAP = "packet.loss"
+internal const val PACKET_MILLIS = 20L
+internal const val DEFAULT_GAP_MIN_MILLIS = 100L
+
 internal class SegmentRecorder(
     private val guildId: ULong,
     private val channelId: ULong,
     private val sessionId: UUID,
     private val segmentMillis: Long,
     private val consent: ConsentGate = ConsentGate.ALLOW_ALL,
+    private val gaps: PacketGapSink? = null,
+    private val gapMinMillis: Long = DEFAULT_GAP_MIN_MILLIS,
     private val publish: (RecordedSegment) -> Unit,
 ) {
     private val log = LoggerFactory.getLogger(SegmentRecorder::class.java)
@@ -57,8 +71,67 @@ internal class SegmentRecorder(
     private val active = mutableMapOf<Stream, Segment>()
     private val lastNumber = mutableMapOf<ULong, Int>()
 
+    private class GapState(val trackId: UUID?) {
+        var lastMillis = Long.MIN_VALUE
+        var pendingStart = 0L
+        var pendingEnd = 0L
+        var hasPending = false
+    }
+
+    private val sequences = SequenceTracker()
+    private val gapStates = mutableMapOf<Stream, GapState>()
+
     init {
         require(segmentMillis > 0)
+        require(gapMinMillis >= 0)
+    }
+
+    /** Observes the RTP sequence before the packet is written, turning forward jumps into (merged) gaps. */
+    private fun observeGap(stream: Stream, packet: RecordedPacket) {
+        val sink = gaps ?: return
+        val state = gapStates.getOrPut(stream) {
+            GapState(
+                try {
+                    sink.trackFor(stream.userId, stream.ssrc)
+                } catch (failure: Exception) {
+                    log.warn("Could not create the track for gap recording ({})", failure.javaClass.simpleName)
+                    null
+                },
+            )
+        }
+        val observation = sequences.observe(packet.userId, packet.ssrc, packet.sequence)
+        if (observation.duplicate || observation.outOfOrder) return
+        val now = packet.sessionMillis
+        val previous = state.lastMillis
+        state.lastMillis = now
+        val lost = observation.missing * PACKET_MILLIS
+        if (observation.missing <= 0 || lost < gapMinMillis || previous == Long.MIN_VALUE) {
+            // No new loss: a pending gap that can no longer be extended is final.
+            if (state.hasPending && now > state.pendingEnd + gapMinMillis) writePending(state)
+            return
+        }
+        val start = previous + PACKET_MILLIS
+        val end = maxOf(now, start + lost)
+        if (state.hasPending && start <= state.pendingEnd + gapMinMillis) {
+            state.pendingStart = minOf(state.pendingStart, start)
+            state.pendingEnd = maxOf(state.pendingEnd, end)
+        } else {
+            writePending(state)
+            state.pendingStart = start
+            state.pendingEnd = end
+            state.hasPending = true
+        }
+    }
+
+    private fun writePending(state: GapState) {
+        if (!state.hasPending) return
+        state.hasPending = false
+        val trackId = state.trackId ?: return
+        try {
+            gaps?.record(trackId, state.pendingStart, state.pendingEnd)
+        } catch (failure: Exception) {
+            log.warn("Could not record a packet-loss gap ({})", failure.javaClass.simpleName)
+        }
     }
 
     fun append(packet: RecordedPacket) {
@@ -68,6 +141,7 @@ internal class SegmentRecorder(
             return
         }
         val stream = Stream(userId, packet.ssrc.toUInt())
+        observeGap(stream, packet)
         val current = active[stream]
         val segment = if (current != null && packet.sessionMillis - current.openedAt < segmentMillis) {
             current
@@ -102,6 +176,7 @@ internal class SegmentRecorder(
             .take(4).joinToString("") { "%02x".format(it) }
 
     fun flush() {
+        for (state in gapStates.values) writePending(state)
         for ((stream, segment) in active.toMap()) flush(stream, segment)
     }
 

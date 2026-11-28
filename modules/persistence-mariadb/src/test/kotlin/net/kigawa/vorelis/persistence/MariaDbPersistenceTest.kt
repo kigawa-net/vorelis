@@ -73,6 +73,7 @@ class MariaDbPersistenceTest {
     @BeforeEach
     fun clearJobs() {
         execute("DELETE FROM processing_jobs")
+        execute("DELETE FROM recording_gaps")
     }
 
     @Test
@@ -291,6 +292,19 @@ class MariaDbPersistenceTest {
         val track = persistence.tracks.upsert(session.id, userId, 11u)
         persistence.gaps.record(session.id, track.id, 21, 41)
         assertEquals(1L, count("SELECT COUNT(*) FROM recording_gaps WHERE track_id IS NOT NULL AND reason = 'unknown'"))
+    }
+
+    @Test
+    fun `track gaps keep the track and reason and widen an empty range by 1 ms`() {
+        val session = session(207u)
+        val track = persistence.tracks.upsert(session.id, userId, 12u)
+        persistence.gaps.recordTrackGap(session.id, track.id, 100, 400, "packet.loss")
+        persistence.gaps.recordTrackGap(session.id, track.id, 900, 900, "packet.loss")
+        assertEquals(1L, count("SELECT COUNT(*) FROM recording_gaps WHERE track_id IS NOT NULL AND reason = 'packet.loss' AND start_millis = 100 AND end_millis = 400"))
+        assertEquals(1L, count("SELECT COUNT(*) FROM recording_gaps WHERE reason = 'packet.loss' AND start_millis = 900 AND end_millis = 901"))
+        assertThrows(Exception::class.java) { persistence.gaps.recordTrackGap(session.id, track.id, 5, 4, "packet.loss") }
+        assertThrows(Exception::class.java) { persistence.gaps.recordTrackGap(session.id, UUID.randomUUID(), 1, 2, "packet.loss") }
+        assertThrows(Exception::class.java) { persistence.gaps.recordTrackGap(session.id, track.id, 1, 2, " ") }
     }
 
     @Test

@@ -9,6 +9,7 @@ import net.kigawa.vorelis.persistence.RecordingStatus
 import net.kigawa.vorelis.storage.local.LocalSpool
 import java.time.Instant
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 /** Gap reason for audio missed while the bot's voice connection was down. */
 internal const val VOICE_DISCONNECTED_GAP = "voice.disconnected"
@@ -24,13 +25,24 @@ internal fun prepareRecording(
     consent: ConsentGate,
     metrics: BotMetrics = BotMetrics(),
     reconnectPolicy: ReconnectPolicy = ReconnectPolicy(),
+    gapMinMillis: Long = DEFAULT_GAP_MIN_MILLIS,
 ): RecordingRun {
     val guild = persistence.guilds.upsert(guildId, guildName)
     val channel = persistence.channels.upsert(guild.id, channelId, channelName)
     val session = persistence.sessions.create(guild.id, channel.id)
-    val recorder = SegmentRecorder(guildId, channelId, session.id, segmentMillis, consent) { segment ->
-        val track = persistence.tracks.upsert(session.id, segment.key.userId, segment.ssrc)
-        spoolAndEnqueue(segment, spool, track.id, metrics) { idempotencyKey, payload ->
+    // One upsert per speaker stream, shared by packet-gap recording and segment publishing.
+    val tracks = ConcurrentHashMap<Pair<ULong, UInt>, UUID>()
+    fun trackFor(userId: ULong, ssrc: UInt): UUID =
+        tracks.getOrPut(userId to ssrc) { persistence.tracks.upsert(session.id, userId, ssrc).id }
+    val gapSink = object : PacketGapSink {
+        override fun trackFor(userId: ULong, ssrc: UInt) = trackFor(userId, ssrc)
+        override fun record(trackId: UUID, startMillis: Long, endMillis: Long) {
+            persistence.gaps.recordTrackGap(session.id, trackId, startMillis, endMillis, PACKET_LOSS_GAP)
+        }
+    }
+    val recorder = SegmentRecorder(guildId, channelId, session.id, segmentMillis, consent, gapSink, gapMinMillis) { segment ->
+        val trackId = trackFor(segment.key.userId, segment.ssrc)
+        spoolAndEnqueue(segment, spool, trackId, metrics) { idempotencyKey, payload ->
             persistence.jobs.enqueue(JobTypes.UPLOAD_SEGMENT, payload, idempotencyKey, sessionId = session.id)
         }
     }
