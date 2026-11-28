@@ -12,11 +12,13 @@ COPY gradle/libs.versions.toml gradle/
 COPY --parents ./apps/*/build.gradle.kts ./modules/*/build.gradle.kts ./
 COPY deploy/docker/resolve-dependencies.gradle /tmp/
 ARG APP
-RUN ./gradlew --no-daemon --init-script /tmp/resolve-dependencies.gradle ":apps:${APP}:resolveContainerDependencies"
+RUN --mount=type=cache,target=/opt/gradle,sharing=locked \
+    ./gradlew --no-daemon --init-script /tmp/resolve-dependencies.gradle resolveContainerDependencies
 
 FROM gradle AS build
 COPY --parents ./apps/*/src/main ./modules/*/src/main ./
-RUN ./gradlew --no-daemon ":apps:${APP}:installDist" \
+RUN --mount=type=cache,target=/opt/gradle,sharing=locked \
+    ./gradlew --no-daemon ":apps:${APP}:installDist" \
     && mv "apps/${APP}/build/install/${APP}" /dist \
     && rm "/dist/bin/${APP}.bat" \
     && ln -s "${APP}" /dist/bin/start

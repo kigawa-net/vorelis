@@ -1,12 +1,14 @@
 import org.gradle.api.artifacts.component.ModuleComponentIdentifier
 
-// Resolve external JARs before source changes can invalidate the Docker layer.
+// Resolve external JARs for every project (apps and modules) before source
+// changes can invalidate the Docker layer.
 gradle.beforeProject { project ->
-    project.pluginManager.withPlugin('application') {
-        project.tasks.register('resolveContainerDependencies') {
-            doLast {
-                ['compileClasspath', 'runtimeClasspath'].each { name ->
-                    project.configurations.getByName(name).incoming.artifactView {
+    project.tasks.register('resolveContainerDependencies') {
+        doLast {
+            ['compileClasspath', 'runtimeClasspath'].each { name ->
+                def configuration = project.configurations.findByName(name)
+                if (configuration != null && configuration.canBeResolved) {
+                    configuration.incoming.artifactView {
                         componentFilter { it instanceof ModuleComponentIdentifier }
                     }.files.each { file ->
                         logger.debug("Cached ${file.name}")
