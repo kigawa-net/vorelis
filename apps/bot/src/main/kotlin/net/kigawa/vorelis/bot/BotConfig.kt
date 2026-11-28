@@ -11,6 +11,8 @@ internal class BotConfig(
     val spoolDir: Path,
     val segmentMillis: Long,
     val autoStart: Boolean = false,
+    val reconnectAttempts: Int = ReconnectPolicy.DEFAULT_ATTEMPTS,
+    val reconnectInitialMillis: Long = ReconnectPolicy.DEFAULT_INITIAL_MILLIS,
 ) {
     companion object {
         /** Recording starts at launch only when explicitly enabled; commands are the default way to start. */
@@ -30,6 +32,16 @@ internal class BotConfig(
             val seconds = requireNotNull(segmentSeconds.toLongOrNull()?.takeIf { it in 1..Long.MAX_VALUE / 1000 }) {
                 "VORELIS_SEGMENT_SECONDS must be a positive duration in seconds"
             }
+            val attempts = environment["VORELIS_RECONNECT_ATTEMPTS"]?.let {
+                requireNotNull(it.toIntOrNull()?.takeIf { n -> n in 0..1000 }) {
+                    "VORELIS_RECONNECT_ATTEMPTS must be an integer from 0 to 1000"
+                }
+            } ?: ReconnectPolicy.DEFAULT_ATTEMPTS
+            val initial = environment["VORELIS_RECONNECT_INITIAL_MS"]?.let {
+                requireNotNull(it.toLongOrNull()?.takeIf { n -> n in 1..ReconnectPolicy.MAX_BACKOFF_MILLIS }) {
+                    "VORELIS_RECONNECT_INITIAL_MS must be a positive number of milliseconds up to 60000"
+                }
+            } ?: ReconnectPolicy.DEFAULT_INITIAL_MILLIS
             return BotConfig(
                 requireNotNull(environment["VORELIS_TOKEN"]?.takeIf { it.isNotBlank() }) { "VORELIS_TOKEN must be set" },
                 id("VORELIS_GUILD_ID"),
@@ -38,6 +50,8 @@ internal class BotConfig(
                 Path.of(environment["VORELIS_SPOOL_DIR"] ?: "./spool"),
                 seconds * 1000,
                 parseAutoStart(environment["VORELIS_AUTO_START"]),
+                attempts,
+                initial,
             )
         }
     }

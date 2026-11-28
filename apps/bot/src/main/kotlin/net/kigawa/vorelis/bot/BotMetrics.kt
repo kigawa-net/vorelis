@@ -33,13 +33,14 @@ internal class BotMetrics(
             .description("Approximate fill ratio of the receive buffer").register(registry)
         Gauge.builder(MetricNames.SPOOL_BYTES, spoolBytes) { it.get().toDouble() }
             .description("Cumulative bytes written to the spool").register(registry)
-        // Reconnecting is not implemented yet; the counter exists so dashboards can rely on it.
-        Counter.builder(MetricNames.VOICE_RECONNECTS).description("Voice reconnects").register(registry)
     }
+
+    private val reconnects = Counter.builder(MetricNames.VOICE_RECONNECTS).description("Voice reconnects").register(registry)
 
     fun sessionStarted() = activeSessions.incrementAndGet()
     fun sessionEnded() = activeSessions.decrementAndGet()
     fun voiceConnected() = voiceConnections.incrementAndGet()
+    fun voiceReconnected() = reconnects.increment()
     fun voiceDisconnected() = voiceConnections.decrementAndGet()
     fun packetReceived() = packets.increment()
     fun packetDropped() = dropped.increment()

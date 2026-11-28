@@ -246,6 +246,23 @@ class GapRepository internal constructor(private val database: Database) {
         }
         gapId
     }
+
+    /** A gap that cannot be tied to a track (track_id NULL), such as a lost voice connection. */
+    fun recordSessionGap(sessionId: UUID, startMillis: Long, endMillis: Long, reason: String): UUID {
+        require(reason.isNotBlank() && reason.length <= 64) { "Gap reason must be 1-64 characters" }
+        return transaction(database) {
+            val gapId = UUID.randomUUID()
+            Gaps.insert {
+                it[id] = gapId
+                it[Gaps.sessionId] = sessionId
+                it[Gaps.trackId] = null
+                it[Gaps.startMillis] = startMillis
+                it[Gaps.endMillis] = endMillis
+                it[Gaps.reason] = reason
+            }
+            gapId
+        }
+    }
 }
 
 internal fun Instant.toUtcDateTime(): LocalDateTime =

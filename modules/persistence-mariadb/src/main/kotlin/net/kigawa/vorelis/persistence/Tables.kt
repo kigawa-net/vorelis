@@ -59,9 +59,10 @@ internal object Segments : UuidTable("recording_segments") {
 
 internal object Gaps : UuidTable("recording_gaps") {
     val sessionId = reference("session_id", Sessions.id)
-    val trackId = reference("track_id", Tracks.id)
+    val trackId = reference("track_id", Tracks.id).nullable()
     val startMillis = long("start_millis")
     val endMillis = long("end_millis")
+    val reason = varchar("reason", 64).default("unknown")
 }
 
 internal object Exports : UuidTable("recording_exports") {

@@ -9,7 +9,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.LongAdder
 
 internal class RecordingReceiveHandler(
-    private val startedAtNanos: Long = System.nanoTime(),
+    val startedAtNanos: Long = System.nanoTime(),
     private val metrics: BotMetrics = BotMetrics(),
 ) : AudioReceiveHandler {
     private val queue = Channel<RecordedPacket>(QUEUE_CAPACITY)

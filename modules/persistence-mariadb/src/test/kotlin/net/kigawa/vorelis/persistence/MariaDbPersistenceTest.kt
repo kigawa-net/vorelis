@@ -278,6 +278,32 @@ class MariaDbPersistenceTest {
     }
 
     @Test
+    fun `session-level gaps have a NULL track and a reason and each disconnect is its own row`() {
+        val session = session(205u)
+        val first = persistence.gaps.recordSessionGap(session.id, 1_000, 3_000, "voice.disconnected")
+        val second = persistence.gaps.recordSessionGap(session.id, 9_000, 9_500, "voice.disconnected")
+        assertNotEquals(first, second)
+        assertEquals(
+            2L,
+            count("SELECT COUNT(*) FROM recording_gaps WHERE track_id IS NULL AND reason = 'voice.disconnected'"),
+        )
+        // Track-level gaps keep working and default the reason.
+        val track = persistence.tracks.upsert(session.id, userId, 11u)
+        persistence.gaps.record(session.id, track.id, 21, 41)
+        assertEquals(1L, count("SELECT COUNT(*) FROM recording_gaps WHERE track_id IS NOT NULL AND reason = 'unknown'"))
+    }
+
+    @Test
+    fun `session-level gaps still reject empty ranges unknown sessions and bad reasons`() {
+        val session = session(206u)
+        assertThrows(Exception::class.java) { persistence.gaps.recordSessionGap(session.id, 5, 5, "voice.disconnected") }
+        assertThrows(Exception::class.java) { persistence.gaps.recordSessionGap(UUID.randomUUID(), 1, 2, "voice.disconnected") }
+        assertThrows(IllegalArgumentException::class.java) { persistence.gaps.recordSessionGap(session.id, 1, 2, "") }
+        assertThrows(IllegalArgumentException::class.java) { persistence.gaps.recordSessionGap(session.id, 1, 2, "x".repeat(65)) }
+        assertEquals(0L, count("SELECT COUNT(*) FROM recording_gaps"))
+    }
+
+    @Test
     fun `segments list by session and sequence with track users and original metadata`() {
         val session = session(203u)
         val otherSession = session(204u)

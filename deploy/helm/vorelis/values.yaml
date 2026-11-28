@@ -10,6 +10,8 @@ bot:
   channelId: ""
   autoStart: false
   segmentSeconds: 60
+  reconnectAttempts: 10
+  reconnectInitialMs: 2000
 worker:
   enabled: true
   image: vorelis-worker:local

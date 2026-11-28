@@ -10,6 +10,9 @@ import net.kigawa.vorelis.storage.local.LocalSpool
 import java.time.Instant
 import java.util.UUID
 
+/** Gap reason for audio missed while the bot's voice connection was down. */
+internal const val VOICE_DISCONNECTED_GAP = "voice.disconnected"
+
 internal fun prepareRecording(
     persistence: MariaDbPersistence,
     spool: LocalSpool,
@@ -20,6 +23,7 @@ internal fun prepareRecording(
     segmentMillis: Long,
     consent: ConsentGate,
     metrics: BotMetrics = BotMetrics(),
+    reconnectPolicy: ReconnectPolicy = ReconnectPolicy(),
 ): RecordingRun {
     val guild = persistence.guilds.upsert(guildId, guildName)
     val channel = persistence.channels.upsert(guild.id, channelId, channelName)
@@ -30,10 +34,16 @@ internal fun prepareRecording(
             persistence.jobs.enqueue(JobTypes.UPLOAD_SEGMENT, payload, idempotencyKey, sessionId = session.id)
         }
     }
-    return RecordingRun(session.id, recorder, metrics) { expected, next ->
-        when (next) {
-            RecordingStatus.RECORDING -> persistence.startRecording(session.id, Instant.now())
-            RecordingStatus.FINALIZING -> persistence.finalizeRecording(session.id, Instant.now(), maxAttempts = 12)
+    val recordGap = { startMillis: Long, endMillis: Long ->
+        persistence.gaps.recordSessionGap(session.id, startMillis, endMillis, VOICE_DISCONNECTED_GAP)
+        Unit
+    }
+    return RecordingRun(session.id, recorder, metrics, reconnectPolicy, recordGap) { expected, next ->
+        when {
+            next == RecordingStatus.RECORDING && expected == RecordingStatus.CONNECTING ->
+                persistence.startRecording(session.id, Instant.now())
+            next == RecordingStatus.FINALIZING ->
+                persistence.finalizeRecording(session.id, Instant.now(), maxAttempts = 12, from = expected)
             else -> persistence.sessions.transition(session.id, expected, next)
         }
     }

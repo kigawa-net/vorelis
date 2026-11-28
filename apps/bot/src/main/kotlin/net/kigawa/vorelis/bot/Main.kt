@@ -15,6 +15,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import net.dv8tion.jda.api.JDA
 import net.dv8tion.jda.api.JDABuilder
 import net.dv8tion.jda.api.audio.AudioModuleConfig
@@ -117,6 +118,7 @@ private suspend fun runBot(
                 ?: throw InvalidChannelException("Voice channel is unavailable")
             val recording = prepareRecording(
                 persistence, spool, config.guildId, guild.name, channelId, channel.name, config.segmentMillis, consent, metrics,
+                ReconnectPolicy(config.reconnectAttempts, config.reconnectInitialMillis),
             )
             return PreparedRecording(recording.sessionId, channelId) { stopSignal ->
                 val connected = CompletableDeferred<Unit>()
@@ -128,22 +130,27 @@ private suspend fun runBot(
                         stopSignal, connected, voiceLost,
                         connect = {
                             manager.setAutoReconnect(false)
-                            manager.connectionListener = object : ConnectionListener {
-                                override fun onStatusChange(status: ConnectionStatus) {
-                                    when (status) {
-                                        ConnectionStatus.CONNECTED -> connected.complete(Unit)
-                                        ConnectionStatus.CONNECTING_AWAITING_ENDPOINT,
-                                        ConnectionStatus.CONNECTING_AWAITING_WEBSOCKET_CONNECT,
-                                        ConnectionStatus.CONNECTING_AWAITING_AUTHENTICATION,
-                                        ConnectionStatus.CONNECTING_ATTEMPTING_UDP_DISCOVERY,
-                                        ConnectionStatus.CONNECTING_AWAITING_READY -> Unit
-                                        else -> voiceLost.complete(Unit)
-                                    }
-                                }
-                            }
+                            manager.connectionListener = voiceListener(connected, voiceLost, requireConnecting = false)
                             manager.openAudioConnection(channel)
                         },
                         setReceiver = { manager.receivingHandler = it },
+                        reconnect = {
+                            val attemptConnected = CompletableDeferred<Unit>()
+                            val attemptLost = CompletableDeferred<Unit>()
+                            disconnected.invokeOnCompletion { attemptLost.complete(Unit) }
+                            manager.connectionListener = null
+                            manager.closeAudioConnection()
+                            manager.connectionListener = voiceListener(attemptConnected, attemptLost, requireConnecting = true)
+                            manager.openAudioConnection(channel)
+                            val joined = withTimeoutOrNull(30_000) {
+                                select<Boolean> {
+                                    stopSignal.onAwait { false }
+                                    attemptLost.onAwait { false }
+                                    attemptConnected.onAwait { true }
+                                }
+                            } ?: false
+                            if (joined) attemptLost else null
+                        },
                     )
                 } finally {
                     manager.connectionListener = null
@@ -201,5 +208,30 @@ private suspend fun runBot(
         controlScope.cancel()
     } finally {
         jda.shutdownNow()
+    }
+}
+
+/**
+ * Maps JDA voice status changes to "connected" and "lost" signals. With [requireConnecting], terminal statuses
+ * reported before a new connection attempt has started (leftovers of closing the previous one) are ignored.
+ */
+private fun voiceListener(
+    connected: CompletableDeferred<Unit>,
+    lost: CompletableDeferred<Unit>,
+    requireConnecting: Boolean,
+) = object : ConnectionListener {
+    @Volatile
+    private var armed = !requireConnecting
+
+    override fun onStatusChange(status: ConnectionStatus) {
+        when (status) {
+            ConnectionStatus.CONNECTED -> connected.complete(Unit)
+            ConnectionStatus.CONNECTING_AWAITING_ENDPOINT,
+            ConnectionStatus.CONNECTING_AWAITING_WEBSOCKET_CONNECT,
+            ConnectionStatus.CONNECTING_AWAITING_AUTHENTICATION,
+            ConnectionStatus.CONNECTING_ATTEMPTING_UDP_DISCOVERY,
+            ConnectionStatus.CONNECTING_AWAITING_READY -> armed = true
+            else -> if (armed) lost.complete(Unit)
+        }
     }
 }

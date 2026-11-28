@@ -81,8 +81,13 @@ class MariaDbPersistence private constructor(
         true
     }
 
-    fun finalizeRecording(sessionId: UUID, endedAt: Instant, maxAttempts: Int): Boolean = transaction(database) {
-        if (!sessions.transition(sessionId, RecordingStatus.RECORDING, RecordingStatus.FINALIZING)) {
+    fun finalizeRecording(
+        sessionId: UUID,
+        endedAt: Instant,
+        maxAttempts: Int,
+        from: RecordingStatus = RecordingStatus.RECORDING,
+    ): Boolean = transaction(database) {
+        if (!sessions.transition(sessionId, from, RecordingStatus.FINALIZING)) {
             return@transaction false
         }
         check(sessions.setEndedAt(sessionId, endedAt))

@@ -169,6 +169,8 @@ MariaDB と、ワーカーが読み書きできる共有スプールを用意す
 | `VORELIS_DB_HOST`, `VORELIS_DB_PORT` | DB 接続先。既定は `localhost`、`3306` |
 | `VORELIS_SPOOL_DIR` | スプールのルート。既定は `./spool`。bot と worker で同じディレクトリを指定 |
 | `VORELIS_SEGMENT_SECONDS` | セグメントの長さ（正の整数秒）。既定は `60` |
+| `VORELIS_RECONNECT_ATTEMPTS` | 録音中に VC が切断されたときの再接続の試行回数（0〜1000）。既定は `10`。使い切ると録音済み分を確定して終了 |
+| `VORELIS_RECONNECT_INITIAL_MS` | 再接続の初回待機（ミリ秒）。以後 2 倍、上限 60 秒。既定は `2000`。詳細は [ADR 0022](docs/adr/0022-reconnect-and-gaps.md) |
 
 環境変数を設定してリポジトリのルートから起動する。
 

@@ -17,6 +17,8 @@ data:
   VORELIS_CHANNEL_ID: {{ .Values.bot.channelId | quote }}
   VORELIS_AUTO_START: {{ .Values.bot.autoStart | quote }}
   VORELIS_SEGMENT_SECONDS: {{ .Values.bot.segmentSeconds | quote }}
+  VORELIS_RECONNECT_ATTEMPTS: {{ .Values.bot.reconnectAttempts | quote }}
+  VORELIS_RECONNECT_INITIAL_MS: {{ .Values.bot.reconnectInitialMs | quote }}
   VORELIS_API_PORT: {{ .Values.api.port | quote }}
   VORELIS_PUBLIC_BASE_URL: {{ .Values.api.publicBaseUrl | quote }}
   {{- if .Values.metrics.enabled }}

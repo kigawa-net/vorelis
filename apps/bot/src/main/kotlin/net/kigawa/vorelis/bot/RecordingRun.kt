@@ -11,14 +11,23 @@ import net.kigawa.vorelis.persistence.RecordingStatus.CONNECTING
 import net.kigawa.vorelis.persistence.RecordingStatus.FAILED
 import net.kigawa.vorelis.persistence.RecordingStatus.FINALIZING
 import net.kigawa.vorelis.persistence.RecordingStatus.IDLE
+import net.kigawa.vorelis.persistence.RecordingStatus.RECONNECTING
 import net.kigawa.vorelis.persistence.RecordingStatus.RECORDING
 import org.slf4j.LoggerFactory
 import java.util.UUID
+import java.util.concurrent.TimeUnit
 
+/**
+ * Drives one session. After RECORDING a lost voice connection moves it to RECONNECTING and [ReconnectController]
+ * retries with backoff; the receive handler, recorder and session clock keep running so the recording continues
+ * in the same session. The time without audio is stored through [recordGap] (session-relative milliseconds).
+ */
 internal class RecordingRun(
     val sessionId: UUID,
     private val recorder: SegmentRecorder,
     private val metrics: BotMetrics = BotMetrics(),
+    private val reconnectPolicy: ReconnectPolicy = ReconnectPolicy(),
+    private val recordGap: (startMillis: Long, endMillis: Long) -> Unit = { _, _ -> },
     private val transition: (RecordingStatus, RecordingStatus) -> Boolean,
 ) {
     private val log = LoggerFactory.getLogger(RecordingRun::class.java)
@@ -29,6 +38,8 @@ internal class RecordingRun(
         disconnected: Deferred<Unit>,
         connect: () -> Unit,
         setReceiver: (RecordingReceiveHandler?) -> Unit,
+        /** One reconnect try: returns the new connection-lost signal on success, null on failure. Null disables reconnecting. */
+        reconnect: (suspend () -> Deferred<Unit>?)? = null,
     ) {
         var status = IDLE
         var sessionCounted = false
@@ -58,7 +69,8 @@ internal class RecordingRun(
             metrics.voiceConnected()
             voiceCounted = true
             moveTo(RECORDING)
-            val handler = RecordingReceiveHandler(metrics = metrics)
+            val handler = RecordingReceiveHandler(reconnectPolicy.nanoTime(), metrics)
+            fun elapsedMillis() = TimeUnit.NANOSECONDS.toMillis(reconnectPolicy.nanoTime() - handler.startedAtNanos)
             val stoppedNormally = coroutineScope {
                 val consumer = launch(Dispatchers.IO) {
                     for (packet in handler.packets) {
@@ -70,10 +82,40 @@ internal class RecordingRun(
                 val stopped = try {
                     setReceiver(handler)
                     log.info("Recording session {}", sessionId)
-                    select {
-                        stop.onAwait { true }
-                        disconnected.onAwait { false }
+                    var lost = disconnected
+                    var result: Boolean
+                    while (true) {
+                        result = select {
+                            stop.onAwait { true }
+                            lost.onAwait { false }
+                        }
+                        if (result || reconnect == null) break
+                        val lostAt = elapsedMillis()
+                        moveTo(RECONNECTING)
+                        log.warn("Voice connection lost in session {}; reconnecting", sessionId)
+                        val outcome = ReconnectController(reconnectPolicy).recover(stop) {
+                            val next = reconnect()
+                            if (next != null) lost = next
+                            next != null
+                        }
+                        saveGap(lostAt, maxOf(elapsedMillis(), lostAt + 1))
+                        when (outcome) {
+                            is ReconnectOutcome.Recovered -> {
+                                metrics.voiceReconnected()
+                                moveTo(RECORDING)
+                                setReceiver(handler)
+                                log.info("Voice reconnected in session {} after {} attempts", sessionId, outcome.attempts)
+                            }
+                            is ReconnectOutcome.Stopped -> { result = true; break }
+                            is ReconnectOutcome.Exhausted -> {
+                                // Everything recorded so far is kept and finalized; only the missing audio is lost.
+                                log.error("Giving up on voice reconnect for session {} after {} attempts", sessionId, outcome.attempts)
+                                result = true
+                                break
+                            }
+                        }
                     }
+                    result
                 } finally {
                     try {
                         setReceiver(null)
@@ -104,6 +146,14 @@ internal class RecordingRun(
         } finally {
             if (voiceCounted) metrics.voiceDisconnected()
             if (sessionCounted) metrics.sessionEnded()
+        }
+    }
+
+    private fun saveGap(startMillis: Long, endMillis: Long) {
+        try {
+            recordGap(startMillis, endMillis)
+        } catch (failure: Exception) {
+            log.error("Could not record a gap for session {} ({})", sessionId, failure.javaClass.simpleName)
         }
     }
 }
