@@ -49,7 +49,28 @@ application {
 }
 
 tasks.test {
-    useJUnitPlatform()
+    useJUnitPlatform {
+        excludeTags("load")
+    }
+}
+
+// Recording-path load test (ADR 0024). Excluded from `test`/`build`.
+// ./gradlew :apps:bot:loadTest -Pspeakers=20 -Pminutes=10 [-Pspeedup=100] [-Pheap=512m]
+tasks.register<Test>("loadTest") {
+    description = "Runs the synthetic recording load test."
+    group = "verification"
+    testClassesDirs = sourceSets.test.get().output.classesDirs
+    classpath = sourceSets.test.get().runtimeClasspath
+    useJUnitPlatform { includeTags("load") }
+    maxHeapSize = (findProperty("heap") as String?) ?: "512m"
+    val report = layout.buildDirectory.file("reports/loadtest/result.txt").get().asFile
+    systemProperty("load.speakers", (findProperty("speakers") as String?) ?: "20")
+    systemProperty("load.minutes", (findProperty("minutes") as String?) ?: "10")
+    systemProperty("load.speedup", (findProperty("speedup") as String?) ?: "20")
+    systemProperty("load.report", report.absolutePath)
+    doFirst { report.parentFile.mkdirs() }
+    testLogging { showStandardStreams = true }
+    outputs.upToDateWhen { false }
 }
 
 tasks.named<JavaExec>("run") {

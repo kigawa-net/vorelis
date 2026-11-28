@@ -48,7 +48,7 @@ internal class RecordingControlTest {
     fun cleanup() = scope.cancel()
 
     @Test
-    fun `start uses the default channel then a second start only reports state`() = runBlocking {
+    fun `start uses the default channel then a second start only reports state`() = runBlocking<Unit> {
         val control = control()
         val first = assertInstanceOf(StartResult.Started::class.java, control.start(admin))
         assertEquals(55uL, first.channelId)
@@ -66,7 +66,7 @@ internal class RecordingControlTest {
     }
 
     @Test
-    fun `stop finalizes the session and allows the next start`() = runBlocking {
+    fun `stop finalizes the session and allows the next start`() = runBlocking<Unit> {
         val control = control()
         val started = assertInstanceOf(StartResult.Started::class.java, control.start(admin))
         ran.await()
@@ -81,12 +81,12 @@ internal class RecordingControlTest {
     }
 
     @Test
-    fun `stop without a recording is rejected`() = runBlocking {
+    fun `stop without a recording is rejected`() = runBlocking<Unit> {
         assertEquals(StopResult.NotRecording, control().stop(admin))
     }
 
     @Test
-    fun `stop reports an unfinished wind-down after the timeout`() = runBlocking {
+    fun `stop reports an unfinished wind-down after the timeout`() = runBlocking<Unit> {
         val control = control(stopTimeout = 50) { channel ->
             PreparedRecording(UUID.randomUUID(), channel) { CompletableDeferred<Unit>().await() }
         }
@@ -95,7 +95,7 @@ internal class RecordingControlTest {
     }
 
     @Test
-    fun `users without manage permission are denied everything`() = runBlocking {
+    fun `users without manage permission are denied everything`() = runBlocking<Unit> {
         val control = control()
         assertEquals(StartResult.Denied, control.start(member))
         assertEquals(0, prepared.get())
@@ -106,7 +106,7 @@ internal class RecordingControlTest {
     }
 
     @Test
-    fun `a failing run frees the slot and does not leak exceptions`() = runBlocking {
+    fun `a failing run frees the slot and does not leak exceptions`() = runBlocking<Unit> {
         failRun = IllegalStateException("boom")
         val control = control()
         control.start(admin)
@@ -136,7 +136,7 @@ internal class RecordingControlTest {
     }
 
     @Test
-    fun `shutdown stops a running recording`() = runBlocking {
+    fun `shutdown stops a running recording`() = runBlocking<Unit> {
         val control = control()
         val started = assertInstanceOf(StartResult.Started::class.java, control.start(admin))
         ran.await()

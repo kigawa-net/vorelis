@@ -190,6 +190,18 @@ JAVA_HOME=/usr/lib/jvm/java-25-openjdk-amd64 apps/bot/build/install/bot/bin/bot
 録音パイプラインは Discord に接続せず、テストパケットと Docker 上の MariaDB 11.8 で検証できる。
 セグメント境界と運用上の制約は [ADR 0007](docs/adr/0007-bot-recording-pipeline.md) を参照。
 
+### 負荷試験
+
+録音経路（受信 Channel → SegmentRecorder → spool 書き込み）の合成負荷試験。通常の `./gradlew build` には含まれない。
+詳細・合格基準・結果は [ADR 0024](docs/adr/0024-load-testing.md)。
+
+```bash
+JAVA_HOME=/usr/lib/jvm/java-25-openjdk-amd64 ./gradlew :apps:bot:loadTest -Pspeakers=20 -Pminutes=10
+# 任意: -Pspeedup=20（実時間の何倍で送るか。0 で無制限）  -Pheap=512m
+```
+
+結果は標準出力と `apps/bot/build/reports/loadtest/result.txt`。
+
 ## ジョブワーカー
 
 作成済みの MariaDB データベースと S3 バケットを指定し、スプールを書き込むプロセスと
