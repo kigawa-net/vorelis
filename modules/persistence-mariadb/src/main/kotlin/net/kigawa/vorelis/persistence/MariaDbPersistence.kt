@@ -56,6 +56,7 @@ class DatabaseConfig(
 class MariaDbPersistence private constructor(
     private val pool: HikariDataSource,
     private val database: Database,
+    searchMaxResults: Int = SearchRepository.DEFAULT_MAX_RESULTS,
 ) : AutoCloseable {
     val guilds = GuildRepository(database)
     val channels = ChannelRepository(database)
@@ -72,6 +73,7 @@ class MariaDbPersistence private constructor(
     val consents = ConsentRepository(database)
     val recordingDeletions = RecordingDeletionRepository(database)
     val recordingPolicies = RecordingPolicyRepository(database)
+    val search: SearchRepository = MariaDbSearchRepository(database, searchMaxResults)
 
     fun startRecording(sessionId: UUID, startedAt: Instant): Boolean = transaction(database) {
         if (!sessions.transition(sessionId, RecordingStatus.CONNECTING, RecordingStatus.RECORDING)) {
@@ -150,9 +152,12 @@ class MariaDbPersistence private constructor(
 
         private fun open(config: DatabaseConfig, readOnly: Boolean): MariaDbPersistence {
             val pool = HikariDataSource(config.hikariConfig().apply { isReadOnly = readOnly })
+            val searchMax = System.getenv("VORELIS_SEARCH_MAX_RESULTS")?.let {
+                requireNotNull(it.toIntOrNull()?.takeIf { n -> n >= 1 }) { "Invalid VORELIS_SEARCH_MAX_RESULTS" }
+            } ?: SearchRepository.DEFAULT_MAX_RESULTS
             try {
                 if (!readOnly) Flyway.configure().dataSource(pool).load().migrate()
-                return MariaDbPersistence(pool, Database.connect(pool))
+                return MariaDbPersistence(pool, Database.connect(pool), searchMax)
             } catch (failure: Throwable) {
                 pool.close()
                 throw failure

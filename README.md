@@ -346,6 +346,7 @@ Cookie、または同じセッショントークンを入れた `Authorization: 
 | `/metrics` | Prometheus 形式のメトリクス。`VORELIS_METRICS_TOKEN` が未設定なら 404。設定時は `Authorization: Bearer <token>` または `X-Metrics-Token` が必要（不一致は 401） |
 | `/api/v1/me` | Discord の `userId`、サーバー管理権限のある Guild の `manageGuildIds`、登録済み所属 Guild の `guilds`（内部 UUID、Discord ID、名前）、従来の `guildIds`（内部 UUID） |
 | `/api/v1/recordings?guildId=...&limit=...&offset=...` | 録音一覧。limit は 1–100（既定 100）、offset は 0 以上（既定 0） |
+| `/api/v1/search?guildId=&q=&limit=&offset=` | 文字起こしセグメントの全文検索（部分一致）。**Guild メンバーなら閲覧可**（管理権限は不要）で、非メンバーは `403`。`q` は前後の空白を除いて 1–100 文字（範囲外は `400`）、`limit` は 1–100（既定 50）、`offset` は 0 以上。`offset+limit` は上限 `VORELIS_SEARCH_MAX_RESULTS`（既定 200）で切り詰める。新しい録音順。返り値は `{ query, results: [{ recordingId, transcriptId, segmentId, startMillis, endMillis, text, userId }] }`。索引は効かない（[ADR 0025](docs/adr/0025-full-text-search.md)） |
 | `/api/v1/recordings/{id}` | 録音メタデータ、参加者、トラック、セグメント数、エクスポート |
 | `/api/v1/recordings/{id}/exports/{exportId}/download` | 5 分間有効な署名付き URL（JSON の `url`）。`?disposition=attachment` で添付ファイルとして取得 |
 | `/api/v1/guilds/{guildId}/channels` | DB に登録されている Guild のチャンネル |
@@ -363,6 +364,11 @@ Webhook 通知（`recording.completed` / `recording.deleted`）の署名方式�
 API テストは Discord のフェイクと Ktor MockEngine を使用する。統合テストには Docker と
 MariaDB 11.8、LocalStack 4.9.2 のイメージが必要。
 [認証と認可の設計](docs/adr/0008-api-auth-and-authorization.md)
+
+### 全文検索
+
+録音一覧の上の検索ボックス（Guild 選択中のみ）から `/search?guildId=&q=` へ移動し、該当セグメントを時刻（mm:ss）・検索語を強調した抜粋・録音詳細へのリンクで表示する。
+MariaDB の `LIKE '%語%'` による部分一致で、索引は使えないため対象件数に上限がある。詳細は [ADR 0025](docs/adr/0025-full-text-search.md)。
 
 ## メトリクス（Prometheus）
 
@@ -428,7 +434,7 @@ VORELIS_LLM_MAX_INPUT_CHARS=60000
 
 ## MCP サーバー（Phase 05）
 
-`vorelis-mcp` は録音一覧・詳細、文字起こし、議事録、S3 エクスポートの署名付き GET URL を公開する stdio サーバー。
+`vorelis-mcp` は録音一覧・詳細、文字起こし、文字起こしの全文検索（`search_transcripts { guildId, query, limit? }`。許可リスト外の Guild は `forbidden`）、議事録、S3 エクスポートの署名付き GET URL を公開する stdio サーバー。
 事前に既存アプリで MariaDB スキーマを初期化し、MCP 用の SELECT 権限を持つ DB アカウントと
 エクスポートの GetObject 権限を持つ S3 資格情報を用意する。
 

@@ -7,6 +7,7 @@ import net.kigawa.vorelis.persistence.RecordingExport
 import net.kigawa.vorelis.persistence.RecordingParticipant
 import net.kigawa.vorelis.persistence.RecordingSession
 import net.kigawa.vorelis.persistence.RecordingTrack
+import net.kigawa.vorelis.persistence.SearchHit
 import net.kigawa.vorelis.persistence.Summary
 import net.kigawa.vorelis.persistence.Transcript
 import java.util.UUID
@@ -25,6 +26,7 @@ internal interface RecordingCatalog {
     fun transcript(id: UUID): Transcript?
     fun summary(id: UUID): Summary?
     fun export(id: UUID, exportId: UUID): RecordingExport?
+    fun search(guildIds: Set<UUID>, query: String, limit: Int): List<SearchHit>
 }
 
 internal class MariaDbRecordingCatalog(private val db: MariaDbPersistence) : RecordingCatalog {
@@ -41,4 +43,5 @@ internal class MariaDbRecordingCatalog(private val db: MariaDbPersistence) : Rec
     override fun transcript(id: UUID) = db.transcripts.findBySession(id)
     override fun summary(id: UUID) = db.summaries.findBySession(id)
     override fun export(id: UUID, exportId: UUID) = db.exports.findBySession(id, exportId)
+    override fun search(guildIds: Set<UUID>, query: String, limit: Int) = db.search.search(guildIds, query, limit, 0).hits
 }

@@ -16,6 +16,11 @@ export function formatDuration(start: string | null, end: string | null) {
   return hours ? `${hours}:${minutesAndSeconds}` : minutesAndSeconds
 }
 
+export function formatClock(millis: number) {
+  const total = Math.max(0, Math.floor(millis / 1000))
+  return `${String(Math.floor(total / 60)).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`
+}
+
 export function formatNumber(value: number) {
   return number.format(value)
 }

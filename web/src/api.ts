@@ -61,6 +61,21 @@ export interface MeetingSummary {
   createdAt: string
 }
 
+export interface SearchResult {
+  recordingId: string
+  transcriptId: string
+  segmentId: string
+  startMillis: number
+  endMillis: number
+  text: string
+  userId: string | null
+}
+
+export interface SearchResponse {
+  query: string
+  results: SearchResult[]
+}
+
 export class ApiError extends Error {
   constructor(readonly status: number, readonly code: string, message: string) {
     super(message)
@@ -93,6 +108,10 @@ export const api = {
   recordings: (guildId: string, limit: number, offset: number, signal: AbortSignal) => {
     const query = new URLSearchParams({ guildId, limit: String(limit), offset: String(offset) })
     return get<RecordingSummary[]>(`/recordings?${query}`, signal)
+  },
+  search: (guildId: string, q: string, limit: number, offset: number, signal: AbortSignal) => {
+    const query = new URLSearchParams({ guildId, q, limit: String(limit), offset: String(offset) })
+    return get<SearchResponse>(`/search?${query}`, signal)
   },
   recording: (id: string, signal: AbortSignal) =>
     get<RecordingDetail>(`/recordings/${encodeURIComponent(id)}`, signal),

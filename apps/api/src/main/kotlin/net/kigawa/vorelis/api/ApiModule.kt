@@ -41,6 +41,7 @@ import net.kigawa.vorelis.auth.SessionTokens
 import net.kigawa.vorelis.metrics.isAuthorizedMetricsRequest
 import net.kigawa.vorelis.persistence.RecordingSession
 import net.kigawa.vorelis.persistence.RecordingStatus
+import net.kigawa.vorelis.persistence.SearchRepository
 import net.kigawa.vorelis.storage.api.ExportKey
 import java.time.Duration
 import java.util.UUID
@@ -157,6 +158,18 @@ internal fun Application.apiModule(
                     recordings.map { RecordingSummary(it, counts[it.id] ?: 0) }
                 }
                 call.respond(summaries)
+            }
+            authenticatedGet("/search", tokens, cookies, audit) { session ->
+                val query = call.request.queryParameters
+                val guildId = parseUuid(query["guildId"])
+                requireGuild(session, guildId)
+                val term = query["q"]?.trim()
+                    ?.takeIf { it.codePointCount(0, it.length) in SearchRepository.MIN_QUERY_LENGTH..SearchRepository.MAX_QUERY_LENGTH }
+                    ?: throw badRequest()
+                val limit = query["limit"]?.let { it.toIntOrNull()?.takeIf { n -> n in 1..100 } ?: throw badRequest() } ?: 50
+                val offset = query["offset"]?.let { it.toIntOrNull()?.takeIf { n -> n >= 0 } ?: throw badRequest() } ?: 0
+                val hits = withContext(Dispatchers.IO) { reads.search(setOf(guildId), term, limit, offset).hits }
+                call.respond(SearchResponse(term, hits.map(::SearchResultResponse)))
             }
             authenticatedGet("/recordings/{id}", tokens, cookies, audit) { session ->
                 val id = parseUuid(call.parameters["id"])

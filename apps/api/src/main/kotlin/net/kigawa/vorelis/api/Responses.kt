@@ -140,3 +140,22 @@ internal data class TranscriptSegmentResponse(val startMillis: Long, val endMill
 internal data class SummaryResponse(val model: String?, val markdown: String, val createdAt: String) {
     constructor(summary: Summary) : this(summary.model, summary.markdown, summary.createdAt.toString())
 }
+
+@Serializable
+internal data class SearchResultResponse(
+    val recordingId: String,
+    val transcriptId: String,
+    val segmentId: String,
+    val startMillis: Long,
+    val endMillis: Long,
+    val text: String,
+    val userId: String?,
+) {
+    constructor(hit: net.kigawa.vorelis.persistence.SearchHit) : this(
+        hit.recordingId.toString(), hit.transcriptId.toString(), hit.segmentId.toString(),
+        hit.startMillis, hit.endMillis, hit.text, hit.userId?.toString(),
+    )
+}
+
+@Serializable
+internal data class SearchResponse(val query: String, val results: List<SearchResultResponse>)

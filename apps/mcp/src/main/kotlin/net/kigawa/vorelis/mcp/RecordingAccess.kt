@@ -6,6 +6,7 @@ import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import net.kigawa.vorelis.persistence.RecordingSession
+import net.kigawa.vorelis.persistence.SearchRepository
 import net.kigawa.vorelis.storage.api.ExportKey
 import java.time.Duration
 import java.util.UUID
@@ -53,6 +54,30 @@ internal class RecordingAccess(
                 put("participantCount", counts[session.id] ?: 0L)
             }
         })
+    }
+
+    fun search(guildId: ULong, query: String, limit: Int): JsonObject {
+        if (guildId !in allowlist) throw RequestFailure("forbidden", "Guild is not allowed")
+        val term = query.trim()
+        if (term.codePointCount(0, term.length) !in SearchRepository.MIN_QUERY_LENGTH..SearchRepository.MAX_QUERY_LENGTH) {
+            invalidArgument("query must be ${SearchRepository.MIN_QUERY_LENGTH}..${SearchRepository.MAX_QUERY_LENGTH} characters")
+        }
+        val guild = catalog.guilds(setOf(guildId)).singleOrNull()
+        val hits = if (guild == null) emptyList() else catalog.search(setOf(guild.id), term, limit)
+        return buildJsonObject {
+            put("query", term)
+            put("results", JsonArray(hits.map { hit ->
+                buildJsonObject {
+                    put("recordingId", hit.recordingId.toString())
+                    put("transcriptId", hit.transcriptId.toString())
+                    put("segmentId", hit.segmentId.toString())
+                    put("startMillis", hit.startMillis)
+                    put("endMillis", hit.endMillis)
+                    put("text", hit.text)
+                    put("userId", hit.userId?.toString())
+                }
+            }))
+        }
     }
 
     fun detail(id: UUID, guildId: ULong? = null, onGuild: (ULong) -> Unit = {}): JsonObject {

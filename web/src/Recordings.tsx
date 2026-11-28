@@ -2,6 +2,7 @@ import { Link, useLoaderData, useNavigation, useSearchParams } from "react-route
 import type { LoaderFunctionArgs } from "react-router"
 import { api } from "./api"
 import { formatDuration, formatNumber, formatTime } from "./format"
+import { SearchBox } from "./Search"
 
 const pageSize = 20
 
@@ -55,6 +56,7 @@ export function Recordings() {
           </label>
         )}
       </header>
+      {guildId && <SearchBox guildId={guildId} />}
       <section className="panel" aria-label="録音一覧" aria-busy={state === "loading"}>
         {guildId && page.length ? (
           <div className="table-scroll">

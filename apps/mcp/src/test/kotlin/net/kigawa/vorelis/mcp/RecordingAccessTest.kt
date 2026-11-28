@@ -55,6 +55,28 @@ class RecordingAccessTest {
     }
 
     @Test
+    fun `search requires an allowed guild and a valid query and returns JSON text`() = runBlocking {
+        assertEquals("forbidden", call("search_transcripts", """{"guildId":"102","query":"x"}""").errorCode())
+        assertTrue(catalog.searchCalls.isEmpty())
+        for (args in listOf(
+            """{"guildId":"101"}""", """{"guildId":"101","query":""}""", """{"guildId":"101","query":"  "}""",
+            "{\"guildId\":\"101\",\"query\":\"${"a".repeat(101)}\"}", """{"guildId":"101","query":5}""",
+            """{"guildId":"101","query":"x","limit":0}""", """{"guildId":"101","query":"x","limit":101}""",
+            """{"guildId":101,"query":"x"}""",
+        )) {
+            assertEquals("invalid_argument", call("search_transcripts", args).errorCode(), args)
+        }
+        assertTrue(catalog.searchCalls.isEmpty())
+        val result = call("search_transcripts", """{"guildId":"101","query":" fixture "}""")
+        assertFalse(result.isError == true)
+        val body = Json.parseToJsonElement((result.content.single() as TextContent).text).jsonObject
+        assertEquals("fixture", body["query"]!!.jsonPrimitive.content)
+        assertEquals(catalog.session.id.toString(), (body["results"] as kotlinx.serialization.json.JsonArray).single().jsonObject["recordingId"]!!.jsonPrimitive.content)
+        assertEquals(setOf(catalog.guild.id), catalog.searchCalls.single().guildIds)
+        assertEquals(50, catalog.searchCalls.single().limit)
+    }
+
+    @Test
     fun `download defaults to 300 seconds and accepts only 1 through 3600`() = runBlocking {
         for ((expiry, expected) in listOf(null to 300L, "1" to 1L, "3600" to 3600L)) {
             val result = download(expiry)

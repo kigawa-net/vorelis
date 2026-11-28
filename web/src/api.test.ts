@@ -62,3 +62,15 @@ it("exposes HTTP status and the API error body", async () => {
   })
   expect(discordLoginUrl("/recordings")).toBe("/api/v1/auth/discord/login?redirect=%2Frecordings")
 })
+
+it("sends the search query URL-encoded with the guild, paging and abort signal", async () => {
+  const fetchMock = vi.fn().mockResolvedValue(Response.json({ query: "a&b c+(d)", results: [] }))
+  vi.stubGlobal("fetch", fetchMock)
+  const signal = new AbortController().signal
+
+  await expect(api.search("guild id", "a&b c+(d)", 50, 0, signal)).resolves.toEqual({ query: "a&b c+(d)", results: [] })
+  expect(fetchMock).toHaveBeenCalledWith(
+    "/api/v1/search?guildId=guild+id&q=a%26b+c%2B%28d%29&limit=50&offset=0",
+    { credentials: "include", signal },
+  )
+})

@@ -7,6 +7,7 @@ import { ApiError, discordLoginUrl } from "./api"
 import { AuditLogs, loadAuditLogs } from "./AuditLogs"
 import { loadRecordings, Recordings } from "./Recordings"
 import { loadRecording, RecordingDetailPage } from "./RecordingDetail"
+import { loadSearch, SearchPage } from "./Search"
 import { loginPath, visit } from "./navigation"
 
 const planned = ["Live sessions", "Channels", "Transcripts", "Settings"]
@@ -65,7 +66,12 @@ function LoadError() {
   const { pathname } = useLocation()
   return (
     <section>
-      <h1>{pathname === "/recordings" ? "Recordings" : pathname === "/audit-logs" ? "Audit Logs" : "録音詳細"}</h1>
+      <h1>
+        {pathname === "/recordings" ? "Recordings"
+          : pathname === "/audit-logs" ? "Audit Logs"
+            : pathname === "/search" ? "検索"
+              : "録音詳細"}
+      </h1>
       <p className="panel message error" role="alert" aria-live="assertive">
         {error instanceof ApiError && error.status === 404
           ? "録音または関連するデータが見つかりません。"
@@ -110,6 +116,13 @@ export const routes: RouteObject[] = [
         path: "recordings/:id",
         element: <RecordingDetailPage />,
         loader: requireSession(loadRecording),
+        errorElement: <LoadError />,
+        hydrateFallbackElement: <Loading />,
+      },
+      {
+        path: "search",
+        element: <SearchPage />,
+        loader: requireSession(loadSearch),
         errorElement: <LoadError />,
         hydrateFallbackElement: <Loading />,
       },

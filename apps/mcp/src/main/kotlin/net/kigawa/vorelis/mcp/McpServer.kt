@@ -42,6 +42,8 @@ import org.slf4j.LoggerFactory
 import java.io.OutputStream
 
 private const val LIST_RECORDINGS = "list_recordings"
+private const val SEARCH_TRANSCRIPTS = "search_transcripts"
+private const val SEARCH_DEFAULT_LIMIT = 50L
 private const val GET_RECORDING = "get_recording"
 private const val GET_TRANSCRIPT = "get_transcript"
 private const val GET_SUMMARY = "get_summary"
@@ -68,6 +70,27 @@ private val tools = listOf(
                 put("offset", integerSchema(0, Long.MAX_VALUE, 0))
             },
             required = listOf("guildId"),
+        ),
+        annotations = ToolAnnotations(readOnlyHint = true),
+    ),
+    Tool(
+        name = SEARCH_TRANSCRIPTS,
+        description = "Search transcript segments in an allowed Discord guild by substring (no index; 1..100 characters).",
+        inputSchema = ToolSchema(
+            properties = buildJsonObject {
+                put("guildId", buildJsonObject {
+                    put("type", "string")
+                    put("pattern", "^[0-9]+$")
+                    put("description", "Discord Guild ID")
+                })
+                put("query", buildJsonObject {
+                    put("type", "string")
+                    put("minLength", 1)
+                    put("maxLength", 100)
+                })
+                put("limit", integerSchema(1, 100, SEARCH_DEFAULT_LIMIT))
+            },
+            required = listOf("guildId", "query"),
         ),
         annotations = ToolAnnotations(readOnlyHint = true),
     ),
@@ -167,6 +190,13 @@ internal suspend fun callTool(access: RecordingAccess, name: String, args: JsonO
                 val limit = args.integer("limit", DEFAULT_LIMIT.toLong(), 1..DEFAULT_LIMIT.toLong())
                 val offset = args.integer("offset", 0, 0..Long.MAX_VALUE)
                 access.list(guildId, limit.toInt(), offset)
+            }
+            SEARCH_TRANSCRIPTS -> {
+                val guildId = parseDiscordId(args.requiredString("guildId")) ?: invalidArgument("Invalid guildId")
+                recordGuild(guildId)
+                val query = args.requiredString("query")
+                val limit = args.integer("limit", SEARCH_DEFAULT_LIMIT, 1..100L)
+                access.search(guildId, query, limit.toInt())
             }
             GET_RECORDING, GET_TRANSCRIPT, GET_SUMMARY, CREATE_DOWNLOAD_URL -> {
                 val id = parseRecordingId(args.requiredString("recordingId")) ?: invalidArgument("Invalid recordingId")

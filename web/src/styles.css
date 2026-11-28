@@ -147,3 +147,10 @@ audio { display: block; max-width: 100%; margin-top: .75rem; }
 .audit-details dl > div { display: flex; flex-wrap: wrap; gap: .5rem; }
 .audit-details dt { color: var(--muted); }
 .audit-details dd { margin: 0; overflow-wrap: anywhere; }
+
+.search-box { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; margin-bottom: 1rem; max-width: 100%; }
+.search-box label { display: flex; align-items: center; gap: .5rem; font-weight: 650; min-width: 0; }
+.search-box input { font: inherit; color: inherit; background: var(--panel); border: 1px solid #aab8c5; border-radius: .45rem; min-height: 2.6rem; min-width: min(60vw, 22rem); padding: .4rem .8rem; }
+.search-error { flex-basis: 100%; color: #9b1c1c; font-weight: 650; }
+.search-excerpt { min-width: 16rem; }
+mark { background: #fde68a; color: inherit; border-radius: .2rem; padding: 0 .1rem; }
