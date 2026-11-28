@@ -40,7 +40,7 @@ class DiscordHttpOAuthClientTest {
                 "/api/users/@me", "/api/users/@me/guilds" -> {
                     assertEquals(HttpMethod.Get, request.method)
                     assertEquals("Bearer discord-token", request.headers[HttpHeaders.Authorization])
-                    if (path.endsWith("/guilds")) """[{"id":"43","name":"Guild"}]"""
+                    if (path.endsWith("/guilds")) """[{"id":"43","name":"Guild","permissions":"32"}]"""
                     else """{"id":"42","username":"User"}"""
                 }
                 else -> error("Unexpected path")
@@ -51,7 +51,7 @@ class DiscordHttpOAuthClientTest {
             val oauth = DiscordHttpOAuthClient(http, "client", "secret")
             val token = oauth.exchange("test+code", callback, "verifier")
             assertEquals(DiscordUser("42"), oauth.currentUser(token.accessToken))
-            assertEquals(listOf(DiscordGuild("43")), oauth.userGuilds(token.accessToken))
+            assertEquals(listOf(DiscordGuild("43", "32")), oauth.userGuilds(token.accessToken))
         }
         assertEquals(listOf("/api/oauth2/token", "/api/users/@me", "/api/users/@me/guilds"), paths)
     }

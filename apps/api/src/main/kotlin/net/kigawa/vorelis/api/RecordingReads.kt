@@ -27,6 +27,9 @@ internal interface RecordingReads {
     fun transcript(sessionId: UUID): Transcript?
     fun summary(sessionId: UUID): Summary?
     fun export(sessionId: UUID, exportId: UUID): RecordingExport?
+    fun auditLogs(
+        guildId: UUID, limit: Int, offset: Long, action: String?, actionPrefix: Boolean, from: java.time.Instant?, to: java.time.Instant?,
+    ): List<net.kigawa.vorelis.persistence.AuditLog>
 }
 
 internal class MariaDbRecordingReads(private val db: MariaDbPersistence) : RecordingReads {
@@ -45,4 +48,7 @@ internal class MariaDbRecordingReads(private val db: MariaDbPersistence) : Recor
     override fun transcript(sessionId: UUID) = db.transcripts.findBySession(sessionId)
     override fun summary(sessionId: UUID) = db.summaries.findBySession(sessionId)
     override fun export(sessionId: UUID, exportId: UUID) = db.exports.findBySession(sessionId, exportId)
+    override fun auditLogs(
+        guildId: UUID, limit: Int, offset: Long, action: String?, actionPrefix: Boolean, from: java.time.Instant?, to: java.time.Instant?,
+    ) = db.auditLogs.search(guildId, limit, offset, action, actionPrefix, from, to)
 }

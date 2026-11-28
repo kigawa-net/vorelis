@@ -45,22 +45,23 @@ internal fun Route.discordAuthRoutes(
         val redirect = authorization.verify(state, verifier) ?: throw badRequest()
         cookies.writeVerifier(call, "", 0)
         val code = call.request.queryParameters["code"]?.takeIf(String::isNotBlank) ?: throw badRequest()
-        val (userId, discordGuildIds) = try {
+        val (userId, discordGuilds) = try {
             val accessToken = oauth.exchange(code, web.callbackUri, verifier).accessToken
             val user = oauth.currentUser(accessToken)
             val guilds = oauth.userGuilds(accessToken)
             check(user.id.toULongOrNull() != null)
-            user.id to guilds.map { it.id.toULong() }.toSet()
+            user.id to guilds.associate { it.id.toULong() to it.canManage }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
             throw ApiFailure(HttpStatusCode.BadGateway, "discord_oauth_failed", "Discord authorization failed")
         }
         val guildIds = withContext(Dispatchers.IO) {
-            reads.guildsByDiscordIds(discordGuildIds).map { it.id.toString() }.toSet()
+            reads.guildsByDiscordIds(discordGuilds.keys).associate { it.id.toString() to (discordGuilds[it.discordId] == true) }
         }
+        val manageIds = guildIds.filterValues { it }.keys
         audit.record(null, userId.toULongOrNull(), AuditActions.LOGIN, buildJsonObject { put("guildCount", guildIds.size) })
-        cookies.writeSession(call, tokens.issue(userId, guildIds), tokens.lifetime.seconds.toInt())
+        cookies.writeSession(call, tokens.issue(userId, guildIds.keys, manageIds), tokens.lifetime.seconds.toInt())
         call.respondRedirect(web.origin + redirect)
     }
     post("/auth/logout") {

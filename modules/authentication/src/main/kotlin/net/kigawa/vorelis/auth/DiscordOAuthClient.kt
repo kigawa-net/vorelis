@@ -26,7 +26,13 @@ class DiscordTokens(@SerialName("access_token") val accessToken: String)
 data class DiscordUser(val id: String)
 
 @Serializable
-data class DiscordGuild(val id: String)
+data class DiscordGuild(val id: String, val permissions: String = "0") {
+    /** True when the user holds ADMINISTRATOR or MANAGE_GUILD in this guild (Discord sends the bitfield as a string). */
+    val canManage: Boolean
+        get() = (permissions.toULongOrNull() ?: 0uL) and MANAGE_MASK != 0uL
+}
+
+private const val MANAGE_MASK = 0x28uL // ADMINISTRATOR (0x8) | MANAGE_GUILD (0x20)
 
 class DiscordHttpOAuthClient(
     private val http: HttpClient,

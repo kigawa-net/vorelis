@@ -6,6 +6,22 @@ export interface Guild {
   name: string
 }
 
+export interface AuditLogEntry {
+  id: string
+  action: string
+  actorUserId: string | null
+  details: Record<string, unknown>
+  createdAt: string
+}
+
+export interface AuditLogQuery {
+  limit: number
+  offset: number
+  action?: string
+  from?: string
+  to?: string
+}
+
 export interface RecordingSummary {
   id: string
   channelId: string
@@ -64,7 +80,14 @@ async function get<T>(path: string, signal: AbortSignal): Promise<T> {
 }
 
 export const api = {
-  me: (signal: AbortSignal) => get<{ userId: string; guilds: Guild[] }>("/me", signal),
+  me: (signal: AbortSignal) => get<{ userId: string; guilds: Guild[]; manageGuildIds?: string[] }>("/me", signal),
+  auditLogs: (guildId: string, { limit, offset, action, from, to }: AuditLogQuery, signal: AbortSignal) => {
+    const query = new URLSearchParams({ limit: String(limit), offset: String(offset) })
+    if (action) query.set("action", action)
+    if (from) query.set("from", from)
+    if (to) query.set("to", to)
+    return get<AuditLogEntry[]>(`/guilds/${encodeURIComponent(guildId)}/audit-logs?${query}`, signal)
+  },
   channels: (guildId: string, signal: AbortSignal) =>
     get<RecordingDetail["channel"][]>(`/guilds/${encodeURIComponent(guildId)}/channels`, signal),
   recordings: (guildId: string, limit: number, offset: number, signal: AbortSignal) => {

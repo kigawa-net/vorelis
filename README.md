@@ -317,7 +317,7 @@ curl -i http://localhost:8080/healthz
 
 `/healthz` と `/metrics` 以外はレート制限の対象で、超過すると `429` と `Retry-After`（秒）、
 `{"error":{"code":"rate_limited",...}}` を返す。カウンターはプロセス内のみ（単一インスタンス前提）。
-ログイン成功・ダウンロード URL 発行・権限外アクセスは `audit_logs` に記録される（閲覧 UI/API は未実装）。
+ログイン成功・ダウンロード URL 発行・権限外アクセスは `audit_logs` に記録される。サーバー管理権限のあるユーザーは `GET /api/v1/guilds/{guildId}/audit-logs` と Web の `/audit-logs` 画面で閲覧できる（[ADR 0021](docs/adr/0021-audit-log-view.md)）。
 詳細は [ADR 0016](docs/adr/0016-rate-limit-and-audit.md)。
 
 `GET /api/v1/auth/discord/login?redirect=/` で Discord ログインを開始する。
@@ -329,11 +329,12 @@ Cookie、または同じセッショントークンを入れた `Authorization: 
 | --- | --- |
 | `/healthz` | プロセスの稼働状況（認証不要） |
 | `/metrics` | Prometheus 形式のメトリクス。`VORELIS_METRICS_TOKEN` が未設定なら 404。設定時は `Authorization: Bearer <token>` または `X-Metrics-Token` が必要（不一致は 401） |
-| `/api/v1/me` | Discord の `userId`、登録済み所属 Guild の `guilds`（内部 UUID、Discord ID、名前）、従来の `guildIds`（内部 UUID） |
+| `/api/v1/me` | Discord の `userId`、サーバー管理権限のある Guild の `manageGuildIds`、登録済み所属 Guild の `guilds`（内部 UUID、Discord ID、名前）、従来の `guildIds`（内部 UUID） |
 | `/api/v1/recordings?guildId=...&limit=...&offset=...` | 録音一覧。limit は 1–100（既定 100）、offset は 0 以上（既定 0） |
 | `/api/v1/recordings/{id}` | 録音メタデータ、参加者、トラック、セグメント数、エクスポート |
 | `/api/v1/recordings/{id}/exports/{exportId}/download` | 5 分間有効な署名付き URL（JSON の `url`）。`?disposition=attachment` で添付ファイルとして取得 |
 | `/api/v1/guilds/{guildId}/channels` | DB に登録されている Guild のチャンネル |
+| `/api/v1/guilds/{guildId}/audit-logs?limit=&offset=&action=&from=&to=` | 監査ログ（新しい順）。**サーバー管理権限（MANAGE_GUILD / ADMINISTRATOR）が必要**で、無ければ `403`。`limit` は 1–200（既定 50）、`offset` は 0 以上。`action` は完全一致、末尾が `.` なら前方一致（例 `consent.`）。`from`（含む）/`to`（含まない）は ISO-8601。項目は `id` / `action` / `actorUserId` / `details` / `createdAt` |
 
 録音の削除は `DELETE /api/v1/recordings/{id}` で要求する。完了を待たず `202` と `{"status":"accepted"}` を返し、
 実際の削除（S3 の音声、文字起こし・議事録を含む DB の行）は worker が非同期に行う。終了していない録音は `409` を返す。

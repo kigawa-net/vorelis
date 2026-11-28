@@ -143,7 +143,7 @@ internal fun Application.apiModule(
                 val guilds = withContext(Dispatchers.IO) {
                     reads.guildsByIds(session.guildIds.mapTo(mutableSetOf(), UUID::fromString))
                 }
-                call.respond(MeResponse(session.userId, session.guildIds, guilds.map(::GuildResponse)))
+                call.respond(MeResponse(session.userId, session.guildIds, guilds.map(::GuildResponse), session.manageGuildIds))
             }
             authenticatedGet("/recordings", tokens, cookies, audit) { session ->
                 val query = call.request.queryParameters
@@ -231,6 +231,23 @@ internal fun Application.apiModule(
                 })
                 call.respond(DownloadResponse(url, downloadLifetime.seconds))
             }
+            authenticatedGet("/guilds/{guildId}/audit-logs", tokens, cookies, audit) { session ->
+                val guildId = parseUuid(call.parameters["guildId"])
+                requireManage(session, guildId)
+                val query = call.request.queryParameters
+                val limit = query["limit"]?.let { it.toIntOrNull()?.takeIf { n -> n in 1..200 } ?: throw badRequest() } ?: 50
+                val offset = query["offset"]?.let { it.toLongOrNull()?.takeIf { n -> n >= 0 } ?: throw badRequest() } ?: 0L
+                val action = query["action"]?.takeIf { it.isNotEmpty() }
+                if (action != null && !auditActionPattern.matches(action)) throw badRequest()
+                val from = query["from"]?.takeIf { it.isNotEmpty() }?.let(::parseInstant)
+                val to = query["to"]?.takeIf { it.isNotEmpty() }?.let(::parseInstant)
+                if (from != null && to != null && from >= to) throw badRequest()
+                val logs = withContext(Dispatchers.IO) {
+                    // A trailing "." selects a prefix such as "consent."; anything else is an exact match.
+                    reads.auditLogs(guildId, limit, offset, action, action?.endsWith('.') == true, from, to)
+                }
+                call.respond(logs.map(::AuditLogResponse))
+            }
             authenticatedGet("/guilds/{guildId}/channels", tokens, cookies, audit) { session ->
                 val guildId = parseUuid(call.parameters["guildId"])
                 requireGuild(session, guildId)
@@ -292,6 +309,26 @@ private suspend fun RoutingContext.authenticated(
 private fun requireGuild(session: SessionClaims, guildId: UUID) {
     if (guildId.toString() !in session.guildIds) {
         throw ApiFailure(HttpStatusCode.Forbidden, "forbidden", "Access denied", Denial("guild_not_member"))
+    }
+}
+
+/** Guild membership plus Discord MANAGE_GUILD/ADMINISTRATOR as captured in the session at login. */
+internal fun requireManage(session: SessionClaims, guildId: UUID) {
+    requireGuild(session, guildId)
+    if (guildId.toString() !in session.manageGuildIds) {
+        throw ApiFailure(HttpStatusCode.Forbidden, "forbidden", "Access denied", Denial("guild_not_manage", guildId))
+    }
+}
+
+private val auditActionPattern = Regex("[a-z0-9_.]{1,64}")
+
+private fun parseInstant(value: String): java.time.Instant = try {
+    java.time.Instant.parse(value)
+} catch (_: java.time.format.DateTimeParseException) {
+    try {
+        java.time.OffsetDateTime.parse(value).toInstant()
+    } catch (_: java.time.format.DateTimeParseException) {
+        throw badRequest()
     }
 }
 

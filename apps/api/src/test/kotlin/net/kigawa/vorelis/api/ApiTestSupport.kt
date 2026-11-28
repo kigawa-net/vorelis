@@ -30,7 +30,7 @@ internal class FakeDiscordOAuth : DiscordOAuthClient {
 
     override suspend fun userGuilds(accessToken: String): List<DiscordGuild> {
         require(accessToken == "fake-discord-token")
-        return listOf(DiscordGuild("101"), DiscordGuild("999"))
+        return listOf(DiscordGuild("101", "32"), DiscordGuild("999", "0"))
     }
 }
 

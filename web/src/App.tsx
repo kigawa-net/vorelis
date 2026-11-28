@@ -4,6 +4,7 @@ import {
 } from "react-router"
 import type { LoaderFunctionArgs, RouteObject } from "react-router"
 import { ApiError, discordLoginUrl } from "./api"
+import { AuditLogs, loadAuditLogs } from "./AuditLogs"
 import { loadRecordings, Recordings } from "./Recordings"
 import { loadRecording, RecordingDetailPage } from "./RecordingDetail"
 import { loginPath, visit } from "./navigation"
@@ -19,6 +20,7 @@ function Shell() {
         <nav aria-label="メインメニュー">
           <ul className="nav-list">
             <li><NavLink to="/recordings">Recordings</NavLink></li>
+            <li><NavLink to="/audit-logs">Audit Logs</NavLink></li>
             {planned.map((item) => (
               <li key={item} className="planned"><span>{item}</span><small>準備中</small></li>
             ))}
@@ -63,7 +65,7 @@ function LoadError() {
   const { pathname } = useLocation()
   return (
     <section>
-      <h1>{pathname === "/recordings" ? "Recordings" : "録音詳細"}</h1>
+      <h1>{pathname === "/recordings" ? "Recordings" : pathname === "/audit-logs" ? "Audit Logs" : "録音詳細"}</h1>
       <p className="panel message error" role="alert" aria-live="assertive">
         {error instanceof ApiError && error.status === 404
           ? "録音または関連するデータが見つかりません。"
@@ -108,6 +110,13 @@ export const routes: RouteObject[] = [
         path: "recordings/:id",
         element: <RecordingDetailPage />,
         loader: requireSession(loadRecording),
+        errorElement: <LoadError />,
+        hydrateFallbackElement: <Loading />,
+      },
+      {
+        path: "audit-logs",
+        element: <AuditLogs />,
+        loader: requireSession(loadAuditLogs),
         errorElement: <LoadError />,
         hydrateFallbackElement: <Loading />,
       },

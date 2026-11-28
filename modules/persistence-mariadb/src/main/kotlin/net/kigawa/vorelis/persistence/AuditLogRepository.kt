@@ -6,7 +6,12 @@ import org.jetbrains.exposed.v1.core.CustomFunction
 import org.jetbrains.exposed.v1.core.ResultRow
 import org.jetbrains.exposed.v1.core.SortOrder
 import org.jetbrains.exposed.v1.core.VarCharColumnType
+import org.jetbrains.exposed.v1.core.Op
+import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
+import org.jetbrains.exposed.v1.core.greaterEq
+import org.jetbrains.exposed.v1.core.intLiteral
+import org.jetbrains.exposed.v1.core.less
 import org.jetbrains.exposed.v1.core.stringLiteral
 import org.jetbrains.exposed.v1.jdbc.Database
 import org.jetbrains.exposed.v1.jdbc.insert
@@ -50,6 +55,34 @@ class AuditLogRepository internal constructor(private val database: Database) {
     fun listBySession(sessionId: UUID, limit: Int = 100, offset: Long = 0): List<AuditLog> = transaction(database) {
         val recordingId = CustomFunction("JSON_VALUE", VarCharColumnType(64), AuditLogs.details, stringLiteral("$.recordingId"))
         AuditLogs.selectAll().where { recordingId eq sessionId.toString() }
+            .orderBy(AuditLogs.createdAt to SortOrder.DESC, AuditLogs.id to SortOrder.DESC)
+            .limit(limit).offset(offset).map { it.toAuditLog() }
+    }
+
+    /**
+     * Entries of one guild, newest first. [action] is an exact match, or a prefix match when [actionPrefix] is true.
+     * [from] is inclusive and [to] exclusive. Paging is done in SQL.
+     */
+    fun search(
+        guildId: UUID,
+        limit: Int,
+        offset: Long,
+        action: String? = null,
+        actionPrefix: Boolean = false,
+        from: Instant? = null,
+        to: Instant? = null,
+    ): List<AuditLog> = transaction(database) {
+        var condition: Op<Boolean> = AuditLogs.guildId eq guildId
+        if (action != null) {
+            condition = condition and if (actionPrefix) {
+                CustomFunction("LEFT", VarCharColumnType(MAX_ACTION_CHARS), AuditLogs.action, intLiteral(action.length)) eq action
+            } else {
+                AuditLogs.action eq action
+            }
+        }
+        if (from != null) condition = condition and (AuditLogs.createdAt greaterEq from.toUtcDateTime())
+        if (to != null) condition = condition and (AuditLogs.createdAt less to.toUtcDateTime())
+        AuditLogs.selectAll().where { condition }
             .orderBy(AuditLogs.createdAt to SortOrder.DESC, AuditLogs.id to SortOrder.DESC)
             .limit(limit).offset(offset).map { it.toAuditLog() }
     }

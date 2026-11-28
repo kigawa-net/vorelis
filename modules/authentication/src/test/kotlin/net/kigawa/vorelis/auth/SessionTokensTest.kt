@@ -17,6 +17,26 @@ class SessionTokensTest {
     private val tokens = SessionTokens(secret, Clock.fixed(now, ZoneOffset.UTC))
 
     @Test
+    fun `manage guilds are limited to member guilds and capped`() {
+        val members = (1..80).map { "g%03d".format(it) }.toSet()
+        val claims = checkNotNull(tokens.verify(tokens.issue("42", members, members + "outsider")))
+        assertEquals(SessionTokens.MAX_MANAGE_GUILDS, claims.manageGuildIds.size)
+        assertTrue(claims.manageGuildIds.all { it in members })
+        assertEquals(emptySet<String>(), checkNotNull(tokens.verify(tokens.issue("42", members))).manageGuildIds)
+    }
+
+    @Test
+    fun `discord guild manage permission is derived from the bitfield`() {
+        assertTrue(DiscordGuild("1", "32").canManage)
+        assertTrue(DiscordGuild("1", "8").canManage)
+        assertTrue(DiscordGuild("1", "1099511627775").canManage)
+        assertEquals(false, DiscordGuild("1", "2147483648").canManage) // 0x80000000 only
+        assertEquals(false, DiscordGuild("1", "0").canManage)
+        assertEquals(false, DiscordGuild("1", "garbage").canManage)
+        assertEquals(false, DiscordGuild("1").canManage)
+    }
+
+    @Test
     fun `signed session round trips and has a fresh nonce`() {
         val guilds = setOf("guild-a", "guild-b")
         val first = checkNotNull(tokens.verify(tokens.issue("42", guilds)))

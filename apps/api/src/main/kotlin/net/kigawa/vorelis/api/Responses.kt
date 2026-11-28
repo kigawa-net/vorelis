@@ -22,7 +22,25 @@ internal data class ErrorResponse(val error: ErrorDetails)
 internal data class ErrorDetails(val code: String, val message: String)
 
 @Serializable
-internal data class MeResponse(val userId: String, val guildIds: Set<String>, val guilds: List<GuildResponse>)
+internal data class MeResponse(
+    val userId: String,
+    val guildIds: Set<String>,
+    val guilds: List<GuildResponse>,
+    val manageGuildIds: Set<String> = emptySet(),
+)
+
+@Serializable
+internal data class AuditLogResponse(
+    val id: String,
+    val action: String,
+    val actorUserId: String?,
+    val details: kotlinx.serialization.json.JsonObject,
+    val createdAt: String,
+) {
+    constructor(log: net.kigawa.vorelis.persistence.AuditLog) : this(
+        log.id.toString(), log.action, log.actorUserId?.toString(), log.details, log.createdAt.toString(),
+    )
+}
 
 @Serializable
 internal data class GuildResponse(val id: String, val discordId: String, val name: String) {

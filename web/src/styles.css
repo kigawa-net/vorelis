@@ -137,3 +137,13 @@ audio { display: block; max-width: 100%; margin-top: .75rem; }
   .nav-list a, .planned { padding: .4rem .55rem; }
   .detail-grid { grid-template-columns: minmax(0, 1fr); }
 }
+
+.audit-filters { display: flex; flex-wrap: wrap; align-items: end; gap: .75rem 1rem; padding: 1rem 1.05rem; margin-bottom: 1rem; }
+.audit-filters label { display: grid; gap: .25rem; font-size: .88rem; color: var(--muted); }
+.audit-filters input { font: inherit; color: inherit; background: var(--panel); border: 1px solid #aab8c5; border-radius: .45rem; min-height: 2.6rem; padding: .4rem .8rem; }
+.audit-filters .error { flex-basis: 100%; margin: 0; }
+.audit-details summary { cursor: pointer; overflow-wrap: anywhere; }
+.audit-details dl { margin: .5rem 0 0; display: grid; gap: .25rem; }
+.audit-details dl > div { display: flex; flex-wrap: wrap; gap: .5rem; }
+.audit-details dt { color: var(--muted); }
+.audit-details dd { margin: 0; overflow-wrap: anywhere; }

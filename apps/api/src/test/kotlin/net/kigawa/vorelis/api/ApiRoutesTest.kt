@@ -31,12 +31,12 @@ class ApiRoutesTest {
     private val oauth = FakeDiscordOAuth()
     private val tokens = SessionTokens(testSecret())
     private val authorization = DiscordAuthorization(testSecret(), "client", testWeb.callbackUri)
-    private val session = tokens.issue("42", setOf(reads.guildA.id.toString()))
+    private val session = tokens.issue("42", setOf(reads.guildA.id.toString()), setOf(reads.guildA.id.toString()))
     private val cookieName = "__Host-vorelis_session"
     private val sessionCookie = "$cookieName=$session"
     private val verifierName = "__Host-vorelis_oauth_verifier"
     private val signedUrl = "https://s3.example.test/signed"
-    private val meResponse = MeResponse("42", setOf(reads.guildA.id.toString()), listOf(GuildResponse(reads.guildA)))
+    private val meResponse = MeResponse("42", setOf(reads.guildA.id.toString()), listOf(GuildResponse(reads.guildA)), setOf(reads.guildA.id.toString()))
     private var signCalls = 0
 
     private fun withApi(block: suspend io.ktor.server.testing.ApplicationTestBuilder.() -> Unit) = testApplication {
@@ -180,15 +180,16 @@ class ApiRoutesTest {
             header(HttpHeaders.Cookie, checkNotNull(login.headers[HttpHeaders.SetCookie]).substringBefore(';'))
         }
         val chunks = checkNotNull(callback.headers.getAll(HttpHeaders.SetCookie)).filter { it.startsWith(cookieName) }
-        assertEquals(3, chunks.size)
+        assertEquals(4, chunks.size) // 200 guilds + the manage cap still fit the 4-cookie capacity
         assertTrue(chunks.all { it.length < 4096 })
         val cookieHeader = chunks.joinToString("; ") { it.substringBefore(';') }
         val me = browser.get("/api/v1/me") { header(HttpHeaders.Cookie, cookieHeader) }
         val membership = me.json<MeResponse>()
         assertEquals(200, membership.guildIds.size)
+        assertEquals(SessionTokens.MAX_MANAGE_GUILDS, membership.manageGuildIds.size)
         assertEquals(membership.guildIds, membership.guilds.map { it.id }.toSet())
         val logout = browser.post("/api/v1/auth/logout") { header(HttpHeaders.Cookie, cookieHeader) }
-        assertEquals(3, checkNotNull(logout.headers.getAll(HttpHeaders.SetCookie)).count {
+        assertEquals(4, checkNotNull(logout.headers.getAll(HttpHeaders.SetCookie)).count {
             it.contains("Max-Age=0", ignoreCase = true)
         })
     }
@@ -252,5 +253,21 @@ class ApiRoutesTest {
         override fun transcript(sessionId: UUID) = null
         override fun summary(sessionId: UUID) = null
         override fun export(sessionId: UUID, exportId: UUID) = exports(sessionId).singleOrNull { it.id == exportId }
+
+        class AuditQuery(
+            val guildId: UUID, val limit: Int, val offset: Long, val action: String?, val prefix: Boolean,
+            val from: java.time.Instant?, val to: java.time.Instant?,
+        )
+
+        val auditQueries = mutableListOf<AuditQuery>()
+        var auditResult: List<net.kigawa.vorelis.persistence.AuditLog> = emptyList()
+
+        override fun auditLogs(
+            guildId: UUID, limit: Int, offset: Long, action: String?, actionPrefix: Boolean,
+            from: java.time.Instant?, to: java.time.Instant?,
+        ): List<net.kigawa.vorelis.persistence.AuditLog> {
+            auditQueries += AuditQuery(guildId, limit, offset, action, actionPrefix, from, to)
+            return auditResult
+        }
     }
 }
