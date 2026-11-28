@@ -6,6 +6,9 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.coroutines.Dispatchers
@@ -26,7 +29,9 @@ import net.dv8tion.jda.api.utils.cache.CacheFlag
 import net.kigawa.vorelis.metrics.MetricsServer
 import net.kigawa.vorelis.metrics.MetricsServerConfig
 import net.kigawa.vorelis.metrics.newPrometheusRegistry
+import net.kigawa.vorelis.persistence.GuildPolicies
 import net.kigawa.vorelis.persistence.MariaDbPersistence
+import net.kigawa.vorelis.persistence.RecordingPolicySettings
 import net.kigawa.vorelis.storage.local.LocalSpool
 import org.slf4j.LoggerFactory
 import java.util.concurrent.CountDownLatch
@@ -152,16 +157,46 @@ private suspend fun runBot(
             controlScope, config.channelId, consent, ::prepare,
             { persistence.sessions.find(it)?.status },
         )
-        online.addEventListener(RecordCommandListener(guild.idLong, RecordCommandHandler(control, consent), controlScope))
-        guild.updateCommands().addCommands(recordCommandData()).complete()
+        val policyRepo = persistence.recordingPolicies
         if (config.autoStart) {
-            log.info("Auto-start enabled; starting a recording in the default channel")
-            check(control.start(Actor(0u, canManage = true)) is StartResult.Started) { "Auto-start failed" }
+            // Compatibility for VORELIS_AUTO_START: seed an enabled default policy once; later /record auto changes win.
+            val seeded = policyRepo.insertDefaultIfAbsent(
+                guildRecord.id,
+                buildJsonObject { put("enabled", true); put("targetChannels", JsonArray(listOf(JsonPrimitive(config.channelId.toString())))) },
+            )
+            if (seeded) log.info("VORELIS_AUTO_START seeded an enabled auto-record policy for the default channel")
         }
+        fun loadPolicies(): GuildPolicies = try {
+            policyRepo.resolveAll(guildRecord.id)
+        } catch (failure: Exception) {
+            // A broken stored policy must never start a recording.
+            log.error("Could not load the auto-record policy; auto-record stays off ({})", failure.javaClass.simpleName)
+            GuildPolicies(RecordingPolicySettings(), emptyMap())
+        }
+        val engine = AutoRecordEngine(online.selfUser.idLong.toULong(), loadPolicies())
+        val driver = AutoRecordDriver(controlScope, engine, ControlTarget(control))
+        val policyService = AutoPolicyService(
+            object : PolicyStore {
+                override fun updateDefault(changes: JsonObject) = policyRepo.update(guildRecord.id, null, changes)
+                override fun load() = policyRepo.resolveAll(guildRecord.id)
+            },
+            driver::setPolicies,
+        ) { action, userId ->
+            persistence.auditLogs.record(guildRecord.id, userId, action, buildJsonObject { put("source", "discord-command") })
+        }
+        online.addEventListener(
+            RecordCommandListener(guild.idLong, RecordCommandHandler(control, consent, policyService), controlScope),
+        )
+        online.addEventListener(AutoRecordVoiceListener(guild.idLong, driver))
+        guild.updateCommands().addCommands(recordCommandData()).complete()
+        driver.snapshot(
+            guild.voiceChannels.associate { it.idLong.toULong() to it.members.map { member -> member.idLong.toULong() } },
+        )
         select<Unit> {
             stop.onAwait { }
             disconnected.onAwait { }
         }
+        driver.close()
         control.shutdown()
         controlScope.cancel()
     } finally {

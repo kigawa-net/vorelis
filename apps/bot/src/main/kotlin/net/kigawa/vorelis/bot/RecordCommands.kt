@@ -10,6 +10,7 @@ import net.dv8tion.jda.api.interactions.commands.build.Commands
 import net.dv8tion.jda.api.interactions.commands.build.OptionData
 import net.dv8tion.jda.api.interactions.commands.build.SlashCommandData
 import net.dv8tion.jda.api.interactions.commands.build.SubcommandData
+import net.dv8tion.jda.api.interactions.commands.build.SubcommandGroupData
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import net.kigawa.vorelis.persistence.RecordingStatus
@@ -28,6 +29,20 @@ internal enum class RecordSubcommand(val key: String, val description: String, v
         fun find(key: String?) = entries.firstOrNull { it.key == key }
     }
 }
+
+/** `/record auto <sub>`; the group exists so the three subcommands stay under one name. All need Manage Server. */
+internal enum class AutoSubcommand(val key: String, val description: String) {
+    ENABLE("enable", "自動録音を有効にします"),
+    DISABLE("disable", "自動録音を無効にします"),
+    STATUS("status", "自動録音の設定を表示します"),
+    ;
+
+    companion object {
+        fun find(key: String?) = entries.firstOrNull { it.key == key }
+    }
+}
+
+internal const val AUTO_GROUP = "auto"
 
 /** Permission a caller needs to run the management subcommands. ADMINISTRATOR satisfies it in Discord. */
 internal val MANAGE_PERMISSION = Permission.MANAGE_SERVER
@@ -50,12 +65,34 @@ internal fun recordCommandData(): SlashCommandData =
             SubcommandData(RecordSubcommand.CONSENT.key, RecordSubcommand.CONSENT.description),
             SubcommandData(RecordSubcommand.REVOKE.key, RecordSubcommand.REVOKE.description),
         )
+        .addSubcommandGroups(
+            SubcommandGroupData(AUTO_GROUP, "自動録音ポリシーを操作します").addSubcommands(
+                SubcommandData(AutoSubcommand.ENABLE.key, AutoSubcommand.ENABLE.description)
+                    .addOptions(
+                        OptionData(OptionType.CHANNEL, CHANNEL_OPTION, "対象にするボイスチャンネル(省略時は設定済みの対象)", false)
+                            .setChannelTypes(ChannelType.VOICE),
+                    ),
+                SubcommandData(AutoSubcommand.DISABLE.key, AutoSubcommand.DISABLE.description),
+                SubcommandData(AutoSubcommand.STATUS.key, AutoSubcommand.STATUS.description),
+            ),
+        )
 
 /** Discord-independent command logic; every reply is plain text meant to be shown ephemerally. */
 internal class RecordCommandHandler(
     private val control: RecordingControl,
     private val consent: ConsentService,
+    private val autoPolicy: AutoPolicyService? = null,
 ) {
+    fun handleAuto(subcommand: AutoSubcommand, actor: Actor, channelId: ULong? = null): String {
+        if (!actor.canManage) return DENIED
+        val service = autoPolicy ?: return "自動録音は利用できません。"
+        return when (subcommand) {
+            AutoSubcommand.ENABLE -> service.enable(actor.userId, channelId)
+            AutoSubcommand.DISABLE -> service.disable(actor.userId)
+            AutoSubcommand.STATUS -> service.status()
+        }
+    }
+
     suspend fun handle(subcommand: RecordSubcommand, actor: Actor, channelId: ULong? = null): String = when (subcommand) {
         // consent and revoke take no user argument: they only ever act on the caller.
         RecordSubcommand.CONSENT ->
@@ -100,8 +137,9 @@ internal class RecordCommandListener(
 
     override fun onSlashCommandInteraction(event: SlashCommandInteractionEvent) {
         if (event.name != RECORD_COMMAND) return
-        val subcommand = RecordSubcommand.find(event.subcommandName)
-        if (subcommand == null || event.guild?.idLong != guildId) {
+        val auto = if (event.subcommandGroup == AUTO_GROUP) AutoSubcommand.find(event.subcommandName) else null
+        val subcommand = if (event.subcommandGroup == null) RecordSubcommand.find(event.subcommandName) else null
+        if ((subcommand == null && auto == null) || event.guild?.idLong != guildId) {
             event.reply("このコマンドは利用できません。").setEphemeral(true).queue()
             return
         }
@@ -110,9 +148,9 @@ internal class RecordCommandListener(
         event.deferReply(true).queue()
         scope.launch {
             val message = try {
-                handler.handle(subcommand, actor, channelId)
+                if (auto != null) handler.handleAuto(auto, actor, channelId) else handler.handle(checkNotNull(subcommand), actor, channelId)
             } catch (failure: Exception) {
-                log.error("Command {} failed ({})", subcommand.key, failure.javaClass.simpleName)
+                log.error("Command {} failed ({})", auto?.key ?: subcommand?.key, failure.javaClass.simpleName)
                 "コマンドの実行に失敗しました。"
             }
             event.hook.editOriginal(message).queue()

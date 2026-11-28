@@ -67,12 +67,35 @@ bot は Guild にスラッシュコマンド `/record` を登録する。応答�
 | `/record status` | 録音状態と同意済み人数を表示する | サーバー管理（管理者も可） |
 | `/record consent` | 自分の音声の録音・保存に同意する | 誰でも（本人のみ） |
 | `/record revoke` | 同意を取り消す。以降の音声は保存されない | 誰でも（本人のみ） |
+| `/record auto enable [channel]` | 自動録音を有効にする。`channel` を指定すると対象をそのチャンネルだけにする | サーバー管理（管理者も可） |
+| `/record auto disable` | 自動録音を無効にする | サーバー管理（管理者も可） |
+| `/record auto status` | 自動録音の設定（有効/対象/最小人数/遅延/最大時間）を表示する | サーバー管理（管理者も可） |
 
 **同意していないユーザーの音声は保存しない。** 同意は Guild とユーザーごとに永続し、撤回は次のパケットから有効になる。
 
 | 環境変数 | 既定 | 内容 |
 | --- | --- | --- |
-| `VORELIS_AUTO_START` | `false` | `true` のとき、起動直後に既定チャンネルの録音を開始する。それ以外はコマンドで開始する |
+| `VORELIS_AUTO_START` | `false` | `true` のとき、Guild の自動録音ポリシーが未設定なら「`VORELIS_CHANNEL_ID` を対象に有効」で作成する（下記）。それ以外はコマンドで開始する |
+
+### 自動録音ポリシー
+
+VC に人が来たら自動で録音を開始し、無人になったら停止する（[ADR 0020](docs/adr/0020-auto-recording-policy.md)）。
+**既定は無効**で、ポリシーが無い Guild は手動コマンドのみ。ポリシーは `recording_policies.settings`（JSON）に保存する。
+`channel_id` が NULL の行が Guild 既定、チャンネルの行は上書きするキーだけを持つ。
+
+| キー | 既定 | 内容 |
+| --- | --- | --- |
+| `enabled` | `false` | 自動録音の有効化 |
+| `targetChannels` | `[]` | 対象チャンネル（空は除外以外のすべて） |
+| `minimumMembers` | `1` | 開始に必要な人数（bot と `excludedUsers` は数えない） |
+| `startDelaySeconds` | `10` | 人数条件を満たし続けてから開始するまでの秒数 |
+| `stopDelaySeconds` | `30` | 無人が続いてから停止するまでの秒数 |
+| `excludedChannels` | `[]` | 除外チャンネル |
+| `excludedUsers` | `[]` | 人数に数えないユーザー |
+| `maximumDurationSeconds` | 無制限 | 1 回の録音の最大秒数 |
+
+退出と参加を繰り返すとタイマーはリセットされる。Allowed Roles は未実装。VC は同時に 1 つだけ録音する。
+再起動時に状態は復元せず、起動時の人数から数え直す。
 
 ## Web 管理画面
 

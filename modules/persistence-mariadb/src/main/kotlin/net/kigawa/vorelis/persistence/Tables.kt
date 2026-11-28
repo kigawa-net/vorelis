@@ -139,3 +139,10 @@ internal object RecordingConsents : Table("recording_consents") {
 internal object RecordingLeases : Table("recording_leases") {
     val sessionId = javaUUID("session_id")
 }
+
+internal object RecordingPolicies : UuidTable("recording_policies") {
+    val guildId = javaUUID("guild_id")
+    val channelId = javaUUID("channel_id").nullable()
+    val settings = text("settings")
+    val updatedAt = datetime("updated_at")
+}

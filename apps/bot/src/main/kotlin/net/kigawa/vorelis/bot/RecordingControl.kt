@@ -112,6 +112,10 @@ internal class RecordingControl(
         synchronized(lock) { current }?.let { stopAndJoin(it) }
     }
 
+    /** The running session's channel and database status, or null when nothing is running. */
+    fun active(): Pair<ULong, RecordingStatus?>? = synchronized(lock) { current }
+        ?.let { it.recording.channelId to statusOf(it.recording.sessionId) }
+
     fun status(actor: Actor): StatusResult {
         if (!actor.canManage) return StatusResult.Denied
         val entry = synchronized(lock) { current } ?: return StatusResult.Idle(consent.grantedCount)

@@ -75,7 +75,7 @@ VORELIS_WEBHOOK_TIMEOUT_SECONDS=10
 `docker compose --profile bot up --build --wait` を実行する。bot と worker は同じ `spool`
 ボリュームを UID/GID `10001:10001` で読み書きする。`docker compose --profile bot down` で停止する。
 bot は既定では録音を始めず、Discord の `/record start`（サーバー管理権限が必要）で開始する。
-起動直後に自動で録音するには `VORELIS_AUTO_START=true`（Helm は `bot.autoStart=true`）を設定する。
+自動録音は `/record auto enable`（または `VORELIS_AUTO_START=true` / Helm `bot.autoStart=true` で初期ポリシーを作成）で有効にする。対象チャンネルに人がいる間だけ録音する（[ADR 0020](../docs/adr/0020-auto-recording-policy.md)）。
 同意したユーザーの音声だけが保存される（[ADR 0017](../docs/adr/0017-consent-and-commands.md)）。
 `down --volumes` は MariaDB とスプールのデータを削除する。
 
