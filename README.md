@@ -56,6 +56,17 @@ export JAVA_HOME=/usr/lib/jvm/java-25-openjdk-amd64
 `--check-dave` は Discord に接続せず、libdave のネイティブライブラリのロードと
 プロトコルバージョンの取得だけを行う。
 
+### 自己診断 `--check`（bot）
+
+```bash
+./gradlew :apps:bot:run --args=--check
+```
+
+Discord に接続せず、設定・DAVE native・DB（Flyway の未適用検出、適用はしない）・S3・スプール書き込み・
+`processing_jobs` / `audit_logs` の読み取りを順に検証し、OK / WARN / FAIL / SKIP と集計を表示する。
+FAIL があれば終了コード 1。秘密は出力しない。`VORELIS_CHECK_DISCORD=1` のときだけ `GET /users/@me` でトークンを検証する。
+詳細は [ADR 0029](docs/adr/0029-doctor.md)、実接続の手順は [初回接続 runbook](docs/operations/first-connection.md)。
+
 ## 録音コマンドと同意
 
 bot は Guild にスラッシュコマンド `/record` を登録する。応答は本人にだけ見える（ephemeral）。

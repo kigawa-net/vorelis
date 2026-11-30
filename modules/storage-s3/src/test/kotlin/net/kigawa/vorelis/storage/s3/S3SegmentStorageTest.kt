@@ -168,5 +168,14 @@ class S3SegmentStorageTest {
         }
     }
 
+    @Test
+    fun `checkBucket succeeds for an existing bucket and fails for a missing one`() = runBlocking {
+        S3SegmentStorage.open(config, credentials).use { it.checkBucket() }
+        val missing = S3StorageConfig(bucket = "vorelis-missing-bucket", region = config.region, endpoint = config.endpoint)
+        S3SegmentStorage.open(missing, credentials).use { storage ->
+            assertThrows(S3Exception::class.java) { runBlocking { storage.checkBucket() } }
+        }
+    }
+
     private fun newKey() = ObjectKey(1u, 2u, UUID.randomUUID(), 3u, 1)
 }

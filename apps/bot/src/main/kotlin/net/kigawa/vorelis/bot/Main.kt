@@ -40,7 +40,8 @@ import kotlin.system.exitProcess
 
 private val log = LoggerFactory.getLogger("net.kigawa.vorelis.bot")
 
-fun main() {
+fun main(args: Array<String>) {
+    if ("--check" in args) exitProcess(runDoctor())
     val stop = CompletableDeferred<Unit>()
     val finished = CountDownLatch(1)
     val hook = Thread({

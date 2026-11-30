@@ -30,6 +30,7 @@ dependencies {
     implementation(project(":modules:metrics"))
     implementation(project(":modules:persistence-mariadb"))
     implementation(project(":modules:storage-local"))
+    implementation(project(":modules:storage-s3"))
     implementation(libs.jda)
     implementation(libs.jdave.api)
     implementation(libs.kotlinx.coroutines)

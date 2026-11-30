@@ -3,6 +3,7 @@ package net.kigawa.vorelis.storage.s3
 import aws.sdk.kotlin.services.s3.S3Client
 import aws.sdk.kotlin.services.s3.model.DeleteObjectRequest
 import aws.sdk.kotlin.services.s3.model.GetObjectRequest
+import aws.sdk.kotlin.services.s3.model.HeadBucketRequest
 import aws.sdk.kotlin.services.s3.model.HeadObjectRequest
 import aws.sdk.kotlin.services.s3.model.PutObjectRequest
 import aws.sdk.kotlin.services.s3.model.S3Exception
@@ -30,6 +31,11 @@ class S3SegmentStorage internal constructor(
     private val client: S3Client,
     private val bucket: String,
 ) : AutoCloseable {
+    /** Verifies the bucket exists and the credentials may access it (`HeadBucket`); writes nothing. */
+    suspend fun checkBucket() {
+        client.headBucket(HeadBucketRequest { bucket = this@S3SegmentStorage.bucket })
+    }
+
     suspend fun put(key: ObjectKey, bytes: ByteArray, contentType: String = DEFAULT_CONTENT_TYPE) =
         perform("put", key) {
             upload(key.toString(), bytes, contentType, ifNoneMatch = null)
