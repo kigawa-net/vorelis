@@ -10,6 +10,7 @@ import net.kigawa.vorelis.auth.DiscordAuthorization
 import net.kigawa.vorelis.auth.DiscordHttpOAuthClient
 import net.kigawa.vorelis.auth.SessionTokens
 import net.kigawa.vorelis.metrics.newPrometheusRegistry
+import net.kigawa.vorelis.observability.Tracing
 import net.kigawa.vorelis.persistence.DatabaseConfig
 import net.kigawa.vorelis.persistence.MariaDbPersistence
 import net.kigawa.vorelis.storage.s3.S3SegmentStorage
@@ -24,6 +25,7 @@ fun main() {
         val config = ApiConfig.fromEnvironment(System.getenv())
         val authorization = DiscordAuthorization(config.secret, config.clientId, config.web.callbackUri)
         val tokens = SessionTokens(config.secret)
+        Tracing.fromEnvironment("vorelis-api", SettingsResponse.currentVersion()).use { tracing ->
         MariaDbPersistence.open(config.database).use { db ->
             S3SegmentStorage.open(config.storage).use { storage ->
                 HttpClient(CIO) {
@@ -43,11 +45,12 @@ fun main() {
                             RepositoryAuditSink(db.auditLogs), RateLimiter(config.rateLimit), config.rateLimit.trustedProxyHops,
                             JobRecordingDeletionQueue(db.jobs), MariaDbPolicyStore(db),
                             SettingsResponse.fromEnvironment(System.getenv(), SettingsResponse.currentVersion()),
-                            storage::presignedGetUrl,
+                            tracer = tracing.tracer, signDownload = storage::presignedGetUrl,
                         )
                     }.start(wait = true)
                 }
             }
+        }
         }
     } catch (failure: Exception) {
         logger.error("API stopped due to an error ({})", failure.javaClass.simpleName)

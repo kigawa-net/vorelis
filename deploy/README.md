@@ -137,6 +137,10 @@ bot と worker の Pod に `metrics` ポート（既定 9101）を公開する�
 Service と ServiceMonitor は作らないため、Pod スクレイプは利用者側の Prometheus 設定で行う
 （[ADR 0015](../docs/adr/0015-metrics.md)）。
 
+`otel.endpoint` を設定すると、bot・worker・API に `VORELIS_OTEL_ENDPOINT` と `VORELIS_OTEL_SAMPLE_RATIO`（`otel.sampleRatio`、既定 `1.0`）を渡し、
+OTLP（http/protobuf）でトレースを送る。空のままなら無効（no-op）。コレクタ自体はこの chart に含まれない
+（[ADR 0033](../docs/adr/0033-tracing.md)）。
+
 セッションの秘密値には UTF-8 で 32 バイト以上のランダムな値を使い、API レプリカ間で共有する。
 AWS SDK の既定の認証チェーンを使う場合は `secrets.s3` を空欄にできる。ワークロード ID を使う環境
 では、既存の ServiceAccount を `serviceAccountName` に指定できる。

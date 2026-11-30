@@ -28,6 +28,7 @@ sourceSets.configureEach {
 dependencies {
     implementation(project(":modules:audio-codec"))
     implementation(project(":modules:metrics"))
+    implementation(project(":modules:observability"))
     implementation(project(":modules:persistence-mariadb"))
     implementation(project(":modules:storage-local"))
     implementation(project(":modules:storage-s3"))
@@ -39,6 +40,8 @@ dependencies {
     runtimeOnly(libs.slf4j.simple)
 
     testImplementation(libs.testcontainers.mariadb)
+    testImplementation(libs.opentelemetry.sdk)
+    testImplementation(libs.opentelemetry.sdk.testing)
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)
     testRuntimeOnly(libs.junit.platform.launcher)

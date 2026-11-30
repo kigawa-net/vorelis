@@ -28,6 +28,7 @@ import net.dv8tion.jda.api.requests.GatewayIntent
 import net.dv8tion.jda.api.utils.MemberCachePolicy
 import net.dv8tion.jda.api.utils.cache.CacheFlag
 import net.kigawa.vorelis.metrics.MetricsServer
+import net.kigawa.vorelis.observability.Tracing
 import net.kigawa.vorelis.metrics.MetricsServerConfig
 import net.kigawa.vorelis.metrics.newPrometheusRegistry
 import net.kigawa.vorelis.persistence.GuildPolicies
@@ -53,12 +54,14 @@ fun main(args: Array<String>) {
     val exitCode = try {
         val config = BotConfig.fromEnvironment()
         check(LibDave.getMaxSupportedProtocolVersion().toInt() > 0) { "DAVE native is unavailable" }
+        Tracing.fromEnvironment("vorelis-bot").use { tracing ->
         MariaDbPersistence.open(config.database).use { persistence ->
             val spool = LocalSpool(config.spoolDir)
             val registry = newPrometheusRegistry()
             MetricsServerConfig.fromEnvironment()?.let { MetricsServer(registry, it.token, it.port) }.use {
-                runBlocking(Dispatchers.IO) { runBot(config, persistence, spool, stop, BotMetrics(registry)) }
+                runBlocking(Dispatchers.IO) { runBot(config, persistence, spool, stop, BotMetrics(registry), tracing.tracer) }
             }
+        }
         }
         0
     } catch (failure: Throwable) {
@@ -77,6 +80,7 @@ private suspend fun runBot(
     spool: LocalSpool,
     stop: CompletableDeferred<Unit>,
     metrics: BotMetrics,
+    tracer: io.opentelemetry.api.trace.Tracer,
 ) {
     if (stop.isCompleted) return
 
@@ -120,7 +124,7 @@ private suspend fun runBot(
             val recording = prepareRecording(
                 persistence, spool, config.guildId, guild.name, channelId, channel.name, config.segmentMillis, consent, metrics,
                 ReconnectPolicy(config.reconnectAttempts, config.reconnectInitialMillis),
-                config.gapMinMillis, config.sinkCapacity,
+                config.gapMinMillis, config.sinkCapacity, tracer,
             )
             return PreparedRecording(recording.sessionId, channelId) { stopSignal ->
                 val connected = CompletableDeferred<Unit>()

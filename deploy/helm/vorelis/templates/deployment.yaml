@@ -80,6 +80,12 @@ spec:
             {{- else if eq $name "api" }}
             {{- include "vorelis.secretEnv" (dict "name" (required "secrets.api is required" $.Values.secrets.api) "keys" (list "VORELIS_SESSION_SECRET" "VORELIS_DISCORD_CLIENT_ID" "VORELIS_DISCORD_CLIENT_SECRET")) | nindent 12 }}
             {{- end }}
+            {{- if $.Values.otel.endpoint }}
+            - name: VORELIS_OTEL_ENDPOINT
+              value: {{ $.Values.otel.endpoint | quote }}
+            - name: VORELIS_OTEL_SAMPLE_RATIO
+              value: {{ $.Values.otel.sampleRatio | quote }}
+            {{- end }}
             {{- if $.Values.metrics.enabled }}
             {{- include "vorelis.secretEnv" (dict "name" (required "secrets.metrics is required when metrics.enabled" $.Values.secrets.metrics) "keys" (list "VORELIS_METRICS_TOKEN")) | nindent 12 }}
             {{- end }}

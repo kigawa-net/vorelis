@@ -411,7 +411,7 @@ MariaDB の `LIKE '%語%'` による部分一致で、索引は使えないた�
 
 ## メトリクス（Prometheus）
 
-API、worker、bot が Micrometer + Prometheus 形式のメトリクスを公開する（pull 方式。OpenTelemetry は未対応）。
+API、worker、bot が Micrometer + Prometheus 形式のメトリクスを公開する（pull 方式。トレースは下の「トレーシング」）。
 メトリクスの一覧、タグ、認可、カーディナリティ方針は [ADR 0015](docs/adr/0015-metrics.md) を参照。
 
 | 環境変数 | 内容 |
@@ -423,6 +423,20 @@ API、worker、bot が Micrometer + Prometheus 形式のメトリクスを公開
 curl -H "Authorization: Bearer $VORELIS_METRICS_TOKEN" http://localhost:8080/metrics   # API
 curl -H "X-Metrics-Token: $VORELIS_METRICS_TOKEN" http://localhost:9101/metrics        # worker / bot
 ```
+
+## トレーシング（OpenTelemetry）
+
+API・worker・bot が OpenTelemetry で分散トレースを送れる。**既定は無効（no-op）**で、`VORELIS_OTEL_ENDPOINT` を設定したときだけ
+OTLP（http/protobuf）で送る。計装範囲、カーディナリティ方針、制約は [ADR 0033](docs/adr/0033-tracing.md) を参照。
+
+| 環境変数 | 内容 |
+| --- | --- |
+| `VORELIS_OTEL_ENDPOINT` | OTLP http のベース URL（例 `http://otel-collector:4318`。`/v1/traces` を付けて送る）。未設定なら無効 |
+| `VORELIS_OTEL_SAMPLE_RATIO` | サンプリング率 `0`〜`1`。既定 `1.0`。範囲外・数値以外は起動エラー |
+| `VORELIS_ENV` | Resource の `deployment.environment`（任意） |
+| `VORELIS_VERSION` | worker・bot の `service.version`（任意。API は同梱のバージョンを使う） |
+
+span: API は `HTTP <method> <route template>`（`healthz` と `/metrics` は除外）、worker は `job <TYPE>`、bot は `segment.write`。
 
 ## 文字起こし（Phase 05）
 

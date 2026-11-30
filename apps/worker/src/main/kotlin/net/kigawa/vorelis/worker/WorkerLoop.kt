@@ -13,6 +13,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import io.opentelemetry.api.OpenTelemetry
+import io.opentelemetry.api.trace.StatusCode
+import io.opentelemetry.api.trace.Tracer
 import net.kigawa.vorelis.persistence.Job
 import net.kigawa.vorelis.persistence.JobLeaseQueue
 import net.kigawa.vorelis.summarization.ChatException
@@ -26,6 +29,7 @@ class WorkerLoop(
     handlers: Collection<JobHandler>,
     private val config: WorkerLoopConfig,
     private val metrics: WorkerMetrics = WorkerMetrics(),
+    private val tracer: Tracer = OpenTelemetry.noop().getTracer("vorelis-worker"),
 ) {
     private val logger = LoggerFactory.getLogger(WorkerLoop::class.java)
     private val handlersByType = handlers.associateBy { it.type }
@@ -94,17 +98,34 @@ class WorkerLoop(
         }
     }
 
+    /** One span per job run. job.type is a fixed enum-like set; the job id is deliberately not recorded. */
     private suspend fun process(job: Job) {
+        val span = tracer.spanBuilder("job ${job.type}").setNoParent()
+            .setAttribute("job.type", job.type)
+            .setAttribute("job.attempt", job.attempts.toLong())
+            .startSpan()
+        var outcome = "failure"
+        try {
+            outcome = runJob(job)
+        } finally {
+            // A cancelled run (shutdown or lost lease) is reported as a failure.
+            span.setAttribute("outcome", outcome)
+            if (outcome != "success") span.setStatus(StatusCode.ERROR)
+            span.end()
+        }
+    }
+
+    private suspend fun runJob(job: Job): String {
         val handler = handlersByType[job.type]
         if (handler == null) {
             metrics.jobFinished(job.type, success = false, durationNanos = 0)
             recordResult(job, "Unsupported job type", permanent = true)
-            return
+            return "permanent_failure"
         }
 
         // Keep the heartbeat until the handler exits, then wait for any in-flight renewal
         // before attempting to write the result.
-        coroutineScope {
+        return coroutineScope {
             val processing = currentCoroutineContext().job
             val handlerFinished = CompletableDeferred<Unit>()
             val heartbeat = launch(Dispatchers.IO) {
@@ -162,6 +183,11 @@ class WorkerLoop(
             metrics.jobFinished(job.type, error == null, System.nanoTime() - startedAt)
             heartbeat.join()
             recordResult(job, error, permanent)
+            when {
+                error == null -> "success"
+                permanent -> "permanent_failure"
+                else -> "failure"
+            }
         }
     }
 

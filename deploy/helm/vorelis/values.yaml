@@ -44,6 +44,12 @@ s3:
   # Omit for AWS S3. For a compatible service, use a URL reachable by pods and download clients.
   endpoint: ""
 
+# OpenTelemetry tracing (see docs/adr/0033-tracing.md). Disabled (no-op) while endpoint is empty.
+# endpoint is an OTLP http/protobuf base URL such as http://otel-collector:4318.
+otel:
+  endpoint: ""
+  sampleRatio: 1.0
+
 # Prometheus metrics (see docs/adr/0015-metrics.md). Disabled unless a token Secret is configured.
 # The worker and bot serve GET /metrics on this port; the API serves it on api.port.
 # No Service or ServiceMonitor is created: scrape the pods with your own Prometheus configuration.

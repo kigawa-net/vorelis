@@ -74,6 +74,7 @@ internal fun Application.apiModule(
     deletions: RecordingDeletionQueue = RecordingDeletionQueue.Unconfigured,
     policies: PolicyStore = PolicyStore.Unconfigured,
     settings: SettingsResponse = SettingsResponse.fromEnvironment(emptyMap()),
+    tracer: io.opentelemetry.api.trace.Tracer? = null,
     signDownload: suspend (ExportKey, Duration, Boolean) -> String,
 ) {
     val logger = environment.log
@@ -86,8 +87,12 @@ internal fun Application.apiModule(
         // JVM binders are added by newPrometheusRegistry(); avoid registering them twice.
         meterBinders = emptyList()
     }
+    install(ApiTracing) { this.tracer = tracer }
     install(CallLogging) {
-        format { call -> "${call.request.httpMethod.value} ${call.response.status()?.value ?: "-"}" }
+        format { call ->
+            val trace = call.traceId()?.let { " trace_id=$it" } ?: ""
+            "${call.request.httpMethod.value} ${call.response.status()?.value ?: "-"}$trace"
+        }
     }
     install(StatusPages) {
         exception<ApiFailure> { call, failure -> call.respondError(failure) }

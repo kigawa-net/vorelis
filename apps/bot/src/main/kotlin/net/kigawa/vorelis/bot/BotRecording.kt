@@ -1,5 +1,8 @@
 package net.kigawa.vorelis.bot
 
+import io.opentelemetry.api.OpenTelemetry
+import io.opentelemetry.api.trace.StatusCode
+import io.opentelemetry.api.trace.Tracer
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -27,6 +30,7 @@ internal fun prepareRecording(
     reconnectPolicy: ReconnectPolicy = ReconnectPolicy(),
     gapMinMillis: Long = DEFAULT_GAP_MIN_MILLIS,
     sinkCapacity: Int = AsyncSegmentSink.DEFAULT_CAPACITY,
+    tracer: Tracer = OpenTelemetry.noop().getTracer("vorelis-bot"),
 ): RecordingRun {
     val guild = persistence.guilds.upsert(guildId, guildName)
     val channel = persistence.channels.upsert(guild.id, channelId, channelName)
@@ -42,9 +46,11 @@ internal fun prepareRecording(
         }
     }
     val recorder = SegmentRecorder(guildId, channelId, session.id, segmentMillis, consent, gapSink, gapMinMillis, AsyncSegmentSink({ segment ->
-        val trackId = trackFor(segment.key.userId, segment.ssrc)
-        spoolAndEnqueue(segment, spool, trackId, metrics) { idempotencyKey, payload ->
-            persistence.jobs.enqueue(JobTypes.UPLOAD_SEGMENT, payload, idempotencyKey, sessionId = session.id)
+        tracer.traceSegmentWrite(segment) {
+            val trackId = trackFor(segment.key.userId, segment.ssrc)
+            spoolAndEnqueue(segment, spool, trackId, metrics) { idempotencyKey, payload ->
+                persistence.jobs.enqueue(JobTypes.UPLOAD_SEGMENT, payload, idempotencyKey, sessionId = session.id)
+            }
         }
     }, sinkCapacity))
     val recordGap = { startMillis: Long, endMillis: Long ->
@@ -88,3 +94,19 @@ internal fun spoolAndEnqueue(
     trackId: UUID,
     enqueue: (String, JsonObject) -> Unit,
 ) = spoolAndEnqueue(segment, spool, trackId, BotMetrics(), enqueue)
+
+/** One "segment.write" span per finalized segment; only size attributes, no Discord or user IDs. */
+internal fun Tracer.traceSegmentWrite(segment: RecordedSegment, write: () -> Unit) {
+    val span = spanBuilder("segment.write").setNoParent()
+        .setAttribute("bytes", segment.bytes.size.toLong())
+        .setAttribute("packets", segment.packetCount)
+        .startSpan()
+    try {
+        write()
+    } catch (failure: Exception) {
+        span.setStatus(StatusCode.ERROR)
+        throw failure
+    } finally {
+        span.end()
+    }
+}

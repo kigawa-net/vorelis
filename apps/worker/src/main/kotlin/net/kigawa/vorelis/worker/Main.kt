@@ -6,6 +6,7 @@ import kotlinx.coroutines.runBlocking
 import net.kigawa.vorelis.metrics.MetricsServer
 import net.kigawa.vorelis.metrics.MetricsServerConfig
 import net.kigawa.vorelis.metrics.newPrometheusRegistry
+import net.kigawa.vorelis.observability.Tracing
 import net.kigawa.vorelis.persistence.MariaDbPersistence
 import net.kigawa.vorelis.storage.local.LocalSpool
 import net.kigawa.vorelis.storage.s3.S3SegmentStorage
@@ -29,6 +30,7 @@ fun main() {
         val registry = newPrometheusRegistry()
         val metrics = WorkerMetrics(registry)
         MetricsServerConfig.fromEnvironment()?.let { MetricsServer(registry, it.token, it.port) }.use {
+        Tracing.fromEnvironment("vorelis-worker").use { tracing ->
         MariaDbPersistence.open(config.database).use { persistence ->
             metrics.registerPendingJobs { persistence.jobs.countPending() }
             S3SegmentStorage.open(config.storage).use { storage ->
@@ -51,7 +53,7 @@ fun main() {
                             add(DeleteRecordingHandler(spool, storage, persistence, webhookEnabled = webhookSender != null))
                             if (webhookSender != null) add(SendWebhookHandler(persistence, webhookSender))
                         }
-                        val loop = WorkerLoop(persistence.jobs, handlers, config.loop, metrics)
+                        val loop = WorkerLoop(persistence.jobs, handlers, config.loop, metrics, tracing.tracer)
                         val sweeper = RetentionSweeper(persistence.recordingDeletions, persistence.jobs, config.retention)
                         val shutdown = Thread({
                             loop.requestShutdown()
@@ -73,6 +75,7 @@ fun main() {
                     }
                 }
             }
+        }
         }
         }
     } catch (failure: Exception) {

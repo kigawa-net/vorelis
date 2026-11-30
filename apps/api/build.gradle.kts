@@ -28,6 +28,7 @@ sourceSets.configureEach {
 dependencies {
     implementation(project(":modules:authentication"))
     implementation(project(":modules:metrics"))
+    implementation(project(":modules:observability"))
     implementation(project(":modules:persistence-mariadb"))
     implementation(project(":modules:storage-api"))
     implementation(project(":modules:storage-s3"))
@@ -46,6 +47,8 @@ dependencies {
     testImplementation(libs.testcontainers.mariadb)
     testImplementation(libs.testcontainers.localstack)
     testImplementation(libs.aws.sdk.s3)
+    testImplementation(libs.opentelemetry.sdk)
+    testImplementation(libs.opentelemetry.sdk.testing)
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)
     testRuntimeOnly(libs.junit.platform.launcher)
