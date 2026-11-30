@@ -144,7 +144,8 @@ ok "セッション・トラック・ジョブを投入"
 # スプールにセグメントを置く（worker と同じ named volume）。
 LS_IMAGE="$(docker inspect -f '{{.Config.Image}}' "$(dc ps -q localstack)")"
 [ -n "$LS_IMAGE" ] || fail "localstack のイメージ名が取れない"
-docker run --rm -v "${PROJECT}_spool:/spool" --entrypoint /bin/sh "$LS_IMAGE" -c \
+# worker と同じ UID で書く（root で書くと worker が読めず AccessDenied になる）。
+docker run --rm --user 10001:10001 -v "${PROJECT}_spool:/spool" --entrypoint /bin/sh "$LS_IMAGE" -c \
   "mkdir -p \"/spool/\$(dirname '$OBJECT_KEY')\" && printf 'VOPK-smoke' > \"/spool/$OBJECT_KEY\"" \
   || fail "スプールへの書き込みに失敗した"
 ok "スプールにセグメントを配置"

@@ -176,7 +176,10 @@ class WorkerLoop(
                 permanent = failure.isConfigurationError
             } catch (failure: Exception) {
                 currentCoroutineContext().ensureActive()
-                error = "Job handler failed (${failure.javaClass.simpleName})"
+                // 例外のメッセージは原因の切り分けに必要（S3 のエラーコード等）。本文やヘッダは含まれない。
+                val detail = failure.message?.take(300)?.replace('\n', ' ')
+                error = if (detail.isNullOrBlank()) "Job handler failed (${failure.javaClass.simpleName})"
+                        else "Job handler failed (${failure.javaClass.simpleName}): $detail"
             } finally {
                 handlerFinished.complete(Unit)
             }
