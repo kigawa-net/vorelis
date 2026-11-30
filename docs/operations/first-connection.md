@@ -82,6 +82,20 @@ FAIL が 0（終了コード 0）になるまで次へ進まない。トーク�
 
 ## 7. 実接続での確認項目
 
+### 自動で確認する（推奨）
+
+```sh
+bash scripts/first-connection.sh
+```
+
+`.env` を読み、スタック起動 → VC 参加待ち → 発話待ち → bot 停止 → ミックス完了 →
+S3 から `mixed.ogg` 取得 → `ffprobe` で Opus と長さを確認、までを実行する。
+途中で人が必要なのは「対象 VC に参加して話す」ことだけ（詳細は [ADR 0040](../adr/0040-first-connection-script.md)）。
+既にポリシーが設定済みの Guild では、`VORELIS_AUTO_START` では上書きされない。
+Web の Channels 画面か `/record auto enable` で有効にしてから実行する。
+
+### 手動で確認する
+
 テスト用の VC・同意済みの参加者 2 名程度で行う。`docker compose --profile bot up -d bot` で起動する。
 
 | 項目 | 期待 |
