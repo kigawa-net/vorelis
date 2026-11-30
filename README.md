@@ -122,6 +122,7 @@ Allowed Roles の設定例（ロール `111…` または `222…` を持つ人�
 
 - `/live`（Live sessions）: 録音中・接続中のセッションを 10 秒ごとに自動更新で表示（経過時間は 1 秒ごと、手動更新あり）
 - `/transcripts`（Transcripts）: 文字起こしのある録音の一覧と録音詳細へのリンク
+- `/settings`（Settings）: バージョン・保持期間・文字起こし・議事録・Webhook・メトリクス・録音パラメータの**読み取り専用**表示。値は環境変数で設定し、画面からは変更できない（API プロセスの環境変数を表示。[ADR 0032](docs/adr/0032-settings-view.md)）
 
 
 Docker Compose で起動する場合は、作業ツリーのルートで次を実行してブラウザーで
@@ -376,6 +377,7 @@ Cookie、または同じセッショントークンを入れた `Authorization: 
 | `/api/v1/search?guildId=&q=&limit=&offset=` | 文字起こしセグメントの全文検索（部分一致）。**Guild メンバーなら閲覧可**（管理権限は不要）で、非メンバーは `403`。`q` は前後の空白を除いて 1–100 文字（範囲外は `400`）、`limit` は 1–100（既定 50）、`offset` は 0 以上。`offset+limit` は上限 `VORELIS_SEARCH_MAX_RESULTS`（既定 200）で切り詰める。新しい録音順。返り値は `{ query, results: [{ recordingId, transcriptId, segmentId, startMillis, endMillis, text, userId }] }`。索引は効かない（[ADR 0025](docs/adr/0025-full-text-search.md)） |
 | `/api/v1/recordings/{id}` | 録音メタデータ、参加者、トラック、セグメント数、エクスポート、欠損（`gaps` / `gapSummary`、下記） |
 | `/api/v1/recordings/{id}/exports/{exportId}/download` | 5 分間有効な署名付き URL（JSON の `url`）。`?disposition=attachment` で添付ファイルとして取得 |
+| `GET /api/v1/settings` | サーバー設定の読み取り専用ビュー（**認証のみ必要**、Guild 権限は不要）。`version` / `retention`（`enabled` `days` `sweepSeconds`）/ `stt` / `summary`（`enabled`）/ `webhook`（`configured`）/ `metrics`（`enabled`）/ `recording`（`segmentSeconds` `reconnectAttempts` `gapMinMillis`、未指定は `null`）。**API プロセスの環境変数**から読み、秘密（Webhook URL / secret、API key、トークン）は返さない。書き込み API は無い。Web は `/settings` で表示する（[ADR 0032](docs/adr/0032-settings-view.md)） |
 | `/api/v1/guilds/{guildId}/channels` | DB に登録されている Guild のチャンネル |
 | `/api/v1/guilds/{guildId}/audit-logs?limit=&offset=&action=&from=&to=` | 監査ログ（新しい順）。**サーバー管理権限（MANAGE_GUILD / ADMINISTRATOR）が必要**で、無ければ `403`。`limit` は 1–200（既定 50）、`offset` は 0 以上。`action` は完全一致、末尾が `.` なら前方一致（例 `consent.`）。`from`（含む）/`to`（含まない）は ISO-8601。項目は `id` / `action` / `actorUserId` / `details` / `createdAt` |
 | `GET /api/v1/guilds/{guildId}/policies` | 録音ポリシー（Guild 既定と、チャンネル別の上書き一覧）。**サーバー管理権限が必要**（無ければ `403`）。未設定なら既定値。チャンネルは内部 UUID と Discord ID の両方 |

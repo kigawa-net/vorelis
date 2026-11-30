@@ -58,3 +58,11 @@ application {
 tasks.test {
     useJUnitPlatform()
 }
+
+tasks.processResources {
+    val appVersion = project.version.toString().takeIf { it != "unspecified" } ?: "0.0.0-dev"
+    inputs.property("appVersion", appVersion)
+    doLast {
+        destinationDir.resolve("vorelis-version.txt").writeText(appVersion)
+    }
+}

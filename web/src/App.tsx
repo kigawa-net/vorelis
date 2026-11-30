@@ -10,9 +10,8 @@ import { LivePage, loadLive, loadTranscripts, TranscriptsPage } from "./LiveTran
 import { loadRecordings, Recordings } from "./Recordings"
 import { loadRecording, RecordingDetailPage } from "./RecordingDetail"
 import { loadSearch, SearchPage } from "./Search"
+import { loadSettings, SettingsPage } from "./Settings"
 import { loginPath, visit } from "./navigation"
-
-const planned = ["Settings"]
 
 function Shell() {
   const navigation = useNavigation()
@@ -27,9 +26,7 @@ function Shell() {
             <li><NavLink to="/transcripts">Transcripts</NavLink></li>
             <li><NavLink to="/channels">Channels</NavLink></li>
             <li><NavLink to="/audit-logs">Audit Logs</NavLink></li>
-            {planned.map((item) => (
-              <li key={item} className="planned"><span>{item}</span><small>準備中</small></li>
-            ))}
+            <li><NavLink to="/settings">Settings</NavLink></li>
           </ul>
         </nav>
       </aside>
@@ -74,6 +71,7 @@ function LoadError() {
       <h1>
         {pathname === "/recordings" ? "Recordings"
           : pathname === "/audit-logs" ? "Audit Logs"
+            : pathname === "/settings" ? "Settings"
             : pathname === "/channels" ? "Channels"
             : pathname === "/live" ? "Live sessions"
             : pathname === "/transcripts" ? "Transcripts"
@@ -138,6 +136,13 @@ export const routes: RouteObject[] = [
         path: "audit-logs",
         element: <AuditLogs />,
         loader: requireSession(loadAuditLogs),
+        errorElement: <LoadError />,
+        hydrateFallbackElement: <Loading />,
+      },
+      {
+        path: "settings",
+        element: <SettingsPage />,
+        loader: requireSession(loadSettings),
         errorElement: <LoadError />,
         hydrateFallbackElement: <Loading />,
       },

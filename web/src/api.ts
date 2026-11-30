@@ -78,6 +78,17 @@ export interface MeetingSummary {
   createdAt: string
 }
 
+export interface ServerSettings {
+  version: string
+  retention: { enabled: boolean; days: number; sweepSeconds: number }
+  stt: { enabled: boolean }
+  summary: { enabled: boolean }
+  webhook: { configured: boolean }
+  metrics: { enabled: boolean }
+  /** null = not set in the API's environment; the bot applies its own default. */
+  recording: { segmentSeconds: number | null; reconnectAttempts: number | null; gapMinMillis: number | null }
+}
+
 export interface SearchResult {
   recordingId: string
   transcriptId: string
@@ -154,6 +165,7 @@ async function get<T>(path: string, signal: AbortSignal): Promise<T> {
 }
 
 export const api = {
+  settings: (signal: AbortSignal) => get<ServerSettings>("/settings", signal),
   me: (signal: AbortSignal) => get<{ userId: string; guilds: Guild[]; manageGuildIds?: string[] }>("/me", signal),
   auditLogs: (guildId: string, { limit, offset, action, from, to }: AuditLogQuery, signal: AbortSignal) => {
     const query = new URLSearchParams({ limit: String(limit), offset: String(offset) })

@@ -73,6 +73,7 @@ internal fun Application.apiModule(
     trustedProxyHops: Int = 0,
     deletions: RecordingDeletionQueue = RecordingDeletionQueue.Unconfigured,
     policies: PolicyStore = PolicyStore.Unconfigured,
+    settings: SettingsResponse = SettingsResponse.fromEnvironment(emptyMap()),
     signDownload: suspend (ExportKey, Duration, Boolean) -> String,
 ) {
     val logger = environment.log
@@ -150,6 +151,9 @@ internal fun Application.apiModule(
                     reads.guildsByIds(session.guildIds.mapTo(mutableSetOf(), UUID::fromString))
                 }
                 call.respond(MeResponse(session.userId, session.guildIds, guilds.map(::GuildResponse), session.manageGuildIds))
+            }
+            authenticatedGet("/settings", tokens, cookies, audit) { _ ->
+                call.respond(settings)
             }
             authenticatedGet("/recordings", tokens, cookies, audit) { session ->
                 val query = call.request.queryParameters
