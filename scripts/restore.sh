@@ -65,16 +65,20 @@ VER="$(dc run --rm -T --entrypoint sh mariadb -c \
 [ -n "$VER" ] || fail "Flyway 履歴が読めない"
 ok "最新の Flyway version: $VER"
 
-log "c. S3 を同期 (/backup → s3://$BUCKET)"
+log "c. S3 を同期 ($BACKUP/s3 → s3://$BUCKET)"
+LS_ID="$(dc ps -q localstack 2>/dev/null || true)"
+[ -n "$LS_ID" ] || fail "localstack が起動していない（docker compose up -d localstack が必要）"
+docker cp "$BACKUP/s3/." "$LS_ID:/tmp/vorelis-restore" || fail "S3 のコピーに失敗した"
 if [ "$S3_DELETE" -eq 1 ]; then
-  dc run --rm -T -v "$BACKUP/s3:/backup:ro" --entrypoint /bin/sh localstack -c \
-    'awslocal s3 sync --delete /backup "s3://$VORELIS_S3_BUCKET"' || fail "S3 の同期に失敗した"
+  dc exec -T localstack sh -c 'awslocal s3 sync --delete /tmp/vorelis-restore "s3://$VORELIS_S3_BUCKET"' \
+    || fail "S3 の同期に失敗した"
   ok "S3 を同期（バックアップに無いオブジェクトは削除）"
 else
-  dc run --rm -T -v "$BACKUP/s3:/backup:ro" --entrypoint /bin/sh localstack -c \
-    'awslocal s3 sync /backup "s3://$VORELIS_S3_BUCKET"' || fail "S3 の同期に失敗した"
+  dc exec -T localstack sh -c 'awslocal s3 sync /tmp/vorelis-restore "s3://$VORELIS_S3_BUCKET"' \
+    || fail "S3 の同期に失敗した"
   ok "S3 を同期（既存オブジェクトは残す）"
 fi
+dc exec -T localstack rm -rf /tmp/vorelis-restore >/dev/null 2>&1 || true
 
 log "d. 件数"
 dc run --rm -T --entrypoint sh mariadb -c \

@@ -46,8 +46,12 @@ ok "db.sql $(wc -c < "$OUT/db.sql") bytes"
 
 log "b. S3 を同期 (s3://$BUCKET → $OUT/s3)"
 mkdir -p "$OUT/s3"
-dc run --rm -T -v "$OUT/s3:/backup" --entrypoint /bin/sh localstack -c \
-  'awslocal s3 sync "s3://$VORELIS_S3_BUCKET" /backup' || fail "S3 の同期が失敗した"
+LS_ID="$(dc ps -q localstack 2>/dev/null || true)"
+[ -n "$LS_ID" ] || fail "localstack が起動していない（docker compose up -d localstack が必要）"
+dc exec -T localstack sh -c 'rm -rf /tmp/vorelis-backup && mkdir -p /tmp/vorelis-backup && awslocal s3 sync "s3://$VORELIS_S3_BUCKET" /tmp/vorelis-backup' \
+  || fail "S3 の同期が失敗した"
+docker cp "$LS_ID:/tmp/vorelis-backup/." "$OUT/s3" || fail "S3 のコピーに失敗した"
+dc exec -T localstack rm -rf /tmp/vorelis-backup >/dev/null 2>&1 || true
 ok "S3 オブジェクト $(find "$OUT/s3" -type f | wc -l | tr -d ' ') 件"
 
 log "c. manifest.json"
