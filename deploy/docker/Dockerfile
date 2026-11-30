@@ -40,11 +40,13 @@ EXPOSE 8080
 HEALTHCHECK --interval=10s --timeout=3s --start-period=30s \
     CMD ["bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080"]
 
+# 静的ビルドの ffmpeg をコピーする。apt（Ubuntu のアーカイブ）に依存すると
+# ランナーのネットワーク次第でビルドが落ちるため（2026-11-30 に発生）。
+FROM mwader/static-ffmpeg:7.1.1-amd64 AS ffmpeg
+
 FROM runtime AS runtime-worker
-# ffmpeg はミックスに必要。apt の一時的な失敗でビルドが落ちないようリトライを付ける。
-RUN apt-get -o Acquire::Retries=5 update \
-    && apt-get -y -o Acquire::Retries=5 install --no-install-recommends ffmpeg \
-    && rm -rf /var/lib/apt/lists/*
+COPY --from=ffmpeg /ffmpeg /usr/local/bin/ffmpeg
+COPY --from=ffmpeg /ffprobe /usr/local/bin/ffprobe
 USER 10001:10001
 
 FROM runtime-${APP} AS final
