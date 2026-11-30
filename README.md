@@ -161,6 +161,10 @@ docker info
 JAVA_HOME=/usr/lib/jvm/java-25-openjdk-amd64 ./gradlew :modules:persistence-mariadb:test
 ```
 
+既存データがある DB へのアップグレード（V5 / V8 / V10）は `MigrationUpgradeTest` が検証する
+（Flyway `target` で旧スキーマを作ってデータを入れ、最新へ migrate して validate。ADR 0036）。
+`./gradlew :modules:persistence-mariadb:test --tests '*MigrationUpgradeTest*'` で単独実行できる。
+
 ## 音声セグメントのストレージ
 
 `LocalSpool(root)` は確定したセグメントを再起動後の `list()` で復元する。
