@@ -93,8 +93,18 @@ VC に人が来たら自動で録音を開始し、無人になったら停止�
 | `excludedChannels` | `[]` | 除外チャンネル |
 | `excludedUsers` | `[]` | 人数に数えないユーザー |
 | `maximumDurationSeconds` | 無制限 | 1 回の録音の最大秒数 |
+| `allowedRoleIds` | `[]` | 人数に数える Discord ロール ID（空は全員。指定すると、いずれかのロールを持つ参加者だけ数える） |
 
-退出と参加を繰り返すとタイマーはリセットされる。Allowed Roles は未実装。VC は同時に 1 つだけ録音する。
+退出と参加を繰り返すとタイマーはリセットされる。VC は同時に 1 つだけ録音する。
+
+
+Allowed Roles の設定例（ロール `111…` または `222…` を持つ人だけで開始・停止を判定する。API の `PUT /guilds/{id}/policies` で設定できる。Web 画面では未対応）:
+
+```json
+{ "settings": { "enabled": true, "allowedRoleIds": ["111111111111111111", "222222222222222222"] } }
+```
+
+ロール変更をリアルタイムに反映するには Bot の Developer Portal で Server Members Intent を有効にし、`GUILD_MEMBERS` を要求する必要がある（[ADR 0027](docs/adr/0027-allowed-roles.md)）。
 再起動時に状態は復元せず、起動時の人数から数え直す。
 
 ## Web 管理画面

@@ -23,10 +23,10 @@ import java.time.Instant
 import java.util.UUID
 
 /**
- * Automatic recording settings (design 7.2). Allowed Roles and Retention Period are not part of this model:
- * retention is handled by the retention job, and role filtering is not implemented.
+ * Automatic recording settings (design 7.2). Retention Period is not part of this model (the retention job handles it).
  *
  * An empty [targetChannels] means every voice channel that is not in [excludedChannels].
+ * An empty [allowedRoleIds] means everyone counts; otherwise only members holding at least one of these Discord roles do.
  */
 data class RecordingPolicySettings(
     val enabled: Boolean = false,
@@ -38,6 +38,7 @@ data class RecordingPolicySettings(
     val excludedUsers: Set<ULong> = emptySet(),
     /** Null means unlimited. */
     val maximumDurationSeconds: Long? = null,
+    val allowedRoleIds: Set<ULong> = emptySet(),
 ) {
     companion object {
         const val MAX_SECONDS = 7L * 24 * 3600
@@ -45,7 +46,7 @@ data class RecordingPolicySettings(
         const val MAX_IDS = 1000
         val KEYS = setOf(
             "enabled", "targetChannels", "minimumMembers", "startDelaySeconds", "stopDelaySeconds",
-            "excludedChannels", "excludedUsers", "maximumDurationSeconds",
+            "excludedChannels", "excludedUsers", "maximumDurationSeconds", "allowedRoleIds",
         )
 
         /**
@@ -85,6 +86,7 @@ data class RecordingPolicySettings(
                     (s["maximumDurationSeconds"] as? JsonPrimitive)?.takeUnless { it is JsonNull }
                         ?.let { long("maximumDurationSeconds", it, 1, MAX_SECONDS) }
                 } else default.maximumDurationSeconds,
+                allowedRoleIds = s["allowedRoleIds"]?.let { ids("allowedRoleIds", it) } ?: default.allowedRoleIds,
             )
         }
 

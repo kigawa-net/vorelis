@@ -185,4 +185,103 @@ class AutoRecordEngineTest {
         e.enter(30u, 7u)
         assertEquals(AutoAction.Join(30u), e.at(0).action)
     }
+
+    private fun roles(vararg ids: ULong) = ids.toSet()
+
+    private fun rolePolicy(allowed: Set<ULong>, min: Int = 1, start: Long = 5, stop: Long = 5, excludedUsers: Set<ULong> = emptySet()) =
+        policy(min = min, start = start, stop = stop, excludedUsers = excludedUsers).copy(allowedRoleIds = allowed)
+
+    private fun AutoRecordEngine.joinWith(user: ULong, at: Long, r: Set<ULong>, state: RecorderState = RecorderState.IDLE, rec: ULong? = null) =
+        onVoiceChange(ch, user, true, at * sec, state, rec, r)
+
+    private fun AutoRecordEngine.setRoles(user: ULong, at: Long, r: Set<ULong>, state: RecorderState = RecorderState.IDLE, rec: ULong? = null) =
+        onRolesChange(ch, user, r, at * sec, state, rec)
+
+    @Test
+    fun `empty allowed roles counts everyone regardless of roles`() {
+        val e = engine(rolePolicy(emptySet(), start = 0))
+        assertEquals(AutoAction.Join(ch), e.joinWith(5u, 0, roles(99u)).action)
+        assertEquals(AutoAction.Join(ch), engine(rolePolicy(emptySet(), start = 0)).joinWith(5u, 0, emptySet()).action)
+    }
+
+    @Test
+    fun `only holders of an allowed role are counted and the start delay uses that count`() {
+        val e = engine(rolePolicy(roles(100u, 200u), min = 2, start = 5))
+        assertEquals(AutoAction.None, e.joinWith(5u, 0, roles(100u)).action)
+        assertEquals(AutoAction.None, e.joinWith(6u, 0, roles(300u)).action)
+        assertEquals(AutoAction.None, e.joinWith(7u, 0, emptySet()).action)
+        assertEquals(1, e.countOf(ch))
+        assertEquals(AutoAction.None, e.at(50).action)
+        assertEquals(AutoAction.None, e.joinWith(8u, 50, roles(300u, 200u)).action)
+        assertEquals(2, e.countOf(ch))
+        assertEquals(AutoAction.None, e.at(54).action)
+        assertEquals(AutoAction.Join(ch), e.at(55).action)
+    }
+
+    @Test
+    fun `the stop delay counts only allowed members`() {
+        val e = engine(rolePolicy(roles(100u), stop = 10, start = 0))
+        e.joinWith(5u, 0, roles(100u))
+        e.joinWith(6u, 0, roles(300u))
+        val rec = RecorderState.RECORDING
+        assertEquals(AutoAction.None, e.at(1, rec, ch).action)
+        e.onVoiceChange(ch, 5u, false, 20 * sec, rec, ch)
+        assertEquals(AutoAction.None, e.at(29, rec, ch).action)
+        assertEquals(AutoAction.Stop, e.at(30, rec, ch).action)
+    }
+
+    @Test
+    fun `gaining an allowed role starts the countdown and losing it cancels it`() {
+        val e = engine(rolePolicy(roles(100u), start = 5))
+        e.joinWith(5u, 0, emptySet())
+        assertEquals(AutoAction.None, e.at(100).action)
+        assertEquals(5 * sec + 100 * sec, e.setRoles(5u, 100, roles(100u)).nextCheckNanos)
+        assertEquals(AutoAction.None, e.setRoles(5u, 103, emptySet()).action)
+        assertEquals(AutoAction.None, e.at(120).action)
+        e.setRoles(5u, 130, roles(100u))
+        assertEquals(AutoAction.Join(ch), e.at(135).action)
+    }
+
+    @Test
+    fun `losing the last allowed role while recording stops after the stop delay and regaining it prevents that`() {
+        val e = engine(rolePolicy(roles(100u), start = 0, stop = 10))
+        val rec = RecorderState.RECORDING
+        e.joinWith(5u, 0, roles(100u))
+        e.at(1, rec, ch)
+        e.setRoles(5u, 10, emptySet(), rec, ch)
+        assertEquals(AutoAction.None, e.at(19, rec, ch).action)
+        assertEquals(AutoAction.Stop, e.at(20, rec, ch).action)
+
+        val f = engine(rolePolicy(roles(100u), start = 0, stop = 10))
+        f.joinWith(5u, 0, roles(100u))
+        f.at(1, rec, ch)
+        f.setRoles(5u, 10, emptySet(), rec, ch)
+        f.setRoles(5u, 15, roles(100u), rec, ch)
+        assertEquals(AutoAction.None, f.at(40, rec, ch).action)
+    }
+
+    @Test
+    fun `role updates for users who are not in the channel are ignored`() {
+        val e = engine(rolePolicy(roles(100u), start = 0))
+        assertEquals(AutoAction.None, e.setRoles(5u, 0, roles(100u)).action)
+        assertEquals(0, e.countOf(ch))
+    }
+
+    @Test
+    fun `excluded users and the bot stay uncounted even with an allowed role`() {
+        val e = engine(rolePolicy(roles(100u), start = 0, excludedUsers = setOf(7u)))
+        assertEquals(AutoAction.None, e.joinWith(bot, 0, roles(100u)).action)
+        assertEquals(AutoAction.None, e.joinWith(7u, 0, roles(100u)).action)
+        assertEquals(0, e.countOf(ch))
+        assertEquals(AutoAction.Join(ch), e.joinWith(8u, 0, roles(100u)).action)
+    }
+
+    @Test
+    fun `a rejoin replaces the stored roles`() {
+        val e = engine(rolePolicy(roles(100u), start = 100))
+        e.joinWith(5u, 0, roles(100u))
+        e.leave(5u, 1)
+        e.joinWith(5u, 2, emptySet())
+        assertEquals(0, e.countOf(ch))
+    }
 }

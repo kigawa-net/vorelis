@@ -48,14 +48,22 @@ internal class AutoRecordDriver(
     private val wake = Channel<Unit>(Channel.CONFLATED)
     private val job: Job = scope.launch { loop() }
 
-    fun voiceChanged(channelId: ULong, userId: ULong, joined: Boolean) {
-        synchronized(lock) { if (joined) engine.enter(channelId, userId) else engine.leave(channelId, userId) }
+    fun voiceChanged(channelId: ULong, userId: ULong, joined: Boolean, roleIds: Set<ULong> = emptySet()) {
+        synchronized(lock) { if (joined) engine.enter(channelId, userId, roleIds) else engine.leave(channelId, userId) }
         wake.trySend(Unit)
     }
 
-    /** Current occupants (channel to users) at startup. */
-    fun snapshot(occupants: Map<ULong, Collection<ULong>>) {
-        synchronized(lock) { occupants.forEach { (channel, users) -> users.forEach { engine.enter(channel, it) } } }
+    /** The roles of a user in a voice channel changed. */
+    fun rolesChanged(channelId: ULong, userId: ULong, roleIds: Set<ULong>) {
+        synchronized(lock) { engine.updateRoles(channelId, userId, roleIds) }
+        wake.trySend(Unit)
+    }
+
+    /** Current occupants (channel to user to role IDs) at startup. */
+    fun snapshot(occupants: Map<ULong, Collection<ULong>>, roles: Map<ULong, Set<ULong>> = emptyMap()) {
+        synchronized(lock) {
+            occupants.forEach { (channel, users) -> users.forEach { engine.enter(channel, it, roles[it].orEmpty()) } }
+        }
         wake.trySend(Unit)
     }
 

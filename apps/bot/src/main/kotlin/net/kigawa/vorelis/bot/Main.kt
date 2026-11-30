@@ -199,6 +199,7 @@ private suspend fun runBot(
         guild.updateCommands().addCommands(recordCommandData()).complete()
         driver.snapshot(
             guild.voiceChannels.associate { it.idLong.toULong() to it.members.map { member -> member.idLong.toULong() } },
+            guild.voiceChannels.flatMap { it.members }.associate { it.idLong.toULong() to roleIdsOf(it) },
         )
         select<Unit> {
             stop.onAwait { }

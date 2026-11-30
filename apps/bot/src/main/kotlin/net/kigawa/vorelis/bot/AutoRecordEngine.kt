@@ -21,7 +21,8 @@ internal data class Decision(val action: AutoAction, val nextCheckNanos: Long? =
  *
  * Rules, per channel with its effective policy ([GuildPolicies.forChannel]):
  *  - a channel is eligible when enabled, in Target Channels (empty = all) and not in Excluded Channels;
- *  - the bot itself and Excluded Users are never counted;
+ *  - the bot itself and Excluded Users are never counted; when Allowed Roles is not empty, only members holding at
+ *    one of those roles are counted (members are tracked with their role IDs, see [updateRoles]);
  *  - idle: an eligible channel with count >= Minimum Members for Start Delay without interruption => Join;
  *  - recording an eligible channel: count 0 for Stop Delay without interruption, or Maximum Duration elapsed => Stop;
  *  - after a recording ended (by this engine, by hand, or because starting failed) the channel is not auto-started
@@ -29,7 +30,7 @@ internal data class Decision(val action: AutoAction, val nextCheckNanos: Long? =
  */
 internal class AutoRecordEngine(private val botUserId: ULong, policies: GuildPolicies = GuildPolicies(RecordingPolicySettings(), emptyMap())) {
     private var policies = policies
-    private val members = HashMap<ULong, MutableSet<ULong>>()
+    private val members = HashMap<ULong, MutableMap<ULong, Set<ULong>>>()
 
     private class Candidate(val channelId: ULong, val sinceNanos: Long)
 
@@ -49,8 +50,21 @@ internal class AutoRecordEngine(private val botUserId: ULong, policies: GuildPol
     }
 
     /** Records who is in which channel without evaluating; use for the initial snapshot. */
-    fun enter(channelId: ULong, userId: ULong) {
-        members.getOrPut(channelId) { HashSet() }.add(userId)
+    fun enter(channelId: ULong, userId: ULong, roleIds: Set<ULong> = emptySet()) {
+        members.getOrPut(channelId) { HashMap() }[userId] = roleIds
+    }
+
+    /** Replaces the roles of a user who is in [channelId]; ignored for someone not tracked there. Does not evaluate. */
+    fun updateRoles(channelId: ULong, userId: ULong, roleIds: Set<ULong>) {
+        members[channelId]?.let { if (userId in it) it[userId] = roleIds }
+    }
+
+    /** A role change followed by an evaluation (the count may have changed). */
+    fun onRolesChange(
+        channelId: ULong, userId: ULong, roleIds: Set<ULong>, nowNanos: Long, recorder: RecorderState, recordingChannel: ULong?,
+    ): Decision {
+        updateRoles(channelId, userId, roleIds)
+        return evaluate(nowNanos, recorder, recordingChannel)
     }
 
     fun leave(channelId: ULong, userId: ULong) {
@@ -63,8 +77,9 @@ internal class AutoRecordEngine(private val botUserId: ULong, policies: GuildPol
     /** A voice state change followed by an evaluation. [joined] false means the user left [channelId]. */
     fun onVoiceChange(
         channelId: ULong, userId: ULong, joined: Boolean, nowNanos: Long, recorder: RecorderState, recordingChannel: ULong?,
+        roleIds: Set<ULong> = emptySet(),
     ): Decision {
-        if (joined) enter(channelId, userId) else leave(channelId, userId)
+        if (joined) enter(channelId, userId, roleIds) else leave(channelId, userId)
         return evaluate(nowNanos, recorder, recordingChannel)
     }
 
@@ -144,7 +159,9 @@ internal class AutoRecordEngine(private val botUserId: ULong, policies: GuildPol
     }
 
     private fun qualified(channelId: ULong, p: RecordingPolicySettings): Int =
-        members[channelId]?.count { it != botUserId && it !in p.excludedUsers } ?: 0
+        members[channelId]?.count { (user, roles) ->
+            user != botUserId && user !in p.excludedUsers && (p.allowedRoleIds.isEmpty() || roles.any { it in p.allowedRoleIds })
+        } ?: 0
 
     private fun seconds(value: Long) = value * 1_000_000_000L
 }

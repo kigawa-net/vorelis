@@ -84,6 +84,7 @@ export interface PolicySettings {
   stopDelaySeconds: number
   excludedChannels: string[]
   excludedUsers: string[]
+  allowedRoleIds: string[]
   maximumDurationSeconds: number | null
 }
 

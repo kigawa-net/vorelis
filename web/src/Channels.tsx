@@ -74,8 +74,11 @@ function PolicyForm({ title, channels, initial, base, onSave, onReset, onClose, 
       stopDelaySeconds: Number(values.stopDelaySeconds),
       excludedChannels: [...excluded],
       excludedUsers: initial.excludedUsers,
+      // The form has no role editor yet, so carry the value through unchanged. It is omitted when the
+      // override does not define it, so the effective policy keeps inheriting the guild default.
+      ...(initial.allowedRoleIds === undefined ? {} : { allowedRoleIds: initial.allowedRoleIds }),
       maximumDurationSeconds: values.maximumDurationSeconds.trim() === "" ? null : Number(values.maximumDurationSeconds),
-    } satisfies PolicySettings
+    } satisfies Partial<PolicySettings>
     if (!base) return full
     return Object.fromEntries(Object.entries(full).filter(([key, value]) =>
       !same(value, (base as unknown as Record<string, unknown>)[key]))) as Partial<PolicySettings>

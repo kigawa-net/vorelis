@@ -42,11 +42,12 @@ internal data class PolicySettingsResponse(
     val excludedChannels: List<String>,
     val excludedUsers: List<String>,
     val maximumDurationSeconds: Long?,
+    val allowedRoleIds: List<String>,
 ) {
     constructor(s: RecordingPolicySettings) : this(
         s.enabled, s.targetChannels.sorted().map { it.toString() }, s.minimumMembers, s.startDelaySeconds,
         s.stopDelaySeconds, s.excludedChannels.sorted().map { it.toString() }, s.excludedUsers.sorted().map { it.toString() },
-        s.maximumDurationSeconds,
+        s.maximumDurationSeconds, s.allowedRoleIds.sorted().map { it.toString() },
     )
 }
 

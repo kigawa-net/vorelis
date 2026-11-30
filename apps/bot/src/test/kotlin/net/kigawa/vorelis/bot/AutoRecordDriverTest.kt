@@ -62,4 +62,22 @@ class AutoRecordDriverTest {
         driver.close()
         scope.cancel()
     }
+
+    @Test
+    fun `snapshot roles decide who counts and a role change starts the recording`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val target = FakeTarget()
+        val policies = GuildPolicies(
+            RecordingPolicySettings(true, setOf(10uL), 1, 0, 0, emptySet(), emptySet(), null, setOf(100uL)), emptyMap(),
+        )
+        val driver = AutoRecordDriver(scope, AutoRecordEngine(1u, policies), target, pollMillis = 20)
+        driver.snapshot(mapOf(10uL to listOf(5uL)), mapOf(5uL to setOf(200uL)))
+        delay(200)
+        assertEquals(emptyList<String>(), target.log.toList())
+        driver.rolesChanged(10uL, 5uL, setOf(100uL))
+        await(target, 1)
+        assertEquals(listOf("start 10"), target.log.toList())
+        driver.close()
+        scope.cancel()
+    }
 }

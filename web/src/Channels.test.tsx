@@ -20,7 +20,7 @@ const channels = [
 ]
 const defaults: PolicySettings = {
   enabled: false, targetChannels: [], minimumMembers: 1, startDelaySeconds: 10, stopDelaySeconds: 30,
-  excludedChannels: [], excludedUsers: ["7"], maximumDurationSeconds: null,
+  excludedChannels: [], excludedUsers: ["7"], allowedRoleIds: [], maximumDurationSeconds: null,
 }
 const policies = (over: Partial<Policies> = {}): Policies => ({
   guildId: "guild-two", configured: false, default: defaults, overrides: [], ...over,
@@ -69,7 +69,7 @@ describe("Channels", () => {
     expect(await screen.findByText("保存しました。")).toBeTruthy()
     expect(api.savePolicy).toHaveBeenCalledWith("guild-two", null, {
       enabled: true, targetChannels: ["201"], minimumMembers: 2, startDelaySeconds: 10, stopDelaySeconds: 30,
-      excludedChannels: [], excludedUsers: ["7"], maximumDurationSeconds: null,
+      excludedChannels: [], excludedUsers: ["7"], allowedRoleIds: [], maximumDurationSeconds: null,
     })
   })
 
