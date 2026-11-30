@@ -1,0 +1,113 @@
+groups:
+  - name: vorelis-recording
+    rules:
+      - alert: VorelisPacketLossHigh
+        expr: |
+          sum(rate(vorelis_audio_packet_loss_total[5m]))
+            / clamp_min(sum(rate(vorelis_audio_packets_total[5m])), 1) > 0.05
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: 音声パケットの欠損率が 5% を超えている
+          description: 5 分間の欠損パケット / 受信パケットが 5% 超。回線・VC の負荷・チャンネル容量を確認する。
+
+      - alert: VorelisBufferSaturated
+        expr: max(vorelis_recording_buffer_usage_ratio) > 0.8
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: 録音バッファが 80% を超えている
+          description: 消費が追いついていない。スプールの I/O と CPU を確認する（ADR 0031）。
+
+      - alert: VorelisReconnectStorm
+        expr: sum(rate(vorelis_voice_reconnects_total[15m])) > 0.1
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: VC 再接続が頻発している
+          description: 15 分あたり 1.5 回以上。Discord 側の障害かネットワークを確認する（ADR 0022）。
+
+      - alert: VorelisVoiceConnectionLost
+        expr: |
+          sum(vorelis_active_sessions) > 0
+            unless on() sum(vorelis_voice_connections) > 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: セッションはあるが VC 接続が無い
+          description: 録音セッションが残っているのに音声接続が無い。bot の状態を確認する。
+
+  - name: vorelis-jobs
+    rules:
+      - alert: VorelisJobBacklog
+        expr: max(vorelis_jobs_pending) > 50
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: 処理待ちジョブが 50 件を超えている
+          description: ワーカーが足りないか、失敗で再試行が滞留している。ジョブ種別と直近の失敗を確認する。
+
+      - alert: VorelisJobFailures
+        expr: sum by (type) (rate(vorelis_jobs_total{result="failure"}[10m])) > 0.1
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: ジョブの失敗が継続している ({{ $labels.type }})
+          description: 10 分あたり 6 件以上の失敗。last_error と依存サービス（S3/DB/STT/LLM）を確認する。
+
+      - alert: VorelisUploadFailures
+        expr: sum(rate(vorelis_upload_failures_total[10m])) > 0.2
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: S3 へのアップロード失敗が継続している
+          description: バケット・認証情報・エンドポイント・ネットワークを確認する。スプールは削除されないのでデータは残る。
+
+      - alert: VorelisJobDurationSlow
+        expr: |
+          histogram_quantile(0.95, sum by (le, type) (rate(vorelis_job_duration_seconds_bucket[15m]))) > 300
+        for: 15m
+        labels:
+          severity: info
+        annotations:
+          summary: ジョブの p95 が 5 分を超えている ({{ $labels.type }})
+          description: ミックスの ffmpeg、文字起こしの待ち時間、DB の遅延を確認する。
+
+  - name: vorelis-api
+    rules:
+      - alert: VorelisApi5xx
+        expr: |
+          sum(rate(ktor_http_server_requests_seconds_count{status=~"5.."}[5m]))
+            / clamp_min(sum(rate(ktor_http_server_requests_seconds_count[5m])), 1) > 0.01
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: API の 5xx 率が 1% を超えている
+          description: 依存（MariaDB/S3）と直近のデプロイを確認する。ログにトレース ID が出る（ADR 0033）。
+
+      - alert: VorelisApiLatencyHigh
+        expr: |
+          histogram_quantile(0.95, sum by (le) (rate(ktor_http_server_requests_seconds_bucket[5m]))) > 0.5
+        for: 15m
+        labels:
+          severity: info
+        annotations:
+          summary: API の p95 が 500ms を超えている
+          description: 設計目標（通常のメタデータ取得 p95 500ms 以内）を超えている。
+
+      - alert: VorelisMetricsMissing
+        expr: absent(vorelis_jobs_pending)
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: Vorelis のメトリクスが取得できていない
+          description: スクレイプ設定・トークン（VORELIS_METRICS_TOKEN）・ポートを確認する（ADR 0015）。

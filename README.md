@@ -443,6 +443,8 @@ MariaDB の `LIKE '%語%'` による部分一致で、索引は使えないた�
 API、worker、bot が Micrometer + Prometheus 形式のメトリクスを公開する（pull 方式。トレースは下の「トレーシング」）。
 メトリクスの一覧、タグ、認可、カーディナリティ方針は [ADR 0015](docs/adr/0015-metrics.md) を参照。
 
+SLO・アラート条件・一次対応は [docs/operations/monitoring.md](docs/operations/monitoring.md)、アラートルールは [deploy/prometheus/alerts.yaml](deploy/prometheus/alerts.yaml)（[ADR 0038](docs/adr/0038-monitoring-alerts.md)）。ルールは CI で `promtool check rules` を通す。
+
 | 環境変数 | 内容 |
 | --- | --- |
 | `VORELIS_METRICS_TOKEN` | API・worker・bot 共通のスクレイプ用トークン。未設定なら無効（API は `/metrics` が 404、worker・bot は HTTP サーバーを起動しない） |

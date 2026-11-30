@@ -41,6 +41,8 @@ jobs:
           helm lint deploy/helm/vorelis --set web.enabled=true
           helm template vorelis deploy/helm/vorelis --set web.enabled=true \
             --set web.ingress.enabled=true --set web.ingress.host=vorelis.example.com > /dev/null
+      - name: Validate Prometheus alert rules
+        run: docker run --rm -v "$PWD/deploy/prometheus:/rules" --entrypoint promtool prom/prometheus:v2.54.1 check rules /rules/alerts.yaml
       - name: Validate Compose configuration
         run: docker compose --env-file .env.example --profile bot config --quiet
 
