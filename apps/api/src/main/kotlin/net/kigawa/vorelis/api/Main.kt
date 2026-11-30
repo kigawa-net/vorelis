@@ -41,7 +41,7 @@ fun main() {
                         apiModule(
                             config.web, authorization, tokens, oauth, MariaDbRecordingReads(db), metrics,
                             RepositoryAuditSink(db.auditLogs), RateLimiter(config.rateLimit), config.rateLimit.trustedProxyHops,
-                            JobRecordingDeletionQueue(db.jobs),
+                            JobRecordingDeletionQueue(db.jobs), MariaDbPolicyStore(db),
                             storage::presignedGetUrl,
                         )
                     }.start(wait = true)

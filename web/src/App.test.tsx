@@ -95,8 +95,8 @@ describe("Recordings", () => {
     expect(within(row).getByText(new Intl.DateTimeFormat(undefined, {
       dateStyle: "medium", timeStyle: "medium",
     }).format(new Date(summary.startedAt!)))).toBeTruthy()
-    expect(screen.getAllByText("準備中")).toHaveLength(4)
-    expect(screen.queryByRole("link", { name: /Live sessions|Channels|Transcripts|Settings/ })).toBeNull()
+    expect(screen.getAllByText("準備中")).toHaveLength(3)
+    expect(screen.queryByRole("link", { name: /Live sessions|Transcripts|Settings/ })).toBeNull()
 
     fireEvent.click(within(row).getByRole("link", { name: channel.name }))
     expect(await screen.findByRole("heading", { name: channel.name })).toBeTruthy()

@@ -5,12 +5,13 @@ import {
 import type { LoaderFunctionArgs, RouteObject } from "react-router"
 import { ApiError, discordLoginUrl } from "./api"
 import { AuditLogs, loadAuditLogs } from "./AuditLogs"
+import { ChannelsPage, loadChannels } from "./Channels"
 import { loadRecordings, Recordings } from "./Recordings"
 import { loadRecording, RecordingDetailPage } from "./RecordingDetail"
 import { loadSearch, SearchPage } from "./Search"
 import { loginPath, visit } from "./navigation"
 
-const planned = ["Live sessions", "Channels", "Transcripts", "Settings"]
+const planned = ["Live sessions", "Transcripts", "Settings"]
 
 function Shell() {
   const navigation = useNavigation()
@@ -21,6 +22,7 @@ function Shell() {
         <nav aria-label="メインメニュー">
           <ul className="nav-list">
             <li><NavLink to="/recordings">Recordings</NavLink></li>
+            <li><NavLink to="/channels">Channels</NavLink></li>
             <li><NavLink to="/audit-logs">Audit Logs</NavLink></li>
             {planned.map((item) => (
               <li key={item} className="planned"><span>{item}</span><small>準備中</small></li>
@@ -69,6 +71,7 @@ function LoadError() {
       <h1>
         {pathname === "/recordings" ? "Recordings"
           : pathname === "/audit-logs" ? "Audit Logs"
+            : pathname === "/channels" ? "Channels"
             : pathname === "/search" ? "検索"
               : "録音詳細"}
       </h1>
@@ -130,6 +133,13 @@ export const routes: RouteObject[] = [
         path: "audit-logs",
         element: <AuditLogs />,
         loader: requireSession(loadAuditLogs),
+        errorElement: <LoadError />,
+        hydrateFallbackElement: <Loading />,
+      },
+      {
+        path: "channels",
+        element: <ChannelsPage />,
+        loader: requireSession(loadChannels),
         errorElement: <LoadError />,
         hydrateFallbackElement: <Loading />,
       },

@@ -351,6 +351,8 @@ Cookie、または同じセッショントークンを入れた `Authorization: 
 | `/api/v1/recordings/{id}/exports/{exportId}/download` | 5 分間有効な署名付き URL（JSON の `url`）。`?disposition=attachment` で添付ファイルとして取得 |
 | `/api/v1/guilds/{guildId}/channels` | DB に登録されている Guild のチャンネル |
 | `/api/v1/guilds/{guildId}/audit-logs?limit=&offset=&action=&from=&to=` | 監査ログ（新しい順）。**サーバー管理権限（MANAGE_GUILD / ADMINISTRATOR）が必要**で、無ければ `403`。`limit` は 1–200（既定 50）、`offset` は 0 以上。`action` は完全一致、末尾が `.` なら前方一致（例 `consent.`）。`from`（含む）/`to`（含まない）は ISO-8601。項目は `id` / `action` / `actorUserId` / `details` / `createdAt` |
+| `GET /api/v1/guilds/{guildId}/policies` | 録音ポリシー（Guild 既定と、チャンネル別の上書き一覧）。**サーバー管理権限が必要**（無ければ `403`）。未設定なら既定値。チャンネルは内部 UUID と Discord ID の両方 |
+| `PUT /api/v1/guilds/{guildId}/policies` | body `{ "channelId"?: 内部UUID, "settings": {...} }`。**管理権限が必要**、`Origin` / `Sec-Fetch-Site` を検証（CSRF）。不正項目は `400`（`error.fields` に項目別）。チャンネルの `settings` が空なら上書きを解除。監査は `policy.update`。Web は `/channels` で編集できる。ボットへの反映は次回のポリシー読み込み（起動時 / `/record auto` 後）で、即時ではない（[ADR 0026](docs/adr/0026-policy-editing.md)） |
 
 録音の削除は `DELETE /api/v1/recordings/{id}` で要求する。完了を待たず `202` と `{"status":"accepted"}` を返し、
 実際の削除（S3 の音声、文字起こし・議事録を含む DB の行）は worker が非同期に行う。終了していない録音は `409` を返す。

@@ -26,6 +26,9 @@ import io.ktor.server.routing.Route
 import io.ktor.server.routing.RoutingContext
 import io.ktor.server.routing.delete
 import io.ktor.server.routing.get
+import io.ktor.server.routing.put
+import io.ktor.server.request.receiveText
+import kotlinx.serialization.json.JsonPrimitive
 import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
 import kotlinx.coroutines.CancellationException
@@ -68,6 +71,7 @@ internal fun Application.apiModule(
     rateLimiter: RateLimiter = RateLimiter(),
     trustedProxyHops: Int = 0,
     deletions: RecordingDeletionQueue = RecordingDeletionQueue.Unconfigured,
+    policies: PolicyStore = PolicyStore.Unconfigured,
     signDownload: suspend (ExportKey, Duration, Boolean) -> String,
 ) {
     val logger = environment.log
@@ -187,10 +191,7 @@ internal fun Application.apiModule(
                 call.respond(detail)
             }
             authenticatedDelete("/recordings/{id}", tokens, cookies, audit) { session ->
-                val origin = call.request.headers[HttpHeaders.Origin]
-                if (call.request.headers["Sec-Fetch-Site"] == "cross-site" || (origin != null && origin != web.origin)) {
-                    throw forbidden()
-                }
+                requireSameOrigin(call, web)
                 val id = parseUuid(call.parameters["id"])
                 withContext(Dispatchers.IO) {
                     val recording = reads.authorizedRecording(id, session)
@@ -261,6 +262,35 @@ internal fun Application.apiModule(
                 }
                 call.respond(logs.map(::AuditLogResponse))
             }
+            authenticatedGet("/guilds/{guildId}/policies", tokens, cookies, audit) { session ->
+                val guildId = parseUuid(call.parameters["guildId"])
+                requireManage(session, guildId)
+                val response = withContext(Dispatchers.IO) { buildPoliciesResponse(guildId, policies.stored(guildId), reads.channels(guildId)) }
+                call.respond(response)
+            }
+            authenticatedPut("/guilds/{guildId}/policies", tokens, cookies, audit) { session ->
+                requireSameOrigin(call, web)
+                val guildId = parseUuid(call.parameters["guildId"])
+                requireManage(session, guildId)
+                val update = parsePolicyUpdate(call.receiveText())
+                withContext(Dispatchers.IO) {
+                    val channelId = update.channelId
+                    if (channelId != null && reads.channel(channelId)?.guildId != guildId) {
+                        throw validationFailed(mapOf("channelId" to "channel does not belong to this guild"))
+                    }
+                    // An empty override means "follow the guild default", so it removes the row.
+                    if (channelId != null && update.settings.isEmpty()) {
+                        policies.deleteOverride(guildId, channelId)
+                    } else {
+                        policies.save(guildId, channelId, update.settings)
+                    }
+                    audit.record(guildId, session.userId.toULongOrNull(), AuditActions.POLICY_UPDATE, buildJsonObject {
+                        channelId?.let { put("channelId", it.toString()) }
+                        (update.settings["enabled"] as? JsonPrimitive)?.let { put("enabled", it) }
+                    })
+                    buildPoliciesResponse(guildId, policies.stored(guildId), reads.channels(guildId))
+                }.let { call.respond(it) }
+            }
             authenticatedGet("/guilds/{guildId}/channels", tokens, cookies, audit) { session ->
                 val guildId = parseUuid(call.parameters["guildId"])
                 requireGuild(session, guildId)
@@ -289,6 +319,24 @@ private fun Route.authenticatedGet(
     handler: suspend RoutingContext.(SessionClaims) -> Unit,
 ) {
     get(path) { authenticated(path, tokens, cookies, audit, handler) }
+}
+
+private fun Route.authenticatedPut(
+    path: String,
+    tokens: SessionTokens,
+    cookies: AuthCookies,
+    audit: SafeAuditSink,
+    handler: suspend RoutingContext.(SessionClaims) -> Unit,
+) {
+    put(path) { authenticated(path, tokens, cookies, audit, handler) }
+}
+
+/** CSRF defence for cookie-authenticated state changes: refuse cross-site fetches and foreign Origins. */
+internal fun requireSameOrigin(call: ApplicationCall, web: WebConfig) {
+    val origin = call.request.headers[HttpHeaders.Origin]
+    if (call.request.headers["Sec-Fetch-Site"] == "cross-site" || (origin != null && origin != web.origin)) {
+        throw forbidden()
+    }
 }
 
 private fun Route.authenticatedDelete(
@@ -369,6 +417,7 @@ internal class ApiFailure(
     val code: String,
     message: String,
     val denial: Denial? = null,
+    val fields: Map<String, String>? = null,
 ) : RuntimeException(message)
 
 internal fun badRequest() = ApiFailure(HttpStatusCode.BadRequest, "bad_request", "Invalid request")
@@ -379,6 +428,6 @@ private fun notFound() = ApiFailure(HttpStatusCode.NotFound, "not_found", "Resou
 
 internal suspend fun ApplicationCall.respondError(failure: ApiFailure) {
     if (failure.status == HttpStatusCode.Unauthorized) response.header(HttpHeaders.WWWAuthenticate, "Bearer")
-    val body = Json.encodeToString(ErrorResponse(ErrorDetails(failure.code, failure.message.orEmpty())))
+    val body = Json.encodeToString(ErrorResponse(ErrorDetails(failure.code, failure.message.orEmpty(), failure.fields)))
     respondText(body, ContentType.Application.Json, failure.status)
 }

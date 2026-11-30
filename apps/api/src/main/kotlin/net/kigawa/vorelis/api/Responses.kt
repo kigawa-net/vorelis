@@ -19,7 +19,7 @@ internal data class HealthResponse(val status: String)
 internal data class ErrorResponse(val error: ErrorDetails)
 
 @Serializable
-internal data class ErrorDetails(val code: String, val message: String)
+internal data class ErrorDetails(val code: String, val message: String, val fields: Map<String, String>? = null)
 
 @Serializable
 internal data class MeResponse(

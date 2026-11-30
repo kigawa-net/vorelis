@@ -65,10 +65,7 @@ internal fun Route.discordAuthRoutes(
         call.respondRedirect(web.origin + redirect)
     }
     post("/auth/logout") {
-        val origin = call.request.headers[HttpHeaders.Origin]
-        if (call.request.headers["Sec-Fetch-Site"] == "cross-site" || (origin != null && origin != web.origin)) {
-            throw forbidden()
-        }
+        requireSameOrigin(call, web)
         cookies.writeSession(call, "", 0)
         call.respond(HttpStatusCode.NoContent)
     }

@@ -14,6 +14,7 @@ import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.isNull
 import org.jetbrains.exposed.v1.jdbc.Database
+import org.jetbrains.exposed.v1.jdbc.deleteWhere
 import org.jetbrains.exposed.v1.jdbc.insert
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
@@ -114,6 +115,9 @@ data class GuildPolicies(val default: RecordingPolicySettings, val byChannel: Ma
     fun forChannel(discordChannelId: ULong): RecordingPolicySettings = byChannel[discordChannelId] ?: default
 }
 
+/** Stored (not merged) settings: [default] is null until one is saved; [overrides] holds only the keys each channel overrides. */
+data class StoredPolicies(val default: JsonObject?, val overrides: Map<UUID, JsonObject>)
+
 /**
  * Guild default (channel_id NULL) plus optional per-channel rows. A channel row stores only the keys it overrides;
  * the effective settings are the default's keys overlaid with the channel's.
@@ -164,6 +168,20 @@ class RecordingPolicyRepository internal constructor(private val database: Datab
             rows.firstOrNull { it[RecordingPolicies.channelId] == id }?.let { parseStored(it[RecordingPolicies.settings]) }
         }
         RecordingPolicy(guildId, channelId, RecordingPolicySettings.fromJson(JsonObject((guildRaw ?: emptyMap()) + (channelRaw ?: emptyMap()))))
+    }
+
+    /** Raw stored rows for the guild, keyed by internal channel ID, for editing UIs. */
+    fun listStored(guildId: UUID): StoredPolicies = transaction(database) {
+        val rows = RecordingPolicies.selectAll().where { RecordingPolicies.guildId eq guildId }.toList()
+        StoredPolicies(
+            rows.firstOrNull { it[RecordingPolicies.channelId] == null }?.let { parseStored(it[RecordingPolicies.settings]) },
+            rows.mapNotNull { row -> row[RecordingPolicies.channelId]?.let { it to parseStored(row[RecordingPolicies.settings]) } }.toMap(),
+        )
+    }
+
+    /** Removes one channel's override so it follows the guild default again. Returns true if a row existed. */
+    fun deleteOverride(guildId: UUID, channelId: UUID): Boolean = transaction(database) {
+        RecordingPolicies.deleteWhere { (RecordingPolicies.guildId eq guildId) and (RecordingPolicies.channelId eq channelId) } > 0
     }
 
     /** The guild default and every channel override, resolved, with channels keyed by Discord ID. */

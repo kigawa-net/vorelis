@@ -76,22 +76,63 @@ export interface SearchResponse {
   results: SearchResult[]
 }
 
+export interface PolicySettings {
+  enabled: boolean
+  targetChannels: string[]
+  minimumMembers: number
+  startDelaySeconds: number
+  stopDelaySeconds: number
+  excludedChannels: string[]
+  excludedUsers: string[]
+  maximumDurationSeconds: number | null
+}
+
+export interface Policies {
+  guildId: string
+  configured: boolean
+  default: PolicySettings
+  overrides: {
+    channelId: string
+    discordChannelId: string
+    overrides: Partial<PolicySettings>
+    settings: PolicySettings
+  }[]
+}
+
 export class ApiError extends Error {
-  constructor(readonly status: number, readonly code: string, message: string) {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    message: string,
+    readonly fields: Record<string, string> = {},
+  ) {
     super(message)
   }
 }
 
-async function get<T>(path: string, signal: AbortSignal): Promise<T> {
-  const response = await fetch(apiBase + "/api/v1" + path, { credentials: "include", signal })
-  if (response.ok) return response.json()
-
+async function fail(response: Response): Promise<never> {
   const body = await response.json().catch(() => null)
   throw new ApiError(
     response.status,
     body?.error?.code ?? "request_failed",
     body?.error?.message ?? `HTTP ${response.status}`,
+    body?.error?.fields ?? {},
   )
+}
+
+async function put<T>(path: string, body: unknown): Promise<T> {
+  const response = await fetch(apiBase + "/api/v1" + path, {
+    method: "PUT",
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  })
+  return response.ok ? response.json() : fail(response)
+}
+
+async function get<T>(path: string, signal: AbortSignal): Promise<T> {
+  const response = await fetch(apiBase + "/api/v1" + path, { credentials: "include", signal })
+  return response.ok ? response.json() : fail(response)
 }
 
 export const api = {
@@ -103,6 +144,10 @@ export const api = {
     if (to) query.set("to", to)
     return get<AuditLogEntry[]>(`/guilds/${encodeURIComponent(guildId)}/audit-logs?${query}`, signal)
   },
+  policies: (guildId: string, signal: AbortSignal) =>
+    get<Policies>(`/guilds/${encodeURIComponent(guildId)}/policies`, signal),
+  savePolicy: (guildId: string, channelId: string | null, settings: Partial<PolicySettings>) =>
+    put<Policies>(`/guilds/${encodeURIComponent(guildId)}/policies`, channelId ? { channelId, settings } : { settings }),
   channels: (guildId: string, signal: AbortSignal) =>
     get<RecordingDetail["channel"][]>(`/guilds/${encodeURIComponent(guildId)}/channels`, signal),
   recordings: (guildId: string, limit: number, offset: number, signal: AbortSignal) => {
