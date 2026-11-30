@@ -135,7 +135,7 @@ services:
       mariadb:
         condition: service_healthy
     environment:
-      <<: *db-env
+      <<: [*db-env, *s3-env]
       VORELIS_TOKEN: ${VORELIS_TOKEN:-}
       VORELIS_GUILD_ID: ${VORELIS_GUILD_ID:-}
       VORELIS_CHANNEL_ID: ${VORELIS_CHANNEL_ID:-}
