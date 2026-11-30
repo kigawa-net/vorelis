@@ -13,6 +13,20 @@ curl --fail --include http://localhost:8080/healthz
 curl --fail --include http://localhost:8081/healthz
 ```
 
+### スモークテスト
+
+配線（環境変数・ポート・マイグレーション・S3 バケット・起動）をまとめて確認するには、
+専用のスクリプトを使う。Discord トークンは不要。
+
+```sh
+bash scripts/compose-smoke.sh
+```
+
+一時プロジェクト名と専用 `.env`（`.env.example` ベース）で起動し、mariadb / localstack の
+healthcheck、api の `/healthz`、worker の起動、`bot --check`（FAIL 0）、Flyway 履歴 10 件、
+web の `/` を確認してから `down -v` する。CI でも同じスクリプトを実行する
+（[ADR 0037](../docs/adr/0037-compose-smoke.md)）。
+
 MariaDB 11.8、LocalStack の S3、API、worker、Web が起動する。管理画面は
 `http://localhost:8081` で開ける。ダミーの OAuth 設定のまま
 `/healthz` の HTTP 200 を確認できる。ホストの 8080 が使用中なら `.env` の `VORELIS_API_HOST_PORT` を変更し、

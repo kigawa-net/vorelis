@@ -578,3 +578,17 @@ Claude Desktop の `claude_desktop_config.json` に次のエントリーを追�
   `expiresInSeconds` は 1–3600 秒（既定 300 秒）。
 
 [DB 直参照と Guild 制限の設計](docs/adr/0011-mcp-server.md)
+
+## スモークテスト（compose）
+
+`docker compose` で実際にスタックを起動し、配線（環境変数・ポート・マイグレーション・S3 バケット）を
+確認する。Discord トークンは不要。
+
+```sh
+bash scripts/compose-smoke.sh
+```
+
+mariadb / localstack の healthcheck、api の `/healthz`、worker の起動、`bot --check`（FAIL 0）、
+Flyway 履歴 10 件、web の `/` を確認し、最後に `down -v` する。CI でも実行する。
+設計と限界は [ADR 0037](docs/adr/0037-compose-smoke.md)、個別の手順は
+[deploy/README.md](deploy/README.md) を参照。
