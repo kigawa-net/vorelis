@@ -23,7 +23,7 @@ RUN --mount=type=cache,target=/opt/gradle,sharing=locked \
     && rm "/dist/bin/${APP}.bat" \
     && ln -s "${APP}" /dist/bin/start
 
-FROM eclipse-temurin:25-jre AS runtime
+FROM eclipse-temurin:25-jre-noble AS runtime
 WORKDIR /app
 RUN groupadd --gid 10001 vorelis \
     && useradd --uid 10001 --gid 10001 --no-create-home vorelis \
