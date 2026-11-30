@@ -15,8 +15,12 @@ internal class BotConfig(
     val reconnectInitialMillis: Long = ReconnectPolicy.DEFAULT_INITIAL_MILLIS,
     val gapMinMillis: Long = DEFAULT_GAP_MIN_MILLIS,
     val sinkCapacity: Int = AsyncSegmentSink.DEFAULT_CAPACITY,
+    val instanceId: String = defaultInstanceId(),
+    val leaseTtlSeconds: Long = DEFAULT_LEASE_TTL_SECONDS,
 ) {
     companion object {
+        const val DEFAULT_LEASE_TTL_SECONDS = 30L
+
         /** Recording starts at launch only when explicitly enabled; commands are the default way to start. */
         internal fun parseAutoStart(value: String?): Boolean = when (value?.trim()?.lowercase()) {
             null, "", "false" -> false
@@ -54,6 +58,16 @@ internal class BotConfig(
                     "VORELIS_SPOOL_QUEUE must be an integer from 1 to 100000"
                 }
             } ?: AsyncSegmentSink.DEFAULT_CAPACITY
+            val instanceId = environment["VORELIS_INSTANCE_ID"]?.let {
+                requireNotNull(it.trim().takeIf { id -> id.isNotEmpty() && id.length <= 200 }) {
+                    "VORELIS_INSTANCE_ID must be 1 to 200 characters"
+                }
+            } ?: defaultInstanceId()
+            val leaseTtl = environment["VORELIS_LEASE_TTL_SECONDS"]?.let {
+                requireNotNull(it.toLongOrNull()?.takeIf { n -> n in 3..3600 }) {
+                    "VORELIS_LEASE_TTL_SECONDS must be an integer from 3 to 3600"
+                }
+            } ?: DEFAULT_LEASE_TTL_SECONDS
             return BotConfig(
                 requireNotNull(environment["VORELIS_TOKEN"]?.takeIf { it.isNotBlank() }) { "VORELIS_TOKEN must be set" },
                 id("VORELIS_GUILD_ID"),
@@ -66,6 +80,8 @@ internal class BotConfig(
                 initial,
                 gapMin,
                 sinkCapacity,
+                instanceId,
+                leaseTtl,
             )
         }
     }

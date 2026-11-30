@@ -141,6 +141,30 @@ services:
       VORELIS_CHANNEL_ID: ${VORELIS_CHANNEL_ID:-}
       VORELIS_AUTO_START: ${VORELIS_AUTO_START:-false}
       VORELIS_SPOOL_DIR: /app/spool
+      VORELIS_INSTANCE_ID: ${VORELIS_INSTANCE_ID:-bot-1}
+      VORELIS_LEASE_TTL_SECONDS: ${VORELIS_LEASE_TTL_SECONDS:-30}
+    volumes:
+      - spool:/app/spool
+    stop_grace_period: 45s
+
+  # Second recorder for a second voice channel of the same guild (ADR 0035). It must use its own Discord bot
+  # account: one bot account can be in only one voice channel per guild. Start with: --profile bot --profile bot2
+  bot-2:
+    <<: *app
+    image: vorelis-bot:local
+    profiles: [bot2]
+    depends_on:
+      mariadb:
+        condition: service_healthy
+    environment:
+      <<: [*db-env, *s3-env]
+      VORELIS_TOKEN: ${VORELIS_TOKEN_2:-}
+      VORELIS_GUILD_ID: ${VORELIS_GUILD_ID:-}
+      VORELIS_CHANNEL_ID: ${VORELIS_CHANNEL_ID_2:-}
+      VORELIS_AUTO_START: ${VORELIS_AUTO_START:-false}
+      VORELIS_SPOOL_DIR: /app/spool
+      VORELIS_INSTANCE_ID: ${VORELIS_INSTANCE_ID_2:-bot-2}
+      VORELIS_LEASE_TTL_SECONDS: ${VORELIS_LEASE_TTL_SECONDS:-30}
     volumes:
       - spool:/app/spool
     stop_grace_period: 45s

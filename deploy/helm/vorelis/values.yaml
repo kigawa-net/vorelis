@@ -12,6 +12,9 @@ bot:
   segmentSeconds: 60
   reconnectAttempts: 10
   reconnectInitialMs: 2000
+  # Recording lease TTL (seconds, 3-3600). Renewed every TTL/3; an instance that dies leaves its channel unrecorded for up to this long.
+  # VORELIS_INSTANCE_ID defaults to host name + PID + random suffix; set it per Deployment only if you need stable names.
+  leaseTtlSeconds: 30
 worker:
   enabled: true
   image: vorelis-worker:local

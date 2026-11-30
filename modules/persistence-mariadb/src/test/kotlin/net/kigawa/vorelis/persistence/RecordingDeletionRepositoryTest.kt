@@ -129,8 +129,8 @@ class RecordingDeletionRepositoryTest {
                 "(${bin(UUID.randomUUID())}, ${bin(session)}, $discordId, TRUE)",
         )
         execute(
-            "INSERT INTO recording_leases (id, guild_id, session_id, owner, lease_until) VALUES " +
-                "(${bin(UUID.randomUUID())}, ${bin(channel.guildId)}, ${bin(session)}, 'w', UTC_TIMESTAMP(3) + INTERVAL 1 HOUR)",
+            "INSERT INTO recording_leases (id, guild_id, channel_id, session_id, owner, lease_until) VALUES " +
+                "(${bin(UUID.randomUUID())}, ${bin(channel.guildId)}, ${bin(channel.id)}, ${bin(session)}, 'w', UTC_TIMESTAMP(3) + INTERVAL 1 HOUR)",
         )
         return session
     }

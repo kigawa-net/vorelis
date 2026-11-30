@@ -69,6 +69,7 @@ class MariaDbPersistence private constructor(
     val summaries = SummaryRepository(database)
     val gaps = GapRepository(database)
     val jobs = JobQueue(database)
+    val leases = LeaseRepository(database)
     val auditLogs = AuditLogRepository(database)
     val consents = ConsentRepository(database)
     val recordingDeletions = RecordingDeletionRepository(database)

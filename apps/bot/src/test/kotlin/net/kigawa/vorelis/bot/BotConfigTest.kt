@@ -17,4 +17,16 @@ class BotConfigTest {
         assertEquals(true, BotConfig.fromEnvironment(base + ("VORELIS_AUTO_START" to "true")).autoStart)
         assertThrows<IllegalArgumentException> { BotConfig.fromEnvironment(base + ("VORELIS_AUTO_START" to "yes")) }
     }
+
+    @Test
+    fun `instance id and lease ttl have defaults and are validated`() {
+        val defaults = BotConfig.fromEnvironment(base)
+        assertEquals(30L, defaults.leaseTtlSeconds)
+        assertEquals(true, defaults.instanceId.isNotBlank())
+        val set = BotConfig.fromEnvironment(base + ("VORELIS_INSTANCE_ID" to " bot-a ") + ("VORELIS_LEASE_TTL_SECONDS" to "60"))
+        assertEquals("bot-a", set.instanceId)
+        assertEquals(60L, set.leaseTtlSeconds)
+        assertThrows<IllegalArgumentException> { BotConfig.fromEnvironment(base + ("VORELIS_LEASE_TTL_SECONDS" to "1")) }
+        assertThrows<IllegalArgumentException> { BotConfig.fromEnvironment(base + ("VORELIS_INSTANCE_ID" to " ")) }
+    }
 }

@@ -83,13 +83,17 @@ internal class AutoRecordEngine(private val botUserId: ULong, policies: GuildPol
         return evaluate(nowNanos, recorder, recordingChannel)
     }
 
+    /** Channels that currently have people in them (candidates for the lease check). */
+    fun occupiedChannels(): Set<ULong> = members.keys.toSet()
+
     fun countOf(channelId: ULong): Int = qualified(channelId, policies.forChannel(channelId))
 
-    fun evaluate(nowNanos: Long, recorder: RecorderState, recordingChannel: ULong?): Decision {
+    /** [unavailable]: channels another bot instance is recording; they are never chosen for a Join. */
+    fun evaluate(nowNanos: Long, recorder: RecorderState, recordingChannel: ULong?, unavailable: Set<ULong> = emptySet()): Decision {
         trackRecorder(recorder, recordingChannel)
         suppressed?.let { if (!isEligible(it) || countOf(it) < policies.forChannel(it).minimumMembers) suppressed = null }
         return when (recorder) {
-            RecorderState.IDLE -> evaluateIdle(nowNanos)
+            RecorderState.IDLE -> evaluateIdle(nowNanos, unavailable)
             RecorderState.CONNECTING -> Decision(AutoAction.None)
             RecorderState.RECORDING -> evaluateRecording(nowNanos, recordingChannel)
         }
@@ -113,9 +117,9 @@ internal class AutoRecordEngine(private val botUserId: ULong, policies: GuildPol
         }
     }
 
-    private fun evaluateIdle(now: Long): Decision {
+    private fun evaluateIdle(now: Long, unavailable: Set<ULong>): Decision {
         val best = members.keys
-            .filter { it != suppressed && isEligible(it) && countOf(it) >= policies.forChannel(it).minimumMembers }
+            .filter { it != suppressed && it !in unavailable && isEligible(it) && countOf(it) >= policies.forChannel(it).minimumMembers }
             .maxWithOrNull(compareBy<ULong> { countOf(it) }.thenByDescending { it })
         if (best == null) {
             candidate = null

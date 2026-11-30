@@ -198,6 +198,8 @@ MariaDB と、ワーカーが読み書きできる共有スプールを用意す
 | `VORELIS_RECONNECT_ATTEMPTS` | 録音中に VC が切断されたときの再接続の試行回数（0〜1000）。既定は `10`。使い切ると録音済み分を確定して終了 |
 | `VORELIS_RECONNECT_INITIAL_MS` | 再接続の初回待機（ミリ秒）。以後 2 倍、上限 60 秒。既定は `2000`。詳細は [ADR 0022](docs/adr/0022-reconnect-and-gaps.md) |
 | `VORELIS_GAP_MIN_MILLIS` | RTP シーケンスの飛びを欠損（gap）として記録する最小の長さ（ミリ秒、0〜3600000）。既定は `100`。これ未満は記録しない。詳細は [ADR 0023](docs/adr/0023-packet-loss-gaps.md) |
+| `VORELIS_INSTANCE_ID` | 録音リースの所有者 ID（1〜200 文字）。既定はホスト名 + PID + 乱数。複数の bot で重複させない。詳細は [ADR 0035](docs/adr/0035-multi-vc-leases.md) |
+| `VORELIS_LEASE_TTL_SECONDS` | 録音リースの有効期間（3〜3600 秒）。既定は `30`。TTL/3 ごとに更新する |
 | `VORELIS_SPOOL_QUEUE` | 完成セグメントの書き込み待ちキュー容量（1〜100000）。既定は `64`。満杯なら受信側が待つ（破棄しない）。詳細は [ADR 0031](docs/adr/0031-async-segment-sink.md) |
 
 環境変数を設定してリポジトリのルートから起動する。
@@ -216,6 +218,29 @@ JAVA_HOME=/usr/lib/jvm/java-25-openjdk-amd64 apps/bot/build/install/bot/bin/bot
 
 録音パイプラインは Discord に接続せず、テストパケットと Docker 上の MariaDB 11.8 で検証できる。
 セグメント境界と運用上の制約は [ADR 0007](docs/adr/0007-bot-recording-pipeline.md) を参照。
+
+### 複数 VC
+
+同一 Guild の複数 VC を同時に録音するには、**Bot アカウントごとに 1 プロセス・1 VC** で起動する
+（同じ Bot アカウントは 1 Guild で 1 つの VC にしか接続できない）。プロセス同士は DB のチャンネル単位のリース
+（`recording_leases`）で調整し、同じ VC を二重に録音しない。リースを取れない VC は、コマンドでは
+「他のインスタンスが録音中」と拒否され、自動録音ではスキップされる（他に条件を満たす VC があればそちらを選ぶ）。
+
+compose の例（bot を 2 つ、別トークン・別 VC。DB・スプールは共有）:
+
+```bash
+# .env
+VORELIS_GUILD_ID=<サーバー ID>
+VORELIS_TOKEN=<Bot A のトークン>      VORELIS_CHANNEL_ID=<VC 1 の ID>
+VORELIS_TOKEN_2=<Bot B のトークン>    VORELIS_CHANNEL_ID_2=<VC 2 の ID>
+# 任意: VORELIS_INSTANCE_ID=bot-1  VORELIS_INSTANCE_ID_2=bot-2  VORELIS_LEASE_TTL_SECONDS=30
+
+docker compose --profile bot --profile bot2 up -d
+```
+
+両方の Bot を対象サーバーに招待し、それぞれの VC の閲覧と接続を許可する。`/record start` は押したコマンドを受けた
+Bot が自分で録音する。所有インスタンスが異常終了すると、そのリースは最大 `VORELIS_LEASE_TTL_SECONDS` 秒残り、
+その間その VC は別インスタンスからも録音できない。
 
 ### 負荷試験
 
@@ -327,7 +352,7 @@ PCM の加算結果が ±1.0 を超えたサンプルはクリップする。
 - `--mux` は話者単位のパケットとセッション全体のミックス用 PCM をメモリに保持する。
   長時間セッションではメモリと一時ディスクの消費が大きく、RIFF WAV のサイズ上限も適用される。
 - 欠損・重複・順序逆転はカウントのみで、OpusPack には欠損レコードを書いていない。
-- 録音は 1 プロセス 1 VC。複数 VC や水平スケーリングは未対応。
+- 録音は 1 プロセス 1 VC。複数 VC は Bot アカウントごとに別プロセスで運用する（[複数 VC](#複数-vc)、[ADR 0035](docs/adr/0035-multi-vc-leases.md)）。Bot アカウントのシャーディングは未対応。
 - DAVE 実装は JDAVE のみ。libdave-jvm は未検証。
 
 ## 管理 API（Phase 04）

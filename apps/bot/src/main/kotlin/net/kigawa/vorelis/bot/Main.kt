@@ -36,6 +36,7 @@ import net.kigawa.vorelis.persistence.MariaDbPersistence
 import net.kigawa.vorelis.persistence.RecordingPolicySettings
 import net.kigawa.vorelis.storage.local.LocalSpool
 import org.slf4j.LoggerFactory
+import java.time.Duration
 import java.util.concurrent.CountDownLatch
 import kotlin.system.exitProcess
 
@@ -126,7 +127,11 @@ private suspend fun runBot(
                 ReconnectPolicy(config.reconnectAttempts, config.reconnectInitialMillis),
                 config.gapMinMillis, config.sinkCapacity, tracer,
             )
-            return PreparedRecording(recording.sessionId, channelId) { stopSignal ->
+            return PreparedRecording(
+                recording.sessionId, channelId,
+                // A session row exists before the lease is taken; drop it when the lease is refused.
+                discard = { persistence.recordingDeletions.deleteSession(recording.sessionId) },
+            ) { stopSignal ->
                 val connected = CompletableDeferred<Unit>()
                 // The voice connection can drop at any time; the gateway going down ends every recording.
                 val voiceLost = CompletableDeferred<Unit>()
@@ -169,6 +174,7 @@ private suspend fun runBot(
         val control = RecordingControl(
             controlScope, config.channelId, consent, ::prepare,
             { persistence.sessions.find(it)?.status },
+            leases = PersistenceLeaseGate(persistence, config.instanceId, Duration.ofSeconds(config.leaseTtlSeconds)),
         )
         val policyRepo = persistence.recordingPolicies
         if (config.autoStart) {

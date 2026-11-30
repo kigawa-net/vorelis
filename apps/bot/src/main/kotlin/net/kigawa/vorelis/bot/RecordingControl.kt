@@ -5,6 +5,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import net.kigawa.vorelis.persistence.RecordingStatus
@@ -18,6 +19,8 @@ internal data class Actor(val userId: ULong, val canManage: Boolean)
 internal class PreparedRecording(
     val sessionId: UUID,
     val channelId: ULong,
+    /** Undoes [prepare][RecordingControl] when the run never starts (e.g. the channel lease is held elsewhere). */
+    val discard: () -> Unit = {},
     val run: suspend (stop: Deferred<Unit>) -> Unit,
 )
 
@@ -26,6 +29,8 @@ internal class InvalidChannelException(message: String) : IllegalArgumentExcepti
 internal sealed interface StartResult {
     data class Started(val sessionId: UUID, val channelId: ULong) : StartResult
     data class AlreadyRecording(val sessionId: UUID, val channelId: ULong, val status: RecordingStatus?) : StartResult
+    /** Another bot instance holds the recording lease of the channel. */
+    data object LeasedElsewhere : StartResult
     data object Denied : StartResult
     data object InvalidChannel : StartResult
     data object Failed : StartResult
@@ -59,6 +64,7 @@ internal class RecordingControl(
     private val prepare: (channelId: ULong) -> PreparedRecording,
     private val statusOf: (UUID) -> RecordingStatus?,
     private val stopTimeoutMillis: Long = 30_000,
+    private val leases: LeaseGate = LeaseGate.None,
 ) {
     private val log = LoggerFactory.getLogger(RecordingControl::class.java)
 
@@ -85,13 +91,32 @@ internal class RecordingControl(
                 log.error("Could not prepare a recording ({})", failure.javaClass.simpleName)
                 return StartResult.Failed
             }
+            // The lease is taken before anything connects; two processes never record one channel.
+            val leased = try {
+                leases.acquire(recording.sessionId)
+            } catch (failure: Exception) {
+                log.error("Could not acquire the recording lease ({})", failure.javaClass.simpleName)
+                runCatching { recording.discard() }
+                return StartResult.Failed
+            }
+            if (!leased) {
+                runCatching { recording.discard() }
+                return StartResult.LeasedElsewhere
+            }
             val entry = Entry(recording, CompletableDeferred())
             entry.job = scope.launch(start = CoroutineStart.LAZY) {
+                val heartbeat = launch { heartbeat(recording.sessionId, entry.stop) }
                 try {
                     recording.run(entry.stop)
                 } catch (failure: Exception) {
                     log.error("Recording session {} ended with an error ({})", recording.sessionId, failure.javaClass.simpleName)
                 } finally {
+                    heartbeat.cancel()
+                    try {
+                        leases.release(recording.sessionId)
+                    } catch (failure: Exception) {
+                        log.warn("Could not release the recording lease ({})", failure.javaClass.simpleName)
+                    }
                     synchronized(lock) { if (current === entry) current = null }
                 }
             }
@@ -112,6 +137,9 @@ internal class RecordingControl(
         synchronized(lock) { current }?.let { stopAndJoin(it) }
     }
 
+    /** Which of [channelIds] another instance holds the lease of. */
+    fun heldElsewhere(channelIds: Set<ULong>): Set<ULong> = leases.heldElsewhere(channelIds)
+
     /** The running session's channel and database status, or null when nothing is running. */
     fun active(): Pair<ULong, RecordingStatus?>? = synchronized(lock) { current }
         ?.let { it.recording.channelId to statusOf(it.recording.sessionId) }
@@ -123,6 +151,32 @@ internal class RecordingControl(
             entry.recording.sessionId, entry.recording.channelId,
             statusOf(entry.recording.sessionId), consent.grantedCount,
         )
+    }
+
+    /**
+     * Keeps the lease alive every [LeaseGate.renewIntervalMillis]. A refused renewal, or errors lasting a whole lease
+     * period, mean another instance may take the channel: the recording is stopped (and so finalized) right away.
+     */
+    private suspend fun heartbeat(sessionId: UUID, stop: CompletableDeferred<Unit>) {
+        var lastOkNanos = System.nanoTime()
+        while (true) {
+            delay(leases.renewIntervalMillis)
+            val renewed = try {
+                leases.renew(sessionId)
+            } catch (failure: Exception) {
+                if (failure is kotlinx.coroutines.CancellationException) throw failure
+                log.warn("Could not renew the recording lease ({})", failure.javaClass.simpleName)
+                if (System.nanoTime() - lastOkNanos < leases.ttlMillis * 1_000_000L) continue
+                false
+            }
+            if (renewed) {
+                lastOkNanos = System.nanoTime()
+                continue
+            }
+            log.error("Recording lease of session {} was lost; stopping the recording", sessionId)
+            stop.complete(Unit)
+            return
+        }
     }
 
     private suspend fun stopAndJoin(entry: Entry): Boolean {

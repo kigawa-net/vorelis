@@ -77,6 +77,9 @@ VORELIS_WEBHOOK_TIMEOUT_SECONDS=10
 bot は既定では録音を始めず、Discord の `/record start`（サーバー管理権限が必要）で開始する。
 自動録音は `/record auto enable`（または `VORELIS_AUTO_START=true` / Helm `bot.autoStart=true` で初期ポリシーを作成）で有効にする。対象チャンネルに人がいる間だけ録音する（[ADR 0020](../docs/adr/0020-auto-recording-policy.md)）。
 録音中に VC が切断されると指数バックオフで再接続する（Helm `bot.reconnectAttempts` / `bot.reconnectInitialMs`、[ADR 0022](../docs/adr/0022-reconnect-and-gaps.md)）。切断中の音声は復元できず、欠損区間として記録される。
+複数 VC を同時に録音するには Bot アカウントごとに別プロセスを起動する（compose は `--profile bot --profile bot2`、`VORELIS_TOKEN_2` / `VORELIS_CHANNEL_ID_2` を設定）。
+VC 単位の録音リースで二重録音を防ぐ（環境変数 `VORELIS_INSTANCE_ID`、`VORELIS_LEASE_TTL_SECONDS`。Helm `bot.leaseTtlSeconds`。[ADR 0035](../docs/adr/0035-multi-vc-leases.md)）。
+Helm の bot は 1 Deployment 1 Bot アカウント。2 つ目の Bot は別リリース（別の `secrets.bot`、`bot.channelId`）で起動する。
 同意したユーザーの音声だけが保存される（[ADR 0017](../docs/adr/0017-consent-and-commands.md)）。
 `down --volumes` は MariaDB とスプールのデータを削除する。
 

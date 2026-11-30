@@ -104,6 +104,7 @@ internal class RecordCommandHandler(
             is StartResult.AlreadyRecording -> "すでに録音中です(<#${result.channelId}>、状態: ${statusName(result.status)})。"
             StartResult.Denied -> DENIED
             StartResult.InvalidChannel -> "指定されたボイスチャンネルを利用できません。"
+            StartResult.LeasedElsewhere -> "このボイスチャンネルは他のインスタンスが録音中です。"
             StartResult.Failed -> "録音を開始できませんでした。"
         }
         RecordSubcommand.STOP -> when (val result = control.stop(actor)) {

@@ -13,6 +13,9 @@ import org.slf4j.LoggerFactory
 internal interface AutoRecordTarget {
     fun state(): Pair<RecorderState, ULong?>
     fun start(channelId: ULong): Boolean
+
+    /** Which of [channelIds] another bot instance is recording (leased); they are skipped by auto-record. */
+    fun unavailable(channelIds: Set<ULong>): Set<ULong> = emptySet()
     suspend fun stop()
 }
 
@@ -25,6 +28,8 @@ internal class ControlTarget(private val control: RecordingControl) : AutoRecord
     }
 
     override fun start(channelId: ULong) = control.start(system, channelId) is StartResult.Started
+
+    override fun unavailable(channelIds: Set<ULong>) = control.heldElsewhere(channelIds)
 
     override suspend fun stop() {
         control.stop(system)
@@ -77,7 +82,21 @@ internal class AutoRecordDriver(
     private suspend fun loop() {
         while (true) {
             val (state, channel) = target.state()
-            val decision = synchronized(lock) { engine.evaluate(nanoTime(), state, channel) }
+            var unavailable = emptySet<ULong>()
+            if (state == RecorderState.IDLE) {
+                val occupied = synchronized(lock) { engine.occupiedChannels() }
+                if (occupied.isNotEmpty()) {
+                    unavailable = try {
+                        target.unavailable(occupied)
+                    } catch (failure: Exception) {
+                        if (failure is kotlinx.coroutines.CancellationException) throw failure
+                        // Unknown lease state: join anyway; the lease acquire in start() still guards against a double recording.
+                        log.warn("Auto-record: could not read the channel leases ({})", failure.javaClass.simpleName)
+                        emptySet()
+                    }
+                }
+            }
+            val decision = synchronized(lock) { engine.evaluate(nanoTime(), state, channel, unavailable) }
             try {
                 when (val action = decision.action) {
                     is AutoAction.Join -> {
@@ -99,6 +118,8 @@ internal class AutoRecordDriver(
                 val poll = if (state == RecorderState.RECORDING) pollMillis else 500
                 waitMillis = minOf(waitMillis ?: poll, poll)
             }
+            // Another instance's lease can end without any voice event here, so look again while a channel is skipped.
+            if (unavailable.isNotEmpty()) waitMillis = minOf(waitMillis ?: pollMillis, pollMillis)
             if (waitMillis == null) wake.receive() else withTimeoutOrNull(waitMillis) { wake.receive() }
         }
     }
