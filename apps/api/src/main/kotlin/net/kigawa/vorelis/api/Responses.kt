@@ -152,8 +152,13 @@ internal data class TranscriptResponse(
 }
 
 @Serializable
-internal data class TranscriptSegmentResponse(val startMillis: Long, val endMillis: Long, val text: String) {
-    constructor(segment: TranscriptSegment) : this(segment.startMillis, segment.endMillis, segment.text)
+internal data class TranscriptSegmentResponse(
+    val startMillis: Long,
+    val endMillis: Long,
+    val text: String,
+    val userId: String? = null,
+) {
+    constructor(segment: TranscriptSegment) : this(segment.startMillis, segment.endMillis, segment.text, segment.userId?.toString())
 }
 
 @Serializable

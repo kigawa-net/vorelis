@@ -77,14 +77,14 @@ class MariaDbPersistenceTest {
     }
 
     @Test
-    fun `migration creates all seventeen InnoDB tables in an empty database`() {
+    fun `migration creates all eighteen InnoDB tables in an empty database`() {
         val schema = tables()
         assertEquals(
             setOf(
                 "guilds", "channels", "recording_policies", "recording_sessions", "recording_participants",
                 "recording_consents", "recording_tracks", "recording_segments", "recording_gaps", "recording_exports",
                 "processing_jobs", "recording_leases", "transcripts", "transcript_segments", "summaries", "audit_logs",
-                "user_consents",
+                "user_consents", "transcript_tracks",
             ),
             schema.keys - "flyway_schema_history",
         )
@@ -92,6 +92,41 @@ class MariaDbPersistenceTest {
             engine == "InnoDB" && collation.startsWith("utf8mb4_")
         })
         assertEquals(1L, count("SELECT COUNT(*) FROM flyway_schema_history WHERE version = '1' AND success"))
+    }
+
+    @Test
+    fun `per-speaker replacement keeps other speakers, rebuilds text and ensure is idempotent`() {
+        val sessionId = session(214u).id
+        val transcripts = persistence.transcripts
+        val id = transcripts.ensure(sessionId, "ja", "m1")
+        assertEquals(id, transcripts.ensure(sessionId, "en", "m2"))
+        val header = checkNotNull(transcripts.findBySession(sessionId))
+        assertEquals("en", header.language)
+        assertEquals("m2", header.model)
+        assertNull(header.text)
+
+        transcripts.replaceSegments(id, 1uL, listOf(TranscriptSegment(0, 100, "a1", 1uL), TranscriptSegment(600, 700, "a2", 1uL)))
+        transcripts.replaceSegments(id, 2uL, listOf(TranscriptSegment(500, 600, "b1", 2uL)))
+        transcripts.replaceSegments(id, 3uL, emptyList())
+        assertEquals(2L, transcripts.listByUser(id, 1uL))
+        assertEquals(1L, transcripts.listByUser(id, 2uL))
+        assertEquals(0L, transcripts.listByUser(id, 3uL))
+        assertEquals(3L, transcripts.completedTrackCount(id))
+
+        transcripts.replaceSegments(id, 1uL, listOf(TranscriptSegment(0, 50, "a1x", 1uL)))
+        assertEquals(1L, transcripts.listByUser(id, 1uL))
+        assertEquals(1L, transcripts.listByUser(id, 2uL))
+        assertEquals(3L, transcripts.completedTrackCount(id))
+
+        transcripts.rebuildText(id)
+        val rebuilt = checkNotNull(transcripts.findBySession(sessionId))
+        assertEquals("a1x\nb1", rebuilt.text)
+        assertEquals(0.6, rebuilt.durationSeconds)
+        assertEquals(listOf(1uL, 2uL), rebuilt.segments.map { it.userId })
+        // Other tests count transcript rows globally.
+        execute("DELETE FROM transcript_segments")
+        execute("DELETE FROM transcript_tracks")
+        execute("DELETE FROM transcripts WHERE id = UNHEX(REPLACE('$id', '-', ''))")
     }
 
     @Test

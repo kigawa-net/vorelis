@@ -90,6 +90,12 @@ class ApiIntegrationTest {
                         TranscriptResponse("ja", "stt-model", "来週に延期", 1.4, segments.map(::TranscriptSegmentResponse)),
                         transcript.json<TranscriptResponse>(),
                     )
+                    assertEquals(null, transcript.json<TranscriptResponse>().segments.single().userId)
+                    val speakerId = db.sessions.create(allowed.id, channel.id).id
+                    val speakerTranscript = db.transcripts.ensure(speakerId, "ja", "stt-model")
+                    db.transcripts.replaceSegments(speakerTranscript, 98765uL, listOf(TranscriptSegment(5, 10, "話者", 98765uL)))
+                    val speakerResponse = client.get("$base/$speakerId/transcript") { bearerAuth(session) }
+                    assertEquals("98765", speakerResponse.json<TranscriptResponse>().segments.single().userId)
                     val summary = client.get("$base/$recordingId/summary") { bearerAuth(session) }
                     assertEquals(HttpStatusCode.OK, summary.status)
                     assertEquals(SummaryResponse("chat-model", "## 決定事項\n- 来週に延期", createdAt), summary.json<SummaryResponse>())

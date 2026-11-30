@@ -43,7 +43,7 @@ fun main() {
                         val handlers = buildList {
                             add(UploadSegmentHandler(spool, storage, persistence))
                             add(FinalizeRecordingHandler(persistence.sessions, persistence.jobs))
-                            add(MixAudioHandler(persistence, storage, sttEnabled = transcriber != null, webhookEnabled = webhookSender != null))
+                            add(MixAudioHandler(persistence, storage, sttEnabled = transcriber != null, sttPerTrack = config.sttPerTrack, webhookEnabled = webhookSender != null))
                             if (transcriber != null && stt != null) {
                                 add(TranscribeAudioHandler(persistence, storage, transcriber, stt.model, stt.language, config.summaryEnabled))
                             }

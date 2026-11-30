@@ -2,12 +2,16 @@ package net.kigawa.vorelis.persistence
 
 import org.jetbrains.exposed.v1.core.SortOrder
 import org.jetbrains.exposed.v1.core.eq
+import org.jetbrains.exposed.v1.core.isNull
+import org.jetbrains.exposed.v1.core.and
+import org.jetbrains.exposed.v1.jdbc.insertIgnore
 import org.jetbrains.exposed.v1.jdbc.Database
 import org.jetbrains.exposed.v1.jdbc.batchInsert
 import org.jetbrains.exposed.v1.jdbc.deleteWhere
 import org.jetbrains.exposed.v1.jdbc.select
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
+import org.jetbrains.exposed.v1.jdbc.update
 import org.jetbrains.exposed.v1.jdbc.upsert
 import java.sql.Connection
 import java.time.Instant
@@ -24,7 +28,8 @@ data class Transcript(
     val segments: List<TranscriptSegment>,
 )
 
-data class TranscriptSegment(val startMillis: Long, val endMillis: Long, val text: String)
+/** [userId] is the speaker for per-track transcription; null for segments of the mixed audio. */
+data class TranscriptSegment(val startMillis: Long, val endMillis: Long, val text: String, val userId: ULong? = null)
 
 class TranscriptRepository internal constructor(private val database: Database) {
     /** Creates or updates the transcript header and returns its stable ID. */
@@ -53,11 +58,77 @@ class TranscriptRepository internal constructor(private val database: Database) 
         TranscriptSegments.batchInsert(segments, shouldReturnGeneratedValues = false) { segment ->
             this[TranscriptSegments.id] = UUID.randomUUID()
             this[TranscriptSegments.transcriptId] = transcriptId
+            this[TranscriptSegments.userId] = segment.userId
             this[TranscriptSegments.startMillis] = segment.startMillis
             this[TranscriptSegments.endMillis] = segment.endMillis
             this[TranscriptSegments.segmentText] = segment.text
         }
         Unit
+    }
+
+    /** Same as [create]: returns the stable transcript ID, creating the header on first use. */
+    fun ensure(sessionId: UUID, language: String?, model: String): UUID =
+        upsertTranscript(sessionId, language, model, null, null)
+
+    /**
+     * Replaces only [userId]'s segments (null = the mixed-audio segments) and leaves other speakers' rows intact.
+     * A non-null [userId] is also recorded as transcribed, even when it has no segments.
+     */
+    fun replaceSegments(transcriptId: UUID, userId: ULong?, segments: List<TranscriptSegment>): Unit =
+        transaction(database) {
+            requireNotNull(Transcripts.select(Transcripts.id).where { Transcripts.id eq transcriptId }.forUpdate().singleOrNull()) {
+                "Transcript does not exist"
+            }
+            TranscriptSegments.deleteWhere {
+                (TranscriptSegments.transcriptId eq transcriptId) and
+                    (if (userId == null) TranscriptSegments.userId.isNull() else TranscriptSegments.userId eq userId)
+            }
+            TranscriptSegments.batchInsert(segments, shouldReturnGeneratedValues = false) { segment ->
+                this[TranscriptSegments.id] = UUID.randomUUID()
+                this[TranscriptSegments.transcriptId] = transcriptId
+                this[TranscriptSegments.userId] = userId
+                this[TranscriptSegments.startMillis] = segment.startMillis
+                this[TranscriptSegments.endMillis] = segment.endMillis
+                this[TranscriptSegments.segmentText] = segment.text
+            }
+            if (userId != null) {
+                TranscriptTracks.insertIgnore {
+                    it[TranscriptTracks.transcriptId] = transcriptId
+                    it[TranscriptTracks.userId] = userId
+                }
+            }
+        }
+
+    /** Number of segments stored for [userId] (null = mixed audio). */
+    fun listByUser(transcriptId: UUID, userId: ULong?): Long = transaction(database) {
+        TranscriptSegments.selectAll().where {
+            (TranscriptSegments.transcriptId eq transcriptId) and
+                (if (userId == null) TranscriptSegments.userId.isNull() else TranscriptSegments.userId eq userId)
+        }.count()
+    }
+
+    /** Number of speakers whose track has finished transcription (including silent ones). */
+    fun completedTrackCount(transcriptId: UUID): Long = transaction(database) {
+        TranscriptTracks.selectAll().where { TranscriptTracks.transcriptId eq transcriptId }.count()
+    }
+
+    /** Rebuilds the full text (time-ordered segments joined by newlines) and the duration from all segments. */
+    fun rebuildText(transcriptId: UUID): Unit = transaction(database) {
+        requireNotNull(Transcripts.select(Transcripts.id).where { Transcripts.id eq transcriptId }.forUpdate().singleOrNull()) {
+            "Transcript does not exist"
+        }
+        val rows = TranscriptSegments.selectAll().where { TranscriptSegments.transcriptId eq transcriptId }
+            .orderBy(
+                TranscriptSegments.startMillis to SortOrder.ASC,
+                TranscriptSegments.endMillis to SortOrder.ASC,
+                TranscriptSegments.id to SortOrder.ASC,
+            ).toList()
+        val text = rows.joinToString("\n") { it[TranscriptSegments.segmentText] }
+        val duration = rows.maxOfOrNull { it[TranscriptSegments.endMillis] }?.let { it / 1000.0 }
+        Transcripts.update({ Transcripts.id eq transcriptId }) {
+            it[Transcripts.fullText] = text
+            it[Transcripts.durationSeconds] = duration
+        }
     }
 
     fun findBySession(sessionId: UUID): Transcript? =
@@ -73,6 +144,7 @@ class TranscriptRepository internal constructor(private val database: Database) 
                 ).map {
                     TranscriptSegment(
                         it[TranscriptSegments.startMillis], it[TranscriptSegments.endMillis], it[TranscriptSegments.segmentText],
+                        it[TranscriptSegments.userId],
                     )
                 }
             Transcript(

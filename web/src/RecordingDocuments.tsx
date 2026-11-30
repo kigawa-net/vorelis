@@ -81,6 +81,11 @@ function formatOffset(millis: number) {
   return `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`
 }
 
+/** Display names are not stored, so a speaker is labelled by the last four characters of the user ID. */
+function speakerLabel(userId: string) {
+  return `ユーザー ${userId.slice(-4)}`
+}
+
 function TranscriptContent({ transcript }: { transcript: Transcript }) {
   const { language, model, durationSeconds, segments, text } = transcript
   const [query, setQuery] = useState("")
@@ -109,9 +114,10 @@ function TranscriptContent({ transcript }: { transcript: Transcript }) {
       {matchingSegments.length > 0 ? (
         <div className="document-scroll" role="region" aria-label="文字起こしのセグメント" tabIndex={0}>
           <ul className="detail-list transcript-list">
-            {matchingSegments.map(({ index, startMillis, endMillis, text }) => (
+            {matchingSegments.map(({ index, startMillis, endMillis, text, userId }) => (
               <li key={index}>
                 <span className="segment-time">{formatOffset(startMillis)} – {formatOffset(endMillis)}</span>
+                {userId && <span className="segment-speaker">{speakerLabel(userId)}</span>}
                 <span className="segment-text">{text}</span>
               </li>
             ))}

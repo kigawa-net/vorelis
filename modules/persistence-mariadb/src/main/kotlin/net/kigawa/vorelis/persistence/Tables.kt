@@ -91,6 +91,12 @@ internal object TranscriptSegments : UuidTable("transcript_segments") {
     val segmentText = text("text")
 }
 
+internal object TranscriptTracks : Table("transcript_tracks") {
+    val transcriptId = reference("transcript_id", Transcripts.id)
+    val userId = ulong("user_id")
+    override val primaryKey = PrimaryKey(transcriptId, userId)
+}
+
 internal object Summaries : UuidTable("summaries") {
     val transcriptId = reference("transcript_id", Transcripts.id)
     val markdown = text("text")

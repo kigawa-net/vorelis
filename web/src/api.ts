@@ -69,7 +69,7 @@ export interface Transcript {
   model: string | null
   text: string | null
   durationSeconds: number | null
-  segments: { startMillis: number; endMillis: number; text: string }[]
+  segments: { startMillis: number; endMillis: number; text: string; userId?: string | null }[]
 }
 
 export interface MeetingSummary {

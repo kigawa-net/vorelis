@@ -186,6 +186,20 @@ describe("Recording detail", () => {
     expect(screen.getByText("一致するセグメントはありません。").getAttribute("role")).toBe("status")
   })
 
+  it("labels per-speaker segments by the last four digits of the user ID and leaves others unlabelled", async () => {
+    vi.mocked(api.transcript).mockResolvedValue({
+      ...transcript,
+      segments: [
+        { startMillis: 0, endMillis: 4600, text: "議題を確認します。", userId: "1234567890123456" },
+        { startMillis: 61000, endMillis: 67000, text: "Action item を決めます。", userId: null },
+      ],
+    })
+    open("/recordings/recording-1")
+    const segments = within(await screen.findByRole("region", { name: "文字起こしのセグメント" }))
+    expect(segments.getByText("ユーザー 3456").closest("li")?.textContent).toContain("議題を確認します。")
+    expect(segments.getAllByText(/^ユーザー /)).toHaveLength(1)
+  })
+
   it("shows the missing state for both document endpoints on 404", async () => {
     const missing = new ApiError(404, "not_found", "Resource not found")
     vi.mocked(api.transcript).mockRejectedValue(missing)

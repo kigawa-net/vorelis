@@ -407,6 +407,100 @@ class WorkerIntegrationTest {
     }
 
     @Test
+    fun `per-track STT attributes speakers, offsets time, replaces only its own track and completes the transcript`(
+        @TempDir root: Path,
+    ) = runBlocking {
+        assumeTrue(commandAvailable("ffmpeg"), "ffmpeg is required")
+        val spool = LocalSpool(root.resolve("spool"))
+        val key = recordingKey()
+        val sessionId = key.sessionId
+        assertTrue(persistence.sessions.transition(sessionId, RecordingStatus.IDLE, RecordingStatus.RECORDING))
+        val uploads = writeTone(spool, key, root, user = 3u, frequency = 440, delayMillis = 0) +
+            writeTone(spool, key, root, user = 4u, frequency = 880, delayMillis = 500)
+
+        S3SegmentStorage.open(s3Config, credentials).use { storage ->
+            runOneClaim(UploadSegmentHandler(spool, storage, persistence))
+            assertTrue(persistence.sessions.transition(sessionId, RecordingStatus.RECORDING, RecordingStatus.FINALIZING))
+            enqueueFinalize(key)
+            val handlers = arrayOf(
+                FinalizeRecordingHandler(persistence.sessions, persistence.jobs),
+                MixAudioHandler(persistence, storage, sttEnabled = true, sttPerTrack = true),
+            )
+            runOneClaim(*handlers)
+            runOneClaim(*handlers)
+            assertEquals(RecordingStatus.COMPLETED, persistence.sessions.find(sessionId)?.status)
+
+            val jobs = persistence.jobs.claim("test-worker", Duration.ofMinutes(5), 10)
+                .filter { it.type == JobTypes.TRANSCRIBE_AUDIO }
+            assertEquals(2, jobs.size)
+            assertEquals(
+                persistence.tracks.listBySession(sessionId).map { "TRANSCRIBE_AUDIO:$sessionId:${it.id}" }.toSet(),
+                jobs.map { it.idempotencyKey }.toSet(),
+            )
+            val byUser = persistence.tracks.listBySession(sessionId).associate { it.userId to it.id }
+            val jobFor = { user: ULong -> jobs.single { (it.payload as JsonObject)["trackId"] == JsonPrimitive(byUser.getValue(user).toString()) } }
+
+            var attempt = 0
+            val fake = Transcriber { audio, _, _ ->
+                assertEquals("OggS", audio.decodeToString(0, 4))
+                attempt++
+                TranscriptionResult(
+                    "ignored", "ja", 0.8,
+                    listOf(TranscriptionSegment(0, 100, "a$attempt"), TranscriptionSegment(200, 300, "b$attempt")),
+                )
+            }
+            val handler = TranscribeAudioHandler(persistence, storage, fake, "fake-model", "ja")
+
+            handler.handle(jobFor(3u))
+            val partial = checkNotNull(persistence.transcripts.findBySession(sessionId))
+            assertNull(partial.text)
+            assertEquals(listOf(0L, 200L), partial.segments.map { it.startMillis })
+            assertEquals(setOf<ULong?>(3uL), partial.segments.map { it.userId }.toSet())
+
+            handler.handle(jobFor(4u))
+            val full = checkNotNull(persistence.transcripts.findBySession(sessionId))
+            // User 4 starts 500 ms into the session, so its segments are shifted by that offset.
+            assertEquals(listOf(0L, 200L, 500L, 700L), full.segments.map { it.startMillis })
+            assertEquals(listOf(3uL, 3uL, 4uL, 4uL), full.segments.map { it.userId })
+            assertEquals("a1\nb1\na2\nb2", full.text)
+
+            // Re-running one track replaces only its rows and does not duplicate them.
+            handler.handle(jobFor(3u))
+            val replayed = checkNotNull(persistence.transcripts.findBySession(sessionId))
+            assertEquals(full.id, replayed.id)
+            assertEquals(listOf("a3", "b3", "a2", "b2"), replayed.segments.map { it.text })
+            assertEquals(listOf(3uL, 3uL, 4uL, 4uL), replayed.segments.map { it.userId })
+            assertEquals("a3\nb3\na2\nb2", replayed.text)
+            assertEquals(
+                0L,
+                count("SELECT COUNT(*) FROM transcript_segments WHERE user_id IS NULL AND transcript_id = UNHEX(REPLACE('${full.id}', '-', ''))"),
+            )
+        }
+    }
+
+    @Test
+    fun `per-track STT skips a session whose track has no segments`() = runBlocking {
+        val key = recordingKey()
+        val sessionId = key.sessionId
+        val track = persistence.tracks.upsert(sessionId, 9u, 1u)
+        execute("UPDATE recording_sessions SET status = 'COMPLETED' WHERE id = UNHEX(REPLACE('$sessionId', '-', ''))")
+        persistence.jobs.enqueue(
+            JobTypes.TRANSCRIBE_AUDIO,
+            buildJsonObject {
+                put("sessionId", JsonPrimitive(sessionId.toString()))
+                put("trackId", JsonPrimitive(track.id.toString()))
+            },
+            "TRANSCRIBE_AUDIO:$sessionId:${track.id}", sessionId = sessionId,
+        )
+        S3SegmentStorage.open(s3Config, credentials).use { storage ->
+            val fake = Transcriber { _, _, _ -> error("STT must not be called") }
+            val job = runOneClaim(TranscribeAudioHandler(persistence, storage, fake, "fake-model")).single()
+            assertEquals(JobStatus.COMPLETED, persistence.jobs.find(job.id)?.status)
+        }
+        assertNull(persistence.transcripts.findBySession(sessionId))
+    }
+
+    @Test
     fun `enabled summary follows mock transcription and replays update one MariaDB row`() = runBlocking {
         val key = recordingKey()
         val sessionId = key.sessionId

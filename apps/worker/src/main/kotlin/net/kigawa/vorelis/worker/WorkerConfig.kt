@@ -53,6 +53,8 @@ class WorkerConfig(
     val llm: LlmConfig? = null,
     val retention: RetentionConfig = RetentionConfig(),
     val webhook: WebhookConfig? = null,
+    /** Transcribe each speaker's track separately instead of the mixed audio (VORELIS_STT_PER_TRACK). */
+    val sttPerTrack: Boolean = false,
 ) {
     val summaryEnabled: Boolean get() = llm != null
 
@@ -63,6 +65,7 @@ class WorkerConfig(
 
             val hostname = environment["HOSTNAME"]?.take(180) ?: "worker"
             val sttEnabled = read("VORELIS_STT_ENABLED", false, String::toBooleanStrictOrNull)
+            val sttPerTrack = read("VORELIS_STT_PER_TRACK", false, String::toBooleanStrictOrNull)
             val summaryEnabled = read("VORELIS_SUMMARY_ENABLED", false, String::toBooleanStrictOrNull)
             return WorkerConfig(
                 llm = if (summaryEnabled) LlmConfig.fromEnvironment(environment) else null,
@@ -81,6 +84,7 @@ class WorkerConfig(
                     ),
                 ),
                 webhook = WebhookConfig.fromEnvironment(environment),
+                sttPerTrack = sttPerTrack,
                 retention = RetentionConfig(
                     days = read("VORELIS_RETENTION_DAYS", 0, String::toIntOrNull),
                     sweepInterval = Duration.ofSeconds(

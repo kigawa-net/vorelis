@@ -115,6 +115,7 @@ audio { display: block; max-width: 100%; margin-top: .75rem; }
 .transcript-list li:first-child { padding-top: 0; }
 .transcript-list span { margin: 0; }
 .segment-time { font-variant-numeric: tabular-nums; }
+.segment-speaker { color: var(--muted, #555); font-size: 0.85em; }
 .transcript-list .segment-text { flex: 1 1 12rem; min-width: 0; color: inherit; font-size: inherit; }
 .segment-text { white-space: pre-wrap; }
 .minutes > * { margin: 0; }

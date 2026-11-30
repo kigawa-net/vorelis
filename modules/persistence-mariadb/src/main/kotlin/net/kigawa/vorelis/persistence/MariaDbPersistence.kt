@@ -103,11 +103,24 @@ class MariaDbPersistence private constructor(
         true
     }
 
-    fun completeMix(sessionId: UUID, sttEnabled: Boolean): Boolean = transaction(database) {
+    fun completeMix(sessionId: UUID, sttEnabled: Boolean, perTrack: Boolean = false): Boolean = transaction(database) {
         if (!sessions.transition(sessionId, RecordingStatus.PROCESSING, RecordingStatus.COMPLETED)) {
             return@transaction false
         }
-        if (sttEnabled) {
+        if (sttEnabled && perTrack) {
+            // One job per speaker, keyed by the speaker's first track; the handler gathers all of that speaker's segments.
+            tracks.listBySession(sessionId).distinctBy { it.userId }.forEach { track ->
+                jobs.enqueue(
+                    JobTypes.TRANSCRIBE_AUDIO,
+                    buildJsonObject {
+                        put("sessionId", sessionId.toString())
+                        put("trackId", track.id.toString())
+                    },
+                    "${JobTypes.TRANSCRIBE_AUDIO}:$sessionId:${track.id}",
+                    sessionId = sessionId,
+                )
+            }
+        } else if (sttEnabled) {
             jobs.enqueue(
                 JobTypes.TRANSCRIBE_AUDIO,
                 buildJsonObject { put("sessionId", sessionId.toString()) },
@@ -136,6 +149,35 @@ class MariaDbPersistence private constructor(
                 sessionId = sessionId,
             )
         }
+    }
+
+    /**
+     * Stores one speaker's segments (already on the session timeline) without touching other speakers' rows.
+     * When every speaker in [totalSpeakers] has finished, the full text is rebuilt and the summary job queued.
+     * Returns true if the transcript was completed by this call.
+     */
+    fun saveTrackTranscript(
+        sessionId: UUID,
+        userId: ULong,
+        language: String?,
+        model: String,
+        segments: List<TranscriptSegment>,
+        totalSpeakers: Int,
+        summaryEnabled: Boolean,
+    ): Boolean = transaction(database) {
+        val id = transcripts.ensure(sessionId, language, model)
+        transcripts.replaceSegments(id, userId, segments)
+        if (transcripts.completedTrackCount(id) < totalSpeakers) return@transaction false
+        transcripts.rebuildText(id)
+        if (summaryEnabled) {
+            jobs.enqueue(
+                JobTypes.GENERATE_SUMMARY,
+                buildJsonObject { put("sessionId", sessionId.toString()) },
+                "${JobTypes.GENERATE_SUMMARY}:$sessionId",
+                sessionId = sessionId,
+            )
+        }
+        true
     }
 
     override fun close() {

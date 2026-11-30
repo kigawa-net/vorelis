@@ -38,10 +38,11 @@ class MixAudioHandler internal constructor(
         persistence: MariaDbPersistence,
         storage: S3SegmentStorage,
         sttEnabled: Boolean = false,
+        sttPerTrack: Boolean = false,
         webhookEnabled: Boolean = false,
     ) : this(
         persistence.sessions::find,
-        { persistence.completeMix(it, sttEnabled) },
+        { persistence.completeMix(it, sttEnabled, sttPerTrack) },
         { session -> mixAndStore(session, persistence, storage) },
         { id ->
             if (webhookEnabled) {

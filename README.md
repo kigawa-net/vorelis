@@ -452,11 +452,14 @@ VORELIS_STT_BASE_URL=https://stt.example.test/v1
 VORELIS_STT_MODEL=whisper-1
 VORELIS_STT_LANGUAGE=ja
 VORELIS_STT_TIMEOUT_SECONDS=120
+VORELIS_STT_PER_TRACK=false
 ```
 
 `VORELIS_STT_BASE_URL` は `/audio/transcriptions` を付ける前の URL です。
 `VORELIS_STT_MODEL` は接続先が受け付けるモデル名を指定します。認証が必要な場合は
 `VORELIS_STT_API_KEY` をワーカーに渡してください。言語指定を省略すると自動判定を接続先に委ねます。
+`VORELIS_STT_PER_TRACK=true`（既定 `false`）にすると、ミックス音声ではなく話者ごとのトラックを個別に
+文字起こしし、セグメントに話者（Discord ユーザー ID）を付けます。STT の呼び出しは話者数倍になります（ADR 0034）。
 タイムアウトの既定は 120 秒です。設計と制約は [ADR 0012](docs/adr/0012-transcription.md) を参照してください。
 
 ## AI 議事録（Phase 05）

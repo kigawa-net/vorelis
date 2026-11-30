@@ -15,8 +15,11 @@ class InvalidJobPayloadException : Exception("Invalid job payload")
 
 class RecordingSessionNotFoundException : Exception("Recording session not found")
 
+// Per-track transcription jobs carry an extra trackId next to sessionId.
+private val LenientJson = Json { ignoreUnknownKeys = true }
+
 internal fun Job.recordingSessionId(): UUID = try {
-    val value = Json.decodeFromJsonElement<RecordingSessionPayload>(payload).sessionId
+    val value = LenientJson.decodeFromJsonElement<RecordingSessionPayload>(payload).sessionId
     UUID.fromString(value).also {
         require(it.toString().equals(value, ignoreCase = true))
         require(sessionId == null || sessionId == it)

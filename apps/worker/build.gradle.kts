@@ -29,6 +29,7 @@ dependencies {
     implementation(project(":modules:metrics"))
     implementation(project(":modules:observability"))
     implementation(project(":modules:persistence-mariadb"))
+    implementation(project(":modules:audio-codec"))
     implementation(project(":modules:audio-ffmpeg"))
     implementation(project(":modules:storage-s3"))
     implementation(project(":modules:transcription"))
