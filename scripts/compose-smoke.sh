@@ -63,7 +63,10 @@ cp .env.example "$ENV_FILE"
   echo "VORELIS_API_HOST_PORT=$API_PORT"
   echo "VORELIS_WEB_HOST_PORT=$WEB_PORT"
   echo "VORELIS_S3_HOST_PORT=$S3_PORT"
-  echo "VORELIS_TOKEN="
+  # ダミー値: bot は常駐させず `--check` だけを実行する。config チェックは形だけを見る。
+  echo "VORELIS_TOKEN=smoke-dummy-token"
+  echo "VORELIS_GUILD_ID=123456789012345678"
+  echo "VORELIS_CHANNEL_ID=123456789012345679"
 } >> "$ENV_FILE"
 # 後勝ちで上書きされる(.env の重複キーは最後が有効)。
 
