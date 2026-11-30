@@ -15,6 +15,8 @@
 5. `bot --check`（doctor）の FAIL が 0（設定・DAVE native・DB マイグレーション・S3・スプール・DB 読み取り）
 6. `flyway_schema_history` の成功件数が期待どおり（現在 10 件）
 7. `web` の `/` が 200 で HTML を返す
+8. **ジョブ実行**: セッション・トラック・`UPLOAD_SEGMENT` を直接 DB に投入し、スプールにセグメントを置くと、
+   worker が S3 へアップロードして `recording_segments` を登録し、スプールから削除する（DB → スプール → S3 の往復）
 8. 成否にかかわらず `docker compose down -v` で後片付けする（`trap`）
 
 Discord トークンは使わない（`bot` は常駐させず、`--check` の一度きり実行のみ）。

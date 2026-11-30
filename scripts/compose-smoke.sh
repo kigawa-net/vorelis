@@ -113,3 +113,59 @@ code="$(curl -sS -o /tmp/vorelis-smoke-web.$$ -w '%{http_code}' "http://127.0.0.
 grep -qi '<html' /tmp/vorelis-smoke-web.$$ || { rm -f /tmp/vorelis-smoke-web.$$; fail "web / が HTML ではない"; }
 rm -f /tmp/vorelis-smoke-web.$$
 ok "web / 200 (HTML)"
+
+log "i. ジョブ実行（spool → S3 → DB）"
+SESSION_ID="33333333-3333-3333-3333-333333333333"
+TRACK_ID="44444444-4444-4444-4444-444444444444"
+JOB_ID="55555555-5555-5555-5555-555555555555"
+OBJECT_KEY="900000000000000001/900000000000000002/$SESSION_ID/tracks/900000000000000003/000001.opuspack"
+BUCKET="$(grep -E '^VORELIS_S3_BUCKET=' "$ENV_FILE" | tail -1 | cut -d= -f2-)"
+BUCKET="${BUCKET:-vorelis}"
+
+sql() {
+  dc exec -T mariadb sh -c 'mariadb -N -B -u"$MARIADB_USER" -p"$MARIADB_PASSWORD" "$MARIADB_DATABASE" -e "$1"' _ "$1"
+}
+
+# 前提行と UPLOAD_SEGMENT ジョブを投入する（API にはジョブ投入の口が無いため直接入れる）。
+dc exec -T mariadb sh -c 'mariadb -u"$MARIADB_USER" -p"$MARIADB_PASSWORD" "$MARIADB_DATABASE"' <<SQL
+INSERT INTO guilds (id, discord_id, name) VALUES (UNHEX('11111111111111111111111111111111'), 900000000000000001, 'smoke');
+INSERT INTO channels (id, guild_id, discord_id, name) VALUES (UNHEX('22222222222222222222222222222222'), UNHEX('11111111111111111111111111111111'), 900000000000000002, 'smoke-vc');
+INSERT INTO recording_sessions (id, guild_id, channel_id, status, started_at)
+  VALUES (UNHEX('33333333333333333333333333333333'), UNHEX('11111111111111111111111111111111'), UNHEX('22222222222222222222222222222222'), 'RECORDING', UTC_TIMESTAMP(3));
+INSERT INTO recording_tracks (id, session_id, user_id, ssrc)
+  VALUES (UNHEX('44444444444444444444444444444444'), UNHEX('33333333333333333333333333333333'), 900000000000000003, 1);
+INSERT INTO processing_jobs (id, type, payload, idempotency_key, status, run_at, attempts, max_attempts, session_id)
+  VALUES (UNHEX('55555555555555555555555555555555'), 'UPLOAD_SEGMENT',
+          '{"objectKey":"900000000000000001/900000000000000002/33333333-3333-3333-3333-333333333333/tracks/900000000000000003/000001.opuspack","trackId":"44444444-4444-4444-4444-444444444444","startMillis":0,"endMillis":1000,"packetCount":50}',
+          'smoke:upload:1', 'PENDING', UTC_TIMESTAMP(3), 0, 5, UNHEX('33333333333333333333333333333333'));
+SQL
+ok "セッション・トラック・ジョブを投入"
+
+# スプールにセグメントを置く（worker と同じ named volume）。
+docker run --rm -v "${PROJECT}_spool:/spool" --entrypoint /bin/sh localstack -c \
+  "mkdir -p \"/spool/\$(dirname '$OBJECT_KEY')\" && printf 'VOPK-smoke' > \"/spool/$OBJECT_KEY\"" \
+  || fail "スプールへの書き込みに失敗した"
+ok "スプールにセグメントを配置"
+
+deadline=$((SECONDS + WAIT_SECONDS))
+job_status=""
+while [ "$SECONDS" -lt "$deadline" ]; do
+  job_status="$(sql "SELECT status FROM processing_jobs WHERE idempotency_key='smoke:upload:1'" | tr -d '[:space:]')"
+  [ "$job_status" = COMPLETED ] && break
+  [ "$job_status" = FAILED ] && fail "UPLOAD_SEGMENT が FAILED になった"
+  sleep 2
+done
+[ "$job_status" = COMPLETED ] || fail "UPLOAD_SEGMENT が完了しない (status=$job_status)"
+ok "UPLOAD_SEGMENT が COMPLETED"
+
+segments="$(sql "SELECT COUNT(*) FROM recording_segments WHERE track_id=UNHEX('44444444444444444444444444444444')" | tr -d '[:space:]')"
+[ "$segments" = 1 ] || fail "recording_segments が $segments 行 (期待 1)"
+ok "recording_segments 1 行"
+
+s3_object="$(dc exec -T localstack awslocal s3 ls "s3://$BUCKET/$OBJECT_KEY" 2>/dev/null | wc -l | tr -d '[:space:]')"
+[ "$s3_object" = 1 ] || fail "S3 にオブジェクトが無い: s3://$BUCKET/$OBJECT_KEY"
+ok "S3 にオブジェクトあり"
+
+spool_left="$(docker run --rm -v "${PROJECT}_spool:/spool" --entrypoint /bin/sh localstack -c "test -f \"/spool/$OBJECT_KEY\" && echo yes || echo no")"
+[ "$spool_left" = no ] || fail "アップロード後にスプールが残っている"
+ok "スプールから削除済み"
