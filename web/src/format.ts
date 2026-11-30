@@ -24,3 +24,15 @@ export function formatClock(millis: number) {
 export function formatNumber(value: number) {
   return number.format(value)
 }
+
+/** Elapsed time since [start] as H:MM:SS / M:SS; never negative (clock skew clamps to 0). */
+export function formatElapsed(start: string | null, now: number) {
+  if (!start) return "—"
+  const began = Date.parse(start)
+  if (!Number.isFinite(began)) return "—"
+  const seconds = Math.max(0, Math.floor((now - began) / 1000))
+  const hours = Math.floor(seconds / 3600)
+  const mm = String(Math.floor((seconds % 3600) / 60)).padStart(hours ? 2 : 1, "0")
+  const ss = String(seconds % 60).padStart(2, "0")
+  return hours ? `${hours}:${mm}:${ss}` : `${mm}:${ss}`
+}

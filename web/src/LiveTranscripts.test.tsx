@@ -1,0 +1,110 @@
+import { act, cleanup, render, screen, within } from "@testing-library/react"
+import { createMemoryRouter, RouterProvider } from "react-router"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { api } from "./api"
+import type { RecordingSummary } from "./api"
+import { routes } from "./App"
+import { formatElapsed } from "./format"
+
+vi.mock("./api", async (importOriginal) => ({
+  ...await importOriginal<typeof import("./api")>(),
+  api: { me: vi.fn(), channels: vi.fn(), recordings: vi.fn() },
+}))
+
+const guilds = [{ id: "g1", discordId: "1", name: "Guild 1" }]
+const channels = [{ id: "ch-a", discordId: "201", name: "voice-a" }]
+const live: RecordingSummary = {
+  id: "r1", channelId: "ch-a", status: "RECORDING", startedAt: "2026-01-01T00:00:00Z", endedAt: null, participantCount: 3,
+}
+const done: RecordingSummary = {
+  id: "r2", channelId: "ch-a", status: "COMPLETED", startedAt: "2026-01-01T00:00:00Z",
+  endedAt: "2026-01-01T00:01:05Z", participantCount: 2,
+}
+let router: ReturnType<typeof createMemoryRouter> | undefined
+
+async function open(path: string) {
+  router = createMemoryRouter(routes, { initialEntries: [path] })
+  render(<RouterProvider router={router} />)
+  await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+}
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] })
+  vi.setSystemTime(new Date("2026-01-01T00:00:10Z"))
+  vi.resetAllMocks()
+  vi.mocked(api.me).mockResolvedValue({ userId: "u", guilds, manageGuildIds: [] })
+  vi.mocked(api.channels).mockResolvedValue(channels)
+  vi.mocked(api.recordings).mockResolvedValue([live])
+})
+
+afterEach(() => {
+  cleanup()
+  router?.dispose()
+  router = undefined
+  vi.useRealTimers()
+})
+
+describe("Live sessions", () => {
+  it("lists live sessions with badge, elapsed time ticking every second, and filters by status", async () => {
+    await open("/live")
+    expect(api.recordings).toHaveBeenCalledWith("g1", 100, 0, expect.any(AbortSignal), {
+      status: ["RECORDING", "RECONNECTING", "CONNECTING"],
+    })
+    const row = screen.getByRole("row", { name: /voice-a/ })
+    expect(within(row).getByText("RECORDING").getAttribute("data-status")).toBe("RECORDING")
+    expect(row.textContent).toContain("0:10")
+    expect(row.textContent).toContain("3")
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
+    expect(screen.getByRole("row", { name: /voice-a/ }).textContent).toContain("0:11")
+    expect(api.recordings).toHaveBeenCalledTimes(1)
+  })
+
+  it("polls every 10 seconds, refreshes manually, and stops polling after unmount", async () => {
+    await open("/live")
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000) })
+    expect(api.recordings).toHaveBeenCalledTimes(2)
+    await act(async () => { screen.getByRole("button", { name: "更新" }).click(); await vi.advanceTimersByTimeAsync(0) })
+    expect(api.recordings).toHaveBeenCalledTimes(3)
+    cleanup()
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000) })
+    expect(api.recordings).toHaveBeenCalledTimes(3)
+  })
+
+  it("stops polling when navigating away", async () => {
+    await open("/live")
+    await act(async () => { await router!.navigate("/transcripts"); await vi.advanceTimersByTimeAsync(0) })
+    const calls = vi.mocked(api.recordings).mock.calls.length
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000) })
+    expect(api.recordings).toHaveBeenCalledTimes(calls)
+  })
+
+  it("shows the empty state", async () => {
+    vi.mocked(api.recordings).mockResolvedValue([])
+    await open("/live")
+    expect(screen.getByText("録音中のセッションはありません")).toBeTruthy()
+  })
+
+  it("never shows negative elapsed time", () => {
+    expect(formatElapsed("2026-01-01T00:00:10Z", Date.parse("2026-01-01T00:00:00Z"))).toBe("0:00")
+    expect(formatElapsed("2026-01-01T00:00:00Z", Date.parse("2026-01-01T01:02:03Z"))).toBe("1:02:03")
+    expect(formatElapsed(null, 0)).toBe("—")
+    expect(formatElapsed("bad", 0)).toBe("—")
+  })
+})
+
+describe("Transcripts", () => {
+  it("lists recordings with transcripts, linking to the detail page", async () => {
+    vi.mocked(api.recordings).mockResolvedValue([done])
+    await open("/transcripts")
+    expect(api.recordings).toHaveBeenCalledWith("g1", 100, 0, expect.any(AbortSignal), { hasTranscript: true })
+    const row = screen.getByRole("row", { name: /voice-a/ })
+    expect(row.textContent).toContain("1:05")
+    expect(within(row).getByRole("link", { name: "録音詳細" }).getAttribute("href")).toBe("/recordings/r2")
+  })
+
+  it("shows the empty state", async () => {
+    vi.mocked(api.recordings).mockResolvedValue([])
+    await open("/transcripts")
+    expect(screen.getByText("文字起こしはまだありません")).toBeTruthy()
+  })
+})

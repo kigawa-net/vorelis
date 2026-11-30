@@ -6,6 +6,7 @@ import net.kigawa.vorelis.persistence.MariaDbPersistence
 import net.kigawa.vorelis.persistence.RecordingExport
 import net.kigawa.vorelis.persistence.RecordingParticipant
 import net.kigawa.vorelis.persistence.RecordingSession
+import net.kigawa.vorelis.persistence.RecordingStatus
 import net.kigawa.vorelis.persistence.RecordingTrack
 import net.kigawa.vorelis.persistence.Summary
 import net.kigawa.vorelis.persistence.Transcript
@@ -17,6 +18,12 @@ internal interface RecordingReads {
     fun guild(id: UUID): Guild?
     fun channels(guildId: UUID): List<Channel>
     fun recordings(guildId: UUID, limit: Int, offset: Long): List<RecordingSession>
+    fun recordings(
+        guildId: UUID, limit: Int, offset: Long, statuses: Set<RecordingStatus>?, hasTranscript: Boolean?,
+    ): List<RecordingSession> {
+        require(statuses == null && hasTranscript == null) { "filters are not supported by this implementation" }
+        return recordings(guildId, limit, offset)
+    }
     fun recording(id: UUID): RecordingSession?
     fun channel(id: UUID): Channel?
     fun participantCounts(sessionIds: List<UUID>): Map<UUID, Long>
@@ -39,6 +46,9 @@ internal class MariaDbRecordingReads(private val db: MariaDbPersistence) : Recor
     override fun guild(id: UUID) = db.guilds.find(id)
     override fun channels(guildId: UUID) = db.channels.listByGuild(guildId)
     override fun recordings(guildId: UUID, limit: Int, offset: Long) = db.sessions.listByGuild(guildId, limit, offset)
+    override fun recordings(
+        guildId: UUID, limit: Int, offset: Long, statuses: Set<RecordingStatus>?, hasTranscript: Boolean?,
+    ) = db.sessions.listByGuild(guildId, limit, offset, statuses, hasTranscript)
     override fun recording(id: UUID) = db.sessions.find(id)
     override fun channel(id: UUID) = db.channels.find(id)
     override fun participantCounts(sessionIds: List<UUID>) = db.participants.countUsersBySession(sessionIds)

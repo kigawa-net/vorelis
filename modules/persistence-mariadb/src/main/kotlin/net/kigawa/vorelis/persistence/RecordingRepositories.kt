@@ -1,10 +1,13 @@
 package net.kigawa.vorelis.persistence
 
+import org.jetbrains.exposed.v1.core.Op
 import org.jetbrains.exposed.v1.core.ResultRow
 import org.jetbrains.exposed.v1.core.SortOrder
 import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.countDistinct
 import org.jetbrains.exposed.v1.core.eq
+import org.jetbrains.exposed.v1.core.exists
+import org.jetbrains.exposed.v1.core.not
 import org.jetbrains.exposed.v1.core.inList
 import org.jetbrains.exposed.v1.core.isNull
 import org.jetbrains.exposed.v1.core.innerJoin
@@ -59,11 +62,25 @@ class RecordingSessionRepository internal constructor(private val database: Data
     }
 
     fun listByGuild(guildId: UUID, limit: Int = 100, offset: Long = 0): List<RecordingSession> =
-        transaction(database) {
-            Sessions.selectAll().where { Sessions.guildId eq guildId }
+        listByGuild(guildId, limit, offset, null, null)
+
+    /** [statuses] null = any status; [hasTranscript] null = any, true = only sessions with a transcript, false = only without. */
+    fun listByGuild(
+        guildId: UUID, limit: Int, offset: Long, statuses: Set<RecordingStatus>?, hasTranscript: Boolean?,
+    ): List<RecordingSession> {
+        if (statuses != null && statuses.isEmpty()) return emptyList()
+        return transaction(database) {
+            var condition: Op<Boolean> = Sessions.guildId eq guildId
+            if (statuses != null) condition = condition and (Sessions.status inList statuses)
+            if (hasTranscript != null) {
+                val exists = exists(Transcripts.selectAll().where { Transcripts.sessionId eq Sessions.id })
+                condition = condition and (if (hasTranscript) exists else not(exists))
+            }
+            Sessions.selectAll().where { condition }
                 .orderBy(Sessions.startedAt to SortOrder.DESC, Sessions.id to SortOrder.DESC)
                 .limit(limit).offset(offset).map { it.toSession() }
         }
+    }
 
     fun transition(id: UUID, expected: RecordingStatus, next: RecordingStatus): Boolean = transaction(database) {
         Sessions.update({ (Sessions.id eq id) and (Sessions.status eq expected) }) {

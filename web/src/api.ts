@@ -151,8 +151,13 @@ export const api = {
     put<Policies>(`/guilds/${encodeURIComponent(guildId)}/policies`, channelId ? { channelId, settings } : { settings }),
   channels: (guildId: string, signal: AbortSignal) =>
     get<RecordingDetail["channel"][]>(`/guilds/${encodeURIComponent(guildId)}/channels`, signal),
-  recordings: (guildId: string, limit: number, offset: number, signal: AbortSignal) => {
+  recordings: (
+    guildId: string, limit: number, offset: number, signal: AbortSignal,
+    filter: { status?: string[]; hasTranscript?: boolean } = {},
+  ) => {
     const query = new URLSearchParams({ guildId, limit: String(limit), offset: String(offset) })
+    if (filter.status?.length) query.set("status", filter.status.join(","))
+    if (filter.hasTranscript !== undefined) query.set("hasTranscript", String(filter.hasTranscript))
     return get<RecordingSummary[]>(`/recordings?${query}`, signal)
   },
   search: (guildId: string, q: string, limit: number, offset: number, signal: AbortSignal) => {

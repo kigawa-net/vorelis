@@ -6,12 +6,13 @@ import type { LoaderFunctionArgs, RouteObject } from "react-router"
 import { ApiError, discordLoginUrl } from "./api"
 import { AuditLogs, loadAuditLogs } from "./AuditLogs"
 import { ChannelsPage, loadChannels } from "./Channels"
+import { LivePage, loadLive, loadTranscripts, TranscriptsPage } from "./LiveTranscripts"
 import { loadRecordings, Recordings } from "./Recordings"
 import { loadRecording, RecordingDetailPage } from "./RecordingDetail"
 import { loadSearch, SearchPage } from "./Search"
 import { loginPath, visit } from "./navigation"
 
-const planned = ["Live sessions", "Transcripts", "Settings"]
+const planned = ["Settings"]
 
 function Shell() {
   const navigation = useNavigation()
@@ -22,6 +23,8 @@ function Shell() {
         <nav aria-label="メインメニュー">
           <ul className="nav-list">
             <li><NavLink to="/recordings">Recordings</NavLink></li>
+            <li><NavLink to="/live">Live sessions</NavLink></li>
+            <li><NavLink to="/transcripts">Transcripts</NavLink></li>
             <li><NavLink to="/channels">Channels</NavLink></li>
             <li><NavLink to="/audit-logs">Audit Logs</NavLink></li>
             {planned.map((item) => (
@@ -72,6 +75,8 @@ function LoadError() {
         {pathname === "/recordings" ? "Recordings"
           : pathname === "/audit-logs" ? "Audit Logs"
             : pathname === "/channels" ? "Channels"
+            : pathname === "/live" ? "Live sessions"
+            : pathname === "/transcripts" ? "Transcripts"
             : pathname === "/search" ? "検索"
               : "録音詳細"}
       </h1>
@@ -140,6 +145,20 @@ export const routes: RouteObject[] = [
         path: "channels",
         element: <ChannelsPage />,
         loader: requireSession(loadChannels),
+        errorElement: <LoadError />,
+        hydrateFallbackElement: <Loading />,
+      },
+      {
+        path: "live",
+        element: <LivePage />,
+        loader: requireSession(loadLive),
+        errorElement: <LoadError />,
+        hydrateFallbackElement: <Loading />,
+      },
+      {
+        path: "transcripts",
+        element: <TranscriptsPage />,
+        loader: requireSession(loadTranscripts),
         errorElement: <LoadError />,
         hydrateFallbackElement: <Loading />,
       },

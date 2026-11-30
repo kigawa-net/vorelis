@@ -109,6 +109,10 @@ Allowed Roles の設定例（ロール `111…` または `222…` を持つ人�
 
 ## Web 管理画面
 
+- `/live`（Live sessions）: 録音中・接続中のセッションを 10 秒ごとに自動更新で表示（経過時間は 1 秒ごと、手動更新あり）
+- `/transcripts`（Transcripts）: 文字起こしのある録音の一覧と録音詳細へのリンク
+
+
 Docker Compose で起動する場合は、作業ツリーのルートで次を実行してブラウザーで
 `http://localhost:8081` を開く。API の直接アクセスは `http://localhost:8080`。
 
@@ -355,7 +359,7 @@ Cookie、または同じセッショントークンを入れた `Authorization: 
 | `/healthz` | プロセスの稼働状況（認証不要） |
 | `/metrics` | Prometheus 形式のメトリクス。`VORELIS_METRICS_TOKEN` が未設定なら 404。設定時は `Authorization: Bearer <token>` または `X-Metrics-Token` が必要（不一致は 401） |
 | `/api/v1/me` | Discord の `userId`、サーバー管理権限のある Guild の `manageGuildIds`、登録済み所属 Guild の `guilds`（内部 UUID、Discord ID、名前）、従来の `guildIds`（内部 UUID） |
-| `/api/v1/recordings?guildId=...&limit=...&offset=...` | 録音一覧。limit は 1–100（既定 100）、offset は 0 以上（既定 0） |
+| `/api/v1/recordings?guildId=...&limit=...&offset=...&status=...&hasTranscript=...` | 録音一覧。limit は 1–100（既定 100）、offset は 0 以上（既定 0）。任意の `status` はカンマ区切りの録音状態（例 `RECORDING,PROCESSING`、大文字小文字不問）、`hasTranscript=true\|false` は文字起こしの有無で絞り込む。不正値は `400`（[ADR 0028](docs/adr/0028-live-and-transcripts.md)） |
 | `/api/v1/search?guildId=&q=&limit=&offset=` | 文字起こしセグメントの全文検索（部分一致）。**Guild メンバーなら閲覧可**（管理権限は不要）で、非メンバーは `403`。`q` は前後の空白を除いて 1–100 文字（範囲外は `400`）、`limit` は 1–100（既定 50）、`offset` は 0 以上。`offset+limit` は上限 `VORELIS_SEARCH_MAX_RESULTS`（既定 200）で切り詰める。新しい録音順。返り値は `{ query, results: [{ recordingId, transcriptId, segmentId, startMillis, endMillis, text, userId }] }`。索引は効かない（[ADR 0025](docs/adr/0025-full-text-search.md)） |
 | `/api/v1/recordings/{id}` | 録音メタデータ、参加者、トラック、セグメント数、エクスポート |
 | `/api/v1/recordings/{id}/exports/{exportId}/download` | 5 分間有効な署名付き URL（JSON の `url`）。`?disposition=attachment` で添付ファイルとして取得 |

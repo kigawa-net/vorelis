@@ -156,8 +156,13 @@ internal fun Application.apiModule(
                 requireGuild(session, guildId)
                 val limit = query["limit"]?.let { it.toIntOrNull()?.takeIf { n -> n in 1..100 } ?: throw badRequest() } ?: 100
                 val offset = query["offset"]?.let { it.toLongOrNull()?.takeIf { n -> n >= 0 } ?: throw badRequest() } ?: 0L
+                val statuses = query["status"]?.let(::parseStatuses)
+                val hasTranscript = query["hasTranscript"]?.let {
+                    when (it.lowercase()) { "true" -> true; "false" -> false; else -> throw badRequest() }
+                }
                 val summaries = withContext(Dispatchers.IO) {
-                    val recordings = reads.recordings(guildId, limit, offset)
+                    val recordings = if (statuses == null && hasTranscript == null) reads.recordings(guildId, limit, offset)
+                    else reads.recordings(guildId, limit, offset, statuses, hasTranscript)
                     val counts = reads.participantCounts(recordings.map { it.id })
                     recordings.map { RecordingSummary(it, counts[it.id] ?: 0) }
                 }
@@ -419,6 +424,11 @@ internal class ApiFailure(
     val denial: Denial? = null,
     val fields: Map<String, String>? = null,
 ) : RuntimeException(message)
+
+internal fun parseStatuses(raw: String): Set<RecordingStatus> =
+    raw.split(',').map { name ->
+        RecordingStatus.entries.firstOrNull { it.name.equals(name.trim(), ignoreCase = true) } ?: throw badRequest()
+    }.toSet()
 
 internal fun badRequest() = ApiFailure(HttpStatusCode.BadRequest, "bad_request", "Invalid request")
 
