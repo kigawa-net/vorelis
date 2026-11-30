@@ -17,6 +17,12 @@ Phase 02 では MariaDB の永続化基盤とジョブキュー、音声セグ�
 - 録音コマンドと同意管理: [docs/adr/0017-consent-and-commands.md](docs/adr/0017-consent-and-commands.md)
 - 保存形式: [docs/specs/opuspack-v0.md](docs/specs/opuspack-v0.md)
 
+## ドキュメント
+
+- [アーキテクチャ概要](docs/architecture/overview.md) — 構成・データフロー・検証・制約
+- [ドキュメント一覧](docs/README.md) — ADR 40 件と運用手順
+- [初回の実接続](docs/operations/first-connection.md) / [監視と SLO](docs/operations/monitoring.md) / [バックアップ](docs/operations/backup-restore.md)
+
 ## 構成
 
 ```
