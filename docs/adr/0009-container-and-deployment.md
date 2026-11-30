@@ -9,7 +9,8 @@
 - 単一のマルチステージ Dockerfile の `APP` 引数で bot、worker、API を選択する。
   Eclipse Temurin JDK 25 で Gradle の `installDist` を実行し、依存取得とソースのビルドを
   別レイヤーにする。実行イメージは Temurin JRE 25 と対象の配布物で構成する。
-  ミックス処理に必要な FFmpeg は worker に、`/healthz` を確認する curl は API に入れる。
+  ミックス処理に必要な FFmpeg は worker に入れる。API の healthcheck は bash の `/dev/tcp` で
+  ポート接続だけを見る（apt に依存させない。HTTP の内容はスモークテストで確認する）。
 - 3 アプリは `/app` に配置し、UID/GID `10001:10001` で配布用スクリプトを実行する。
   JVM が停止シグナルを直接受け取る。bot の JDAVE 用 JVM 引数は Gradle の既存設定を引き継ぐ。
 - 既存の環境変数を設定インターフェースとする。Compose は `.env` の値をコンテナの起動時に渡す。
