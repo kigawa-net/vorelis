@@ -21,6 +21,7 @@ Phase 02 では MariaDB の永続化基盤とジョブキュー、音声セグ�
 
 - [アーキテクチャ概要](docs/architecture/overview.md) — 構成・データフロー・検証・制約
 - [実環境の検証](docs/operations/first-connection.md) — `scripts/first-connection.sh` で VC 参加から再生確認まで
+- [Kubernetes への配備](docs/operations/kubernetes.md) — kigawa-net-k8s の `vorelis/`（ArgoCD）
 - [ドキュメント一覧](docs/README.md) — ADR 40 件と運用手順
 - [初回の実接続](docs/operations/first-connection.md) / [監視と SLO](docs/operations/monitoring.md) / [バックアップ](docs/operations/backup-restore.md)
 

@@ -12,6 +12,7 @@
 - [初回の実接続](operations/first-connection.md) — compose 起動から Discord 接続、確認項目、切り分け
 - [監視と SLO](operations/monitoring.md) — メトリクス、SLO、アラートと一次対応
 - [バックアップとリストア](operations/backup-restore.md) — DB と S3 の取得・復元
+- [Kubernetes への配備](operations/kubernetes.md) — k8s マニフェストの場所と前提
 
 ## ADR 一覧
 
