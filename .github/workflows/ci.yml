@@ -98,3 +98,13 @@ jobs:
           persist-credentials: false
       - name: Run compose smoke test
         run: bash scripts/compose-smoke.sh
+
+  backup-restore:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Run backup/restore test
+        run: bash scripts/backup-restore-test.sh

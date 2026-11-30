@@ -594,3 +594,15 @@ mariadb / localstack の healthcheck、api の `/healthz`、worker の起動、`
 Flyway 履歴 10 件、web の `/` を確認し、最後に `down -v` する。CI でも実行する。
 設計と限界は [ADR 0037](docs/adr/0037-compose-smoke.md)、個別の手順は
 [deploy/README.md](deploy/README.md) を参照。
+
+## バックアップとリストア
+
+データは MariaDB と S3 の 2 箇所にある。両方を 1 つのディレクトリに取得し、manifest で対応を残す。
+
+```sh
+scripts/backup.sh                 # ./backups/<timestamp>/
+scripts/restore.sh <dir> --yes    # DB を作り直して復元
+```
+
+録音中は DB と S3 の時点がずれ得るため、厳密に揃えるときは bot を止めて取得する。
+手順は [docs/operations/backup-restore.md](docs/operations/backup-restore.md)、設計は [ADR 0039](docs/adr/0039-backup-restore.md)。CI で復元テストを実行している。
