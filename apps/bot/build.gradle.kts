@@ -56,7 +56,7 @@ tasks.test {
 }
 
 // Recording-path load test (ADR 0024). Excluded from `test`/`build`.
-// ./gradlew :apps:bot:loadTest -Pspeakers=20 -Pminutes=10 [-Pspeedup=100] [-Pheap=512m]
+// ./gradlew :apps:bot:loadTest -Pspeakers=20 -Pminutes=10 [-Pspeedup=100] [-Pheap=512m] [-Pqueue=64] [-Pasync=false]
 tasks.register<Test>("loadTest") {
     description = "Runs the synthetic recording load test."
     group = "verification"
@@ -68,6 +68,8 @@ tasks.register<Test>("loadTest") {
     systemProperty("load.speakers", (findProperty("speakers") as String?) ?: "20")
     systemProperty("load.minutes", (findProperty("minutes") as String?) ?: "10")
     systemProperty("load.speedup", (findProperty("speedup") as String?) ?: "20")
+    systemProperty("load.queue", (findProperty("queue") as String?) ?: "64")
+    systemProperty("load.async", (findProperty("async") as String?) ?: "true")
     systemProperty("load.report", report.absolutePath)
     doFirst { report.parentFile.mkdirs() }
     testLogging { showStandardStreams = true }

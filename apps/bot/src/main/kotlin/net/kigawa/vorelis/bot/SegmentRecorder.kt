@@ -38,7 +38,7 @@ internal class SegmentRecorder(
     private val consent: ConsentGate = ConsentGate.ALLOW_ALL,
     private val gaps: PacketGapSink? = null,
     private val gapMinMillis: Long = DEFAULT_GAP_MIN_MILLIS,
-    private val publish: (RecordedSegment) -> Unit,
+    private val sink: SegmentSink,
 ) {
     private val log = LoggerFactory.getLogger(SegmentRecorder::class.java)
     private val discarded = AtomicLong()
@@ -178,11 +178,15 @@ internal class SegmentRecorder(
     fun flush() {
         for (state in gapStates.values) writePending(state)
         for ((stream, segment) in active.toMap()) flush(stream, segment)
+        sink.flush()
     }
+
+    /** Releases the sink; call after the final [flush]. */
+    fun close() = sink.close()
 
     private fun flush(stream: Stream, segment: Segment) {
         segment.writer.close()
-        publish(
+        sink.submit(
             RecordedSegment(
                 segment.key, stream.ssrc, segment.startMillis, segment.endMillis,
                 segment.packetCount, segment.bytes.toByteArray(),

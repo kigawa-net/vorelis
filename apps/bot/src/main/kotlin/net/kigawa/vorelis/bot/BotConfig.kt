@@ -14,6 +14,7 @@ internal class BotConfig(
     val reconnectAttempts: Int = ReconnectPolicy.DEFAULT_ATTEMPTS,
     val reconnectInitialMillis: Long = ReconnectPolicy.DEFAULT_INITIAL_MILLIS,
     val gapMinMillis: Long = DEFAULT_GAP_MIN_MILLIS,
+    val sinkCapacity: Int = AsyncSegmentSink.DEFAULT_CAPACITY,
 ) {
     companion object {
         /** Recording starts at launch only when explicitly enabled; commands are the default way to start. */
@@ -48,6 +49,11 @@ internal class BotConfig(
                     "VORELIS_GAP_MIN_MILLIS must be a number of milliseconds from 0 to 3600000"
                 }
             } ?: DEFAULT_GAP_MIN_MILLIS
+            val sinkCapacity = environment["VORELIS_SPOOL_QUEUE"]?.let {
+                requireNotNull(it.toIntOrNull()?.takeIf { n -> n in 1..100_000 }) {
+                    "VORELIS_SPOOL_QUEUE must be an integer from 1 to 100000"
+                }
+            } ?: AsyncSegmentSink.DEFAULT_CAPACITY
             return BotConfig(
                 requireNotNull(environment["VORELIS_TOKEN"]?.takeIf { it.isNotBlank() }) { "VORELIS_TOKEN must be set" },
                 id("VORELIS_GUILD_ID"),
@@ -59,6 +65,7 @@ internal class BotConfig(
                 attempts,
                 initial,
                 gapMin,
+                sinkCapacity,
             )
         }
     }

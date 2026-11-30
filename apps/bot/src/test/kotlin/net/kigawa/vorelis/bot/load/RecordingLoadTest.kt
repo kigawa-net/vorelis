@@ -2,10 +2,12 @@ package net.kigawa.vorelis.bot.load
 
 import kotlinx.coroutines.runBlocking
 import net.kigawa.vorelis.audio.RecordedPacket
+import net.kigawa.vorelis.bot.AsyncSegmentSink
 import net.kigawa.vorelis.bot.RecordedSegment
 import net.kigawa.vorelis.bot.RecordingReceiveHandler
 import net.kigawa.vorelis.bot.PacketGapSink
 import net.kigawa.vorelis.bot.SegmentRecorder
+import net.kigawa.vorelis.bot.SegmentSink
 import net.kigawa.vorelis.bot.spoolAndEnqueue
 import net.kigawa.vorelis.storage.local.LocalSpool
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -33,6 +35,9 @@ class RecordingLoadTest {
     private val minutes = Integer.getInteger("load.minutes", 10)
     private val speedup = System.getProperty("load.speedup", "20").toDouble()
     private val payloadBytes = Integer.getInteger("load.payloadBytes", 120)
+    private val queueCapacity = Integer.getInteger("load.queue", AsyncSegmentSink.DEFAULT_CAPACITY)
+    /** `false` reproduces the pre-ADR-0031 synchronous publish for comparison. */
+    private val async = System.getProperty("load.async", "true").toBoolean()
     private val segmentMillis = 60_000L
 
     @Test
@@ -52,12 +57,15 @@ class RecordingLoadTest {
                 gaps.incrementAndGet()
             }
         }
-        val recorder = SegmentRecorder(1u, 2u, sessionId, segmentMillis, gaps = gapSink) { segment: RecordedSegment ->
+        val store = { segment: RecordedSegment ->
             spoolAndEnqueue(segment, spool, trackId) { _, _ -> enqueued.incrementAndGet() }
             segments.incrementAndGet()
             segmentBytes.addAndGet(segment.bytes.size.toLong())
             perUserSegments.merge(segment.key.userId, 1, Int::plus)
+            Unit
         }
+        val sink = if (async) AsyncSegmentSink(store, queueCapacity) else SegmentSink { store(it) }
+        val recorder = SegmentRecorder(1u, 2u, sessionId, segmentMillis, gaps = gapSink, sink = sink)
 
         val ticks = minutes * 60_000L / 20
         val total = ticks * speakers
@@ -85,6 +93,7 @@ class RecordingLoadTest {
                 }
             }
             recorder.flush()
+            recorder.close()
         }
 
         val start = System.nanoTime()
@@ -115,7 +124,7 @@ class RecordingLoadTest {
         val expectedSegments = (minutes * 60_000L / segmentMillis).toInt()
         val expectedPerUser = if (minutes * 60_000L % segmentMillis == 0L) expectedSegments else expectedSegments + 1
         val result = """
-            |speakers=$speakers minutes=$minutes speedup=${if (speedup > 0) speedup else "max"} payloadBytes=$payloadBytes
+            |speakers=$speakers minutes=$minutes speedup=${if (speedup > 0) speedup else "max"} payloadBytes=$payloadBytes async=$async queue=$queueCapacity
             |packets_total=$total packets_consumed=${consumed.get()}
             |elapsed_sec=${"%.2f".format(seconds)} throughput_pps=${"%.0f".format(total / seconds)}
             |dropped=${handler.droppedPackets}

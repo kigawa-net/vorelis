@@ -197,6 +197,7 @@ MariaDB と、ワーカーが読み書きできる共有スプールを用意す
 | `VORELIS_RECONNECT_ATTEMPTS` | 録音中に VC が切断されたときの再接続の試行回数（0〜1000）。既定は `10`。使い切ると録音済み分を確定して終了 |
 | `VORELIS_RECONNECT_INITIAL_MS` | 再接続の初回待機（ミリ秒）。以後 2 倍、上限 60 秒。既定は `2000`。詳細は [ADR 0022](docs/adr/0022-reconnect-and-gaps.md) |
 | `VORELIS_GAP_MIN_MILLIS` | RTP シーケンスの飛びを欠損（gap）として記録する最小の長さ（ミリ秒、0〜3600000）。既定は `100`。これ未満は記録しない。詳細は [ADR 0023](docs/adr/0023-packet-loss-gaps.md) |
+| `VORELIS_SPOOL_QUEUE` | 完成セグメントの書き込み待ちキュー容量（1〜100000）。既定は `64`。満杯なら受信側が待つ（破棄しない）。詳細は [ADR 0031](docs/adr/0031-async-segment-sink.md) |
 
 環境変数を設定してリポジトリのルートから起動する。
 
@@ -222,7 +223,8 @@ JAVA_HOME=/usr/lib/jvm/java-25-openjdk-amd64 apps/bot/build/install/bot/bin/bot
 
 ```bash
 JAVA_HOME=/usr/lib/jvm/java-25-openjdk-amd64 ./gradlew :apps:bot:loadTest -Pspeakers=20 -Pminutes=10
-# 任意: -Pspeedup=20（実時間の何倍で送るか。0 で無制限）  -Pheap=512m
+# 任意: -Pspeedup=20（実時間の何倍で送るか。0 で無制限） -Pheap=512m
+#       -Pqueue=64（書き込みキュー容量） -Pasync=false（ADR 0031 以前の同期書き込みと比較）
 ```
 
 結果は標準出力と `apps/bot/build/reports/loadtest/result.txt`。

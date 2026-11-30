@@ -77,7 +77,11 @@ internal class RecordingRun(
                         handler.packetConsumed()
                         recorder.append(packet)
                     }
-                    recorder.flush()
+                    try {
+                        recorder.flush()
+                    } finally {
+                        recorder.close()
+                    }
                 }
                 val stopped = try {
                     setReceiver(handler)

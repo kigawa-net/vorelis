@@ -26,6 +26,7 @@ internal fun prepareRecording(
     metrics: BotMetrics = BotMetrics(),
     reconnectPolicy: ReconnectPolicy = ReconnectPolicy(),
     gapMinMillis: Long = DEFAULT_GAP_MIN_MILLIS,
+    sinkCapacity: Int = AsyncSegmentSink.DEFAULT_CAPACITY,
 ): RecordingRun {
     val guild = persistence.guilds.upsert(guildId, guildName)
     val channel = persistence.channels.upsert(guild.id, channelId, channelName)
@@ -40,12 +41,12 @@ internal fun prepareRecording(
             persistence.gaps.recordTrackGap(session.id, trackId, startMillis, endMillis, PACKET_LOSS_GAP)
         }
     }
-    val recorder = SegmentRecorder(guildId, channelId, session.id, segmentMillis, consent, gapSink, gapMinMillis) { segment ->
+    val recorder = SegmentRecorder(guildId, channelId, session.id, segmentMillis, consent, gapSink, gapMinMillis, AsyncSegmentSink({ segment ->
         val trackId = trackFor(segment.key.userId, segment.ssrc)
         spoolAndEnqueue(segment, spool, trackId, metrics) { idempotencyKey, payload ->
             persistence.jobs.enqueue(JobTypes.UPLOAD_SEGMENT, payload, idempotencyKey, sessionId = session.id)
         }
-    }
+    }, sinkCapacity))
     val recordGap = { startMillis: Long, endMillis: Long ->
         persistence.gaps.recordSessionGap(session.id, startMillis, endMillis, VOICE_DISCONNECTED_GAP)
         Unit

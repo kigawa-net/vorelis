@@ -120,7 +120,7 @@ private suspend fun runBot(
             val recording = prepareRecording(
                 persistence, spool, config.guildId, guild.name, channelId, channel.name, config.segmentMillis, consent, metrics,
                 ReconnectPolicy(config.reconnectAttempts, config.reconnectInitialMillis),
-                config.gapMinMillis,
+                config.gapMinMillis, config.sinkCapacity,
             )
             return PreparedRecording(recording.sessionId, channelId) { stopSignal ->
                 val connected = CompletableDeferred<Unit>()
