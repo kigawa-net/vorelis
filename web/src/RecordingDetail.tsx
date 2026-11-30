@@ -5,6 +5,7 @@ import { api, ApiError } from "./api"
 import type { RecordingExport } from "./api"
 import { formatDuration, formatNumber, formatTime } from "./format"
 import { loginPath, visit } from "./navigation"
+import { RecordingGaps } from "./RecordingGaps"
 import { RecordingDocuments } from "./RecordingDocuments"
 import { StatusBadge } from "./Recordings"
 
@@ -61,6 +62,7 @@ export function RecordingDetailPage() {
           ) : <p>トラックはありません。</p>}
         </section>
       </div>
+      <RecordingGaps gaps={recording.gaps} summary={recording.gapSummary} tracks={recording.tracks} />
       <section className="panel detail-section">
         <h2>エクスポート</h2>
         {recording.exports.length ? (

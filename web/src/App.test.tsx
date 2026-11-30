@@ -46,6 +46,8 @@ const detail: RecordingDetail = {
   tracks: [{ id: "track-1", userId: "400", ssrc: 25, lastSeqNo: 300 }],
   segmentCount: 2,
   exports: [{ id: "export-1", trackId: null, format: "ogg", bytes: 1024, createdAt: summary.endedAt! }],
+  gaps: [],
+  gapSummary: { count: 0, totalMillis: 0, longestMillis: 0 },
 }
 const signed = { url: "https://storage.example.test/export.ogg?signature=example", expiresInSeconds: 300 }
 const transcript: Transcript = {

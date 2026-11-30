@@ -5,6 +5,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import net.kigawa.vorelis.persistence.summarize
 import net.kigawa.vorelis.persistence.RecordingSession
 import net.kigawa.vorelis.persistence.SearchRepository
 import net.kigawa.vorelis.storage.api.ExportKey
@@ -116,6 +117,22 @@ internal class RecordingAccess(
                     put("createdAt", export.createdAt.toString())
                 }
             }))
+            val gaps = catalog.gaps(id)
+            put("gaps", JsonArray(gaps.map { gap ->
+                buildJsonObject {
+                    put("id", gap.id.toString())
+                    put("trackId", gap.trackId?.toString())
+                    put("startMillis", gap.startMillis)
+                    put("endMillis", gap.endMillis)
+                    put("reason", gap.reason)
+                }
+            }))
+            val summary = gaps.summarize()
+            put("gapSummary", buildJsonObject {
+                put("count", summary.count)
+                put("totalMillis", summary.totalMillis)
+                put("longestMillis", summary.longestMillis)
+            })
         }
     }
 

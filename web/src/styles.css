@@ -162,3 +162,13 @@ mark { background: #fde68a; color: inherit; border-radius: .2rem; padding: 0 .1r
 .policy-actions { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
 .success { color: #105c4d; }
 .policy-note { padding: .75rem 1.2rem; color: var(--muted); }
+
+.gap-summary { display: flex; flex-wrap: wrap; gap: 1.5rem; margin: .75rem 0 0; }
+.gap-summary dt { color: var(--muted); font-size: .88rem; }
+.gap-summary dd { margin: .2rem 0 0; }
+.gap-details { margin-top: .75rem; }
+.gap-details summary { cursor: pointer; }
+.gap-scroll { max-height: 16rem; overflow: auto; margin-top: .5rem; }
+.gap-scroll table { width: 100%; border-collapse: collapse; }
+.gap-scroll th, .gap-scroll td { text-align: left; padding: .4rem .6rem; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
+.gap-scroll th { position: sticky; top: 0; background: var(--panel, #fff); color: var(--muted); font-size: .88rem; }

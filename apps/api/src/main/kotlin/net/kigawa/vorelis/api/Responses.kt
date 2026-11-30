@@ -2,6 +2,8 @@ package net.kigawa.vorelis.api
 
 import kotlinx.serialization.Serializable
 import net.kigawa.vorelis.persistence.Channel
+import net.kigawa.vorelis.persistence.Gap
+import net.kigawa.vorelis.persistence.GapSummary
 import net.kigawa.vorelis.persistence.Guild
 import net.kigawa.vorelis.persistence.RecordingExport
 import net.kigawa.vorelis.persistence.RecordingParticipant
@@ -73,7 +75,25 @@ internal data class RecordingDetail(
     val tracks: List<TrackResponse>,
     val segmentCount: Long,
     val exports: List<ExportResponse>,
+    val gaps: List<GapResponse>,
+    val gapSummary: GapSummaryResponse,
 )
+
+@Serializable
+internal data class GapResponse(
+    val id: String,
+    val trackId: String?,
+    val startMillis: Long,
+    val endMillis: Long,
+    val reason: String,
+) {
+    constructor(gap: Gap) : this(gap.id.toString(), gap.trackId?.toString(), gap.startMillis, gap.endMillis, gap.reason)
+}
+
+@Serializable
+internal data class GapSummaryResponse(val count: Int, val totalMillis: Long, val longestMillis: Long) {
+    constructor(summary: GapSummary) : this(summary.count, summary.totalMillis, summary.longestMillis)
+}
 
 @Serializable
 internal data class ChannelResponse(val id: String, val discordId: String, val name: String) {

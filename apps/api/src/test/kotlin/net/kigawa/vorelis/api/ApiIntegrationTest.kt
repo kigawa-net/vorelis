@@ -139,6 +139,8 @@ class ApiIntegrationTest {
         val segment = ObjectKey(a.discordId, channelA.discordId, recordingA.id, 42u, 1)
         db.segments.register(SegmentMetadata(recordingA.id, track.id, 1, segment.toString(), 1, 10, 0, 20))
 
+        val trackGap = db.gaps.recordTrackGap(recordingA.id, track.id, 2_000, 2_100, "packet.loss")
+        val sessionGap = db.gaps.recordSessionGap(recordingA.id, 500, 1_500, "voice.disconnected")
         val keyA = ExportKey(a.discordId, channelA.discordId, recordingA.id, "mix.ogg")
         val keyB = ExportKey(b.discordId, channelB.discordId, recordingB.id, "mix.ogg")
         val expectedBytes = byteArrayOf(6, 7, 8, 9)
@@ -178,6 +180,14 @@ class ApiIntegrationTest {
             assertEquals(listOf(TrackResponse(track)), detail.tracks)
             assertEquals(1L, detail.segmentCount)
             assertEquals(listOf(ExportResponse(exportA)), detail.exports)
+            assertEquals(
+                listOf(
+                    GapResponse(sessionGap.toString(), null, 500, 1_500, "voice.disconnected"),
+                    GapResponse(trackGap.toString(), track.id.toString(), 2_000, 2_100, "packet.loss"),
+                ),
+                detail.gaps,
+            )
+            assertEquals(GapSummaryResponse(2, 1_100, 1_000), detail.gapSummary)
 
             assertError(browser.get("/api/v1/recordings?guildId=${b.id}") { header(HttpHeaders.Cookie, cookie) },
                 HttpStatusCode.Forbidden, "forbidden")

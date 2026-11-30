@@ -372,12 +372,20 @@ Cookie、または同じセッショントークンを入れた `Authorization: 
 | `/api/v1/me` | Discord の `userId`、サーバー管理権限のある Guild の `manageGuildIds`、登録済み所属 Guild の `guilds`（内部 UUID、Discord ID、名前）、従来の `guildIds`（内部 UUID） |
 | `/api/v1/recordings?guildId=...&limit=...&offset=...&status=...&hasTranscript=...` | 録音一覧。limit は 1–100（既定 100）、offset は 0 以上（既定 0）。任意の `status` はカンマ区切りの録音状態（例 `RECORDING,PROCESSING`、大文字小文字不問）、`hasTranscript=true\|false` は文字起こしの有無で絞り込む。不正値は `400`（[ADR 0028](docs/adr/0028-live-and-transcripts.md)） |
 | `/api/v1/search?guildId=&q=&limit=&offset=` | 文字起こしセグメントの全文検索（部分一致）。**Guild メンバーなら閲覧可**（管理権限は不要）で、非メンバーは `403`。`q` は前後の空白を除いて 1–100 文字（範囲外は `400`）、`limit` は 1–100（既定 50）、`offset` は 0 以上。`offset+limit` は上限 `VORELIS_SEARCH_MAX_RESULTS`（既定 200）で切り詰める。新しい録音順。返り値は `{ query, results: [{ recordingId, transcriptId, segmentId, startMillis, endMillis, text, userId }] }`。索引は効かない（[ADR 0025](docs/adr/0025-full-text-search.md)） |
-| `/api/v1/recordings/{id}` | 録音メタデータ、参加者、トラック、セグメント数、エクスポート |
+| `/api/v1/recordings/{id}` | 録音メタデータ、参加者、トラック、セグメント数、エクスポート、欠損（`gaps` / `gapSummary`、下記） |
 | `/api/v1/recordings/{id}/exports/{exportId}/download` | 5 分間有効な署名付き URL（JSON の `url`）。`?disposition=attachment` で添付ファイルとして取得 |
 | `/api/v1/guilds/{guildId}/channels` | DB に登録されている Guild のチャンネル |
 | `/api/v1/guilds/{guildId}/audit-logs?limit=&offset=&action=&from=&to=` | 監査ログ（新しい順）。**サーバー管理権限（MANAGE_GUILD / ADMINISTRATOR）が必要**で、無ければ `403`。`limit` は 1–200（既定 50）、`offset` は 0 以上。`action` は完全一致、末尾が `.` なら前方一致（例 `consent.`）。`from`（含む）/`to`（含まない）は ISO-8601。項目は `id` / `action` / `actorUserId` / `details` / `createdAt` |
 | `GET /api/v1/guilds/{guildId}/policies` | 録音ポリシー（Guild 既定と、チャンネル別の上書き一覧）。**サーバー管理権限が必要**（無ければ `403`）。未設定なら既定値。チャンネルは内部 UUID と Discord ID の両方 |
 | `PUT /api/v1/guilds/{guildId}/policies` | body `{ "channelId"?: 内部UUID, "settings": {...} }`。**管理権限が必要**、`Origin` / `Sec-Fetch-Site` を検証（CSRF）。不正項目は `400`（`error.fields` に項目別）。チャンネルの `settings` が空なら上書きを解除。監査は `policy.update`。Web は `/channels` で編集できる。ボットへの反映は次回のポリシー読み込み（起動時 / `/record auto` 後）で、即時ではない（[ADR 0026](docs/adr/0026-policy-editing.md)） |
+
+録音詳細（`GET /api/v1/recordings/{id}`、MCP の `get_recording` も同じ形）には欠損が含まれる。既存フィールドは変更しておらず、
+追加フィールドを知らないクライアントは無視できる。詳細は [ADR 0030](docs/adr/0030-surfacing-gaps.md)。
+
+- `gaps`: `startMillis` 昇順の配列。要素は `{ "id", "trackId", "startMillis", "endMillis", "reason" }`。
+  `trackId` は話者に結び付けられないセッションレベルの欠損で `null`。時刻は録音開始からのミリ秒。
+- `gapSummary`: `{ "count", "totalMillis", "longestMillis" }`。`totalMillis` は各欠損の長さの単純合計（重なりは統合しない）。
+  欠損が無ければ `gaps` は `[]`、`gapSummary` は全て `0`。
 
 録音の削除は `DELETE /api/v1/recordings/{id}` で要求する。完了を待たず `202` と `{"status":"accepted"}` を返し、
 実際の削除（S3 の音声、文字起こし・議事録を含む DB の行）は worker が非同期に行う。終了していない録音は `409` を返す。
@@ -512,7 +520,7 @@ Claude Desktop の `claude_desktop_config.json` に次のエントリーを追�
 
 - `list_recordings` は Discord Guild ID を文字列で受け取る。`limit` は 1–100（既定 100）、
   `offset` は 0 以上（既定 0）。
-- `get_recording` は録音の UUID を受け取り、参加者・トラック・セグメント数・エクスポートを含む詳細を返す。
+- `get_recording` は録音の UUID を受け取り、参加者・トラック・セグメント数・エクスポート・欠損（`gaps` / `gapSummary`）を含む詳細を返す。
   `vorelis://guilds/{discordGuildId}/recordings/{recordingId}` を読むと同じ JSON を取得できる。
 - `get_transcript` と `get_summary` は録音の UUID を `recordingId` で受け取り、保存済みの結果を全文返す。
   許可外の録音と未作成の結果には `not_found` が返る。

@@ -295,6 +295,27 @@ class MariaDbPersistenceTest {
     }
 
     @Test
+    fun `listBySession returns only that session's gaps ordered by start with nullable track`() {
+        val session = session(231u)
+        val other = session(232u)
+        assertEquals(emptyList<Gap>(), persistence.gaps.listBySession(session.id))
+        val track = persistence.tracks.upsert(session.id, userId, 31u)
+        val late = persistence.gaps.recordSessionGap(session.id, 9_000, 9_500, "voice.disconnected")
+        val early = persistence.gaps.recordTrackGap(session.id, track.id, 1_000, 1_040, "packet.loss")
+        persistence.gaps.recordSessionGap(other.id, 0, 5, "voice.disconnected")
+        val gaps = persistence.gaps.listBySession(session.id)
+        assertEquals(
+            listOf(
+                Gap(early, track.id, 1_000, 1_040, "packet.loss"),
+                Gap(late, null, 9_000, 9_500, "voice.disconnected"),
+            ),
+            gaps,
+        )
+        assertEquals(GapSummary(2, 540, 500), gaps.summarize())
+        assertEquals(GapSummary(0, 0, 0), emptyList<Gap>().summarize())
+    }
+
+    @Test
     fun `track gaps keep the track and reason and widen an empty range by 1 ms`() {
         val session = session(207u)
         val track = persistence.tracks.upsert(session.id, userId, 12u)

@@ -41,6 +41,14 @@ class McpProtocolTest {
             assertEquals("vorelis://guilds/101/recordings/$id", uri)
             val read = server.request("resources/read", """{"uri":"$uri"}""").getValue("contents").jsonArray
             val detail = server.call("get_recording", """{"recordingId":"$id"}""").toolJson()
+            assertEquals(
+                objectFrom("""{"count":1,"totalMillis":2500,"longestMillis":2500}"""),
+                detail.jsonObject.getValue("gapSummary"),
+            )
+            assertEquals(
+                objectFrom("""{"id":"11111111-1111-1111-1111-111111111111","trackId":null,"startMillis":1000,"endMillis":3500,"reason":"voice.disconnected"}"""),
+                detail.jsonObject.getValue("gaps").jsonArray.single(),
+            )
             assertEquals(detail, Json.parseToJsonElement(read.single().jsonObject.getValue("text").jsonPrimitive.content))
 
             val recordingArgs = """{"recordingId":"$id"}"""

@@ -251,7 +251,24 @@ class SegmentRepository internal constructor(private val database: Database) {
         (Segments.sessionId eq sessionId) and (Segments.trackId eq trackId) and (Segments.seqNo eq seqNo)
 }
 
+/** A recorded loss of audio. [trackId] is null for a session-level gap that cannot be tied to a speaker. */
+data class Gap(val id: UUID, val trackId: UUID?, val startMillis: Long, val endMillis: Long, val reason: String) {
+    val durationMillis: Long get() = (endMillis - startMillis).coerceAtLeast(0)
+}
+
+/** Totals over [Gap.durationMillis]; overlapping gaps are summed, not merged. */
+data class GapSummary(val count: Int, val totalMillis: Long, val longestMillis: Long)
+
+fun List<Gap>.summarize() = GapSummary(size, sumOf { it.durationMillis }, maxOfOrNull { it.durationMillis } ?: 0)
+
 class GapRepository internal constructor(private val database: Database) {
+    /** Gaps of a session ordered by start time (ties by end time, then ID, for a stable order). */
+    fun listBySession(sessionId: UUID): List<Gap> = transaction(database) {
+        Gaps.selectAll().where { Gaps.sessionId eq sessionId }
+            .orderBy(Gaps.startMillis to SortOrder.ASC, Gaps.endMillis to SortOrder.ASC, Gaps.id to SortOrder.ASC)
+            .map { Gap(it[Gaps.id], it[Gaps.trackId], it[Gaps.startMillis], it[Gaps.endMillis], it[Gaps.reason]) }
+    }
+
     fun record(sessionId: UUID, trackId: UUID, startMillis: Long, endMillis: Long): UUID = transaction(database) {
         val gapId = UUID.randomUUID()
         Gaps.insert {

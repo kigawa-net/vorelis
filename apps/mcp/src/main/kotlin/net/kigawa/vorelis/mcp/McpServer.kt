@@ -94,7 +94,7 @@ private val tools = listOf(
         ),
         annotations = ToolAnnotations(readOnlyHint = true),
     ),
-    recordingTool(GET_RECORDING, "Get recording metadata, participants, tracks, segment count and exports."),
+    recordingTool(GET_RECORDING, "Get recording metadata, participants, tracks, segment count, exports and gaps (lost audio ranges with summary)."),
     recordingTool(GET_TRANSCRIPT, "Get the full recording transcript and timestamped segments."),
     recordingTool(GET_SUMMARY, "Get the recording's Markdown meeting summary."),
     Tool(

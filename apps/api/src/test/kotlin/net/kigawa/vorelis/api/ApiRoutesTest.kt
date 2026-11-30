@@ -5,6 +5,7 @@ import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.parameter
 import io.ktor.client.request.post
+import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.Url
@@ -12,6 +13,7 @@ import io.ktor.server.testing.testApplication
 import net.kigawa.vorelis.auth.DiscordAuthorization
 import net.kigawa.vorelis.auth.SessionTokens
 import net.kigawa.vorelis.persistence.Channel
+import net.kigawa.vorelis.persistence.Gap
 import net.kigawa.vorelis.persistence.Guild
 import net.kigawa.vorelis.persistence.RecordingExport
 import net.kigawa.vorelis.persistence.RecordingParticipant
@@ -118,6 +120,13 @@ class ApiRoutesTest {
         assertEquals(reads.tracks(reads.recordingA.id).map(::TrackResponse), detail.tracks)
         assertEquals(2L, detail.segmentCount)
         assertEquals(listOf(ExportResponse(reads.exportA)), detail.exports)
+        assertEquals(reads.gapsA.map(::GapResponse), detail.gaps)
+        assertEquals(GapSummaryResponse(2, 2_040, 2_000), detail.gapSummary)
+        assertEquals(null, detail.gaps[1].trackId)
+        // Additive fields: the raw JSON carries them under stable names, and a session without gaps has an empty summary.
+        val raw = client.get(a) { bearerAuth(session) }.bodyAsText()
+        assertTrue("\"gapSummary\":{\"count\":2,\"totalMillis\":2040,\"longestMillis\":2000}" in raw, raw)
+        assertTrue("\"trackId\":null" in raw.substringAfter("\"gaps\""), raw)
 
         val missing = client.get("$path/${UUID.randomUUID()}") { bearerAuth(session) }
         val foreign = client.get(b) { bearerAuth(session) }
@@ -276,6 +285,11 @@ class ApiRoutesTest {
         override fun tracks(sessionId: UUID) = listOf(track).filter { it.sessionId == sessionId }
         override fun segmentCount(sessionId: UUID) = if (sessionId == recordingA.id) 2L else 0L
         override fun exports(sessionId: UUID) = listOf(exportA, exportB).filter { it.sessionId == sessionId }
+        val gapsA = listOf(
+            Gap(UUID.randomUUID(), track.id, 1_000, 1_040, "packet.loss"),
+            Gap(UUID.randomUUID(), null, 5_000, 7_000, "voice.disconnected"),
+        )
+        override fun gaps(sessionId: UUID) = if (sessionId == recordingA.id) gapsA else emptyList()
         override fun transcript(sessionId: UUID) = null
         override fun summary(sessionId: UUID) = null
         override fun export(sessionId: UUID, exportId: UUID) = exports(sessionId).singleOrNull { it.id == exportId }

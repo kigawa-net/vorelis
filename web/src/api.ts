@@ -39,12 +39,29 @@ export interface RecordingExport {
   createdAt: string
 }
 
+export interface RecordingGap {
+  id: string
+  /** null for a session-level gap that cannot be tied to a speaker. */
+  trackId: string | null
+  startMillis: number
+  endMillis: number
+  reason: string
+}
+
+export interface GapSummary {
+  count: number
+  totalMillis: number
+  longestMillis: number
+}
+
 export interface RecordingDetail extends Omit<RecordingSummary, "channelId" | "participantCount"> {
   channel: { id: string; discordId: string; name: string }
   participants: { id: string; userId: string; joinedAt: string; leftAt: string | null }[]
   tracks: { id: string; userId: string; ssrc: number; lastSeqNo: number | null }[]
   segmentCount: number
   exports: RecordingExport[]
+  gaps: RecordingGap[]
+  gapSummary: GapSummary
 }
 
 export interface Transcript {

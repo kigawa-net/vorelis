@@ -42,6 +42,7 @@ import net.kigawa.vorelis.auth.DiscordOAuthClient
 import net.kigawa.vorelis.auth.SessionClaims
 import net.kigawa.vorelis.auth.SessionTokens
 import net.kigawa.vorelis.metrics.isAuthorizedMetricsRequest
+import net.kigawa.vorelis.persistence.summarize
 import net.kigawa.vorelis.persistence.RecordingSession
 import net.kigawa.vorelis.persistence.RecordingStatus
 import net.kigawa.vorelis.persistence.SearchRepository
@@ -186,11 +187,13 @@ internal fun Application.apiModule(
                     val recording = reads.authorizedRecording(id, session)
                     val channel = reads.channel(recording.channelId)?.takeIf { it.guildId == recording.guildId }
                         ?: throw notFound()
+                    val gaps = reads.gaps(id)
                     RecordingDetail(
                         id.toString(), ChannelResponse(channel), recording.status,
                         recording.startedAt?.toString(), recording.endedAt?.toString(),
                         reads.participants(id).map(::ParticipantResponse), reads.tracks(id).map(::TrackResponse),
                         reads.segmentCount(id), reads.exports(id).map(::ExportResponse),
+                        gaps.map(::GapResponse), GapSummaryResponse(gaps.summarize()),
                     )
                 }
                 call.respond(detail)

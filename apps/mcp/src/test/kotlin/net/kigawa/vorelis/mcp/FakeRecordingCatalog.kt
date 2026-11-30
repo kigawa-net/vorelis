@@ -1,6 +1,7 @@
 package net.kigawa.vorelis.mcp
 
 import net.kigawa.vorelis.persistence.Channel
+import net.kigawa.vorelis.persistence.Gap
 import net.kigawa.vorelis.persistence.Guild
 import net.kigawa.vorelis.persistence.RecordingExport
 import net.kigawa.vorelis.persistence.RecordingParticipant
@@ -48,6 +49,8 @@ internal class FakeRecordingCatalog : RecordingCatalog {
     override fun tracks(id: UUID) = emptyList<RecordingTrack>()
     override fun segmentCount(id: UUID) = 0L
     override fun exports(id: UUID) = listOf(savedExport).filter { it.sessionId == id }
+    val gap = Gap(UUID.fromString("11111111-1111-1111-1111-111111111111"), null, 1000, 3500, "voice.disconnected")
+    override fun gaps(id: UUID) = listOf(gap).filter { id == session.id }
     class SearchCall(val guildIds: Set<UUID>, val query: String, val limit: Int)
     val searchCalls = mutableListOf<SearchCall>()
     override fun search(guildIds: Set<UUID>, query: String, limit: Int): List<SearchHit> {

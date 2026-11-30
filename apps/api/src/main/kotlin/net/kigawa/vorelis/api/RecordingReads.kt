@@ -1,6 +1,7 @@
 package net.kigawa.vorelis.api
 
 import net.kigawa.vorelis.persistence.Channel
+import net.kigawa.vorelis.persistence.Gap
 import net.kigawa.vorelis.persistence.Guild
 import net.kigawa.vorelis.persistence.MariaDbPersistence
 import net.kigawa.vorelis.persistence.RecordingExport
@@ -31,6 +32,7 @@ internal interface RecordingReads {
     fun tracks(sessionId: UUID): List<RecordingTrack>
     fun segmentCount(sessionId: UUID): Long
     fun exports(sessionId: UUID): List<RecordingExport>
+    fun gaps(sessionId: UUID): List<Gap> = emptyList()
     fun transcript(sessionId: UUID): Transcript?
     fun summary(sessionId: UUID): Summary?
     fun export(sessionId: UUID, exportId: UUID): RecordingExport?
@@ -56,6 +58,7 @@ internal class MariaDbRecordingReads(private val db: MariaDbPersistence) : Recor
     override fun tracks(sessionId: UUID) = db.tracks.listBySession(sessionId)
     override fun segmentCount(sessionId: UUID) = db.segments.countBySession(sessionId)
     override fun exports(sessionId: UUID) = db.exports.listBySession(sessionId)
+    override fun gaps(sessionId: UUID) = db.gaps.listBySession(sessionId)
     override fun transcript(sessionId: UUID) = db.transcripts.findBySession(sessionId)
     override fun summary(sessionId: UUID) = db.summaries.findBySession(sessionId)
     override fun export(sessionId: UUID, exportId: UUID) = db.exports.findBySession(sessionId, exportId)

@@ -6,6 +6,7 @@ import aws.sdk.kotlin.runtime.auth.credentials.StaticCredentialsProvider
 import aws.smithy.kotlin.runtime.net.url.Url
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -91,6 +92,8 @@ class McpIntegrationTest {
                 val track = db.tracks.upsert(recordingA.id, 42u, 123u)
                 val segment = ObjectKey(a.discordId, voiceA.discordId, recordingA.id, 42u, 1)
                 db.segments.register(SegmentMetadata(recordingA.id, track.id, 1, segment.toString(), 1, 10, 0, 20))
+                db.gaps.recordTrackGap(recordingA.id, track.id, 2_000, 2_100, "packet.loss")
+                db.gaps.recordSessionGap(recordingA.id, 500, 1_500, "voice.disconnected")
                 val keyA = ExportKey(a.discordId, voiceA.discordId, recordingA.id, "mix.ogg")
                 val keyB = ExportKey(b.discordId, voiceB.discordId, recordingB.id, "mix.ogg")
                 runBlocking { storage.put(keyA, expectedBytes) }
@@ -142,6 +145,13 @@ class McpIntegrationTest {
                     assertEquals(1L, detail.getValue("segmentCount").jsonPrimitive.long)
                     assertEquals(exportA.id.toString(), detail.getValue("exports").jsonArray.single().jsonObject
                         .getValue("id").jsonPrimitive.content)
+
+                    val gaps = detail.getValue("gaps").jsonArray.map { it.jsonObject }
+                    assertEquals(listOf(500L, 2_000L), gaps.map { it.getValue("startMillis").jsonPrimitive.long })
+                    assertEquals(JsonNull, gaps[0].getValue("trackId"))
+                    assertEquals(track.id.toString(), gaps[1].getValue("trackId").jsonPrimitive.content)
+                    assertEquals(objectFrom("""{"count":2,"totalMillis":1100,"longestMillis":1000}"""),
+                        detail.getValue("gapSummary"))
 
                     val uri = "vorelis://guilds/101/recordings/${recordingA.id}"
                     val resource = server.request("resources/list").getValue("resources").jsonArray.single().jsonObject
