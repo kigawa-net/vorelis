@@ -142,7 +142,9 @@ SQL
 ok "セッション・トラック・ジョブを投入"
 
 # スプールにセグメントを置く（worker と同じ named volume）。
-docker run --rm -v "${PROJECT}_spool:/spool" --entrypoint /bin/sh localstack -c \
+LS_IMAGE="$(docker inspect -f '{{.Config.Image}}' "$(dc ps -q localstack)")"
+[ -n "$LS_IMAGE" ] || fail "localstack のイメージ名が取れない"
+docker run --rm -v "${PROJECT}_spool:/spool" --entrypoint /bin/sh "$LS_IMAGE" -c \
   "mkdir -p \"/spool/\$(dirname '$OBJECT_KEY')\" && printf 'VOPK-smoke' > \"/spool/$OBJECT_KEY\"" \
   || fail "スプールへの書き込みに失敗した"
 ok "スプールにセグメントを配置"
@@ -166,6 +168,6 @@ s3_object="$(dc exec -T localstack awslocal s3 ls "s3://$BUCKET/$OBJECT_KEY" 2>/
 [ "$s3_object" = 1 ] || fail "S3 にオブジェクトが無い: s3://$BUCKET/$OBJECT_KEY"
 ok "S3 にオブジェクトあり"
 
-spool_left="$(docker run --rm -v "${PROJECT}_spool:/spool" --entrypoint /bin/sh localstack -c "test -f \"/spool/$OBJECT_KEY\" && echo yes || echo no")"
+spool_left="$(docker run --rm -v "${PROJECT}_spool:/spool" --entrypoint /bin/sh "$LS_IMAGE" -c "test -f \"/spool/$OBJECT_KEY\" && echo yes || echo no")"
 [ "$spool_left" = no ] || fail "アップロード後にスプールが残っている"
 ok "スプールから削除済み"
