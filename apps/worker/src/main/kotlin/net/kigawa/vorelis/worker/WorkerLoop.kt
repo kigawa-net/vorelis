@@ -176,10 +176,10 @@ class WorkerLoop(
                 permanent = failure.isConfigurationError
             } catch (failure: Exception) {
                 currentCoroutineContext().ensureActive()
-                // 例外のメッセージは原因の切り分けに必要（S3 のエラーコード等）。本文やヘッダは含まれない。
-                val detail = failure.message?.take(300)?.replace('\n', ' ')
-                error = if (detail.isNullOrBlank()) "Job handler failed (${failure.javaClass.simpleName})"
-                        else "Job handler failed (${failure.javaClass.simpleName}): $detail"
+                // DB の last_error には例外の種類だけを残す（メッセージにはパスや URL が入り得るため）。
+                // 原因の切り分け用に、メッセージは debug ログにだけ出す。
+                error = "Job handler failed (${failure.javaClass.simpleName})"
+                logger.debug("Job {} failed: {}", job.id, failure.message)
             } finally {
                 handlerFinished.complete(Unit)
             }
