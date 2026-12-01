@@ -158,7 +158,10 @@ class ApiIntegrationTest {
             val tokens = SessionTokens(testSecret())
             val authorization = DiscordAuthorization(testSecret(), "client", testWeb.callbackUri)
             application {
-                apiModule(testWeb, authorization, tokens, FakeDiscordOAuth(), MariaDbRecordingReads(db), storage::presignedGetUrl)
+                apiModule(
+                    testWeb, authorization, tokens, FakeDiscordOAuth(), MariaDbRecordingReads(db),
+                    signDownload = storage::presignedGetUrl, loadExport = storage::get,
+                )
             }
 
             val browser = createClient { followRedirects = false }
