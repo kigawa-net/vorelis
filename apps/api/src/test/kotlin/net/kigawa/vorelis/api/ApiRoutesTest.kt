@@ -5,10 +5,12 @@ import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.parameter
 import io.ktor.client.request.post
+import io.ktor.client.statement.bodyAsChannel
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.Url
+import io.ktor.utils.io.toByteArray
 import io.ktor.server.testing.testApplication
 import net.kigawa.vorelis.auth.DiscordAuthorization
 import net.kigawa.vorelis.auth.SessionTokens
@@ -40,10 +42,14 @@ class ApiRoutesTest {
     private val signedUrl = "https://s3.example.test/signed"
     private val meResponse = MeResponse("42", setOf(reads.guildA.id.toString()), listOf(GuildResponse(reads.guildA)), setOf(reads.guildA.id.toString()))
     private var signCalls = 0
+    private val exportBytes = byteArrayOf(1, 2, 3, 4, 5)
 
     private fun withApi(block: suspend io.ktor.server.testing.ApplicationTestBuilder.() -> Unit) = testApplication {
         application {
-            apiModule(testWeb, authorization, tokens, oauth, reads) { key, lifetime, attachment ->
+            apiModule(testWeb, authorization, tokens, oauth, reads, loadExport = { key ->
+                assertEquals(reads.keyA, key)
+                exportBytes
+            }) { key, lifetime, attachment ->
                 assertEquals(reads.keyA, key)
                 assertEquals(Duration.ofMinutes(5), lifetime)
                 signCalls++
@@ -106,6 +112,23 @@ class ApiRoutesTest {
         assertError(client.get("/api/v1/search?guildId=${reads.guildB.id}&q=x") { bearerAuth(session) }, HttpStatusCode.Forbidden, "forbidden")
         assertError(client.get("$base&q=x"), HttpStatusCode.Unauthorized, "unauthorized")
         assertEquals(calls, reads.searchCalls.size)
+    }
+
+    @Test
+    fun `export content is streamed through the API with an optional attachment header`() = withApi {
+        val url = "/api/v1/recordings/${reads.recordingA.id}/exports/${reads.exportA.id}/content"
+        val inline = client.get(url) { bearerAuth(session) }
+        assertEquals(HttpStatusCode.OK, inline.status)
+        assertTrue(inline.headers[HttpHeaders.ContentType]?.startsWith("audio/ogg") == true)
+        assertEquals(exportBytes.toList(), inline.bodyAsChannel().toByteArray().toList())
+
+        val attachment = client.get("$url?download=1") { bearerAuth(session) }
+        assertEquals(HttpStatusCode.OK, attachment.status)
+        assertEquals("attachment; filename=\"mix.ogg\"", attachment.headers[HttpHeaders.ContentDisposition])
+
+        assertError(client.get(url), HttpStatusCode.Unauthorized, "unauthorized")
+        assertError(client.get("$url") { bearerAuth(tokens.issue("43", setOf(reads.guildB.id.toString()))) },
+            HttpStatusCode.NotFound, "not_found")
     }
 
     @Test
