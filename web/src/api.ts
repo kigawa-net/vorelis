@@ -204,6 +204,9 @@ export const api = {
       `/recordings/${encodeURIComponent(recordingId)}/exports/${encodeURIComponent(exportId)}/download?disposition=${disposition}`,
       signal,
     ),
+  /** 同一オリジンで API が S3 のオブジェクトを中継する URL（Cookie 認証）。 */
+  exportContentUrl: (recordingId: string, exportId: string, download = false) =>
+    `${apiBase}/api/v1/recordings/${encodeURIComponent(recordingId)}/exports/${encodeURIComponent(exportId)}/content${download ? "?download=1" : ""}`,
 }
 
 export function discordLoginUrl(returnTo: string) {

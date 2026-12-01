@@ -46,7 +46,7 @@ fun main() {
                             RepositoryAuditSink(db.auditLogs), RateLimiter(config.rateLimit), config.rateLimit.trustedProxyHops,
                             JobRecordingDeletionQueue(db.jobs), MariaDbPolicyStore(db),
                             SettingsResponse.fromEnvironment(System.getenv(), SettingsResponse.currentVersion()),
-                            tracer = tracing.tracer, signDownload = storage::presignedGetUrl,
+                            tracer = tracing.tracer, signDownload = storage::presignedGetUrl, loadExport = storage::get,
                         )
                     }.start(wait = true)
                 }

@@ -59,7 +59,11 @@ internal fun Application.apiModule(
     oauth: DiscordOAuthClient,
     reads: RecordingReads,
     signDownload: suspend (ExportKey, Duration, Boolean) -> String,
-) = apiModule(web, authorization, tokens, oauth, reads, ApiMetrics(), signDownload = signDownload)
+    loadExport: suspend (ExportKey) -> ByteArray = { throw notFound() },
+) = apiModule(
+    web, authorization, tokens, oauth, reads, ApiMetrics(),
+    signDownload = signDownload, loadExport = loadExport,
+)
 
 internal fun Application.apiModule(
     web: WebConfig,
@@ -76,6 +80,7 @@ internal fun Application.apiModule(
     settings: SettingsResponse = SettingsResponse.fromEnvironment(emptyMap()),
     tracer: io.opentelemetry.api.trace.Tracer? = null,
     signDownload: suspend (ExportKey, Duration, Boolean) -> String,
+    loadExport: suspend (ExportKey) -> ByteArray = { throw notFound() },
 ) {
     val logger = environment.log
     val audit = SafeAuditSink(auditSink, logger)
@@ -236,6 +241,28 @@ internal fun Application.apiModule(
                     reads.summary(id) ?: throw notFound()
                 }
                 call.respond(SummaryResponse(summary))
+            }
+            // ブラウザから直接 S3 へ行けない構成（クラスタ内エンドポイント）でも再生・ダウンロードできるよう、
+            // API がオブジェクトを中継する。外部公開の S3 がある場合は download（署名付き URL）を使えばよい。
+            authenticatedGet("/recordings/{id}/exports/{exportId}/content", tokens, cookies, audit) { session ->
+                val id = parseUuid(call.parameters["id"])
+                val exportId = parseUuid(call.parameters["exportId"])
+                val attachment = call.request.queryParameters["download"] == "1"
+                val key = withContext(Dispatchers.IO) {
+                    val recording = reads.authorizedRecording(id, session)
+                    val export = reads.export(id, exportId) ?: throw notFound()
+                    val channel = reads.channel(recording.channelId)?.takeIf { it.guildId == recording.guildId }
+                        ?: throw notFound()
+                    val guild = reads.guild(recording.guildId) ?: throw notFound()
+                    ExportKey.parse(export.objectKey).takeIf {
+                        it.sessionId == id && it.channelId == channel.discordId && it.guildId == guild.discordId
+                    } ?: throw notFound()
+                }
+                val bytes = withContext(Dispatchers.IO) { loadExport(key) }
+                if (attachment) {
+                    call.response.header(HttpHeaders.ContentDisposition, "attachment; filename=\"${key.path}\"")
+                }
+                call.respondBytes(bytes, ContentType("audio", "ogg"))
             }
             authenticatedGet("/recordings/{id}/exports/{exportId}/download", tokens, cookies, audit) { session ->
                 val id = parseUuid(call.parameters["id"])

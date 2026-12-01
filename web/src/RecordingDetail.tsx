@@ -1,10 +1,10 @@
-import { useEffect, useRef, useState } from "react"
-import { Link, useLoaderData, useLocation, useNavigate } from "react-router"
+import { useState } from "react"
+import { Link, useLoaderData, useLocation } from "react-router"
 import type { LoaderFunctionArgs } from "react-router"
-import { api, ApiError } from "./api"
+import { api } from "./api"
 import type { RecordingExport } from "./api"
 import { formatDuration, formatNumber, formatTime } from "./format"
-import { loginPath, visit } from "./navigation"
+import { visit } from "./navigation"
 import { RecordingGaps } from "./RecordingGaps"
 import { RecordingDocuments } from "./RecordingDocuments"
 import { StatusBadge } from "./Recordings"
@@ -79,39 +79,17 @@ export function RecordingDetailPage() {
 }
 
 function ExportItem({ recordingId, item }: { recordingId: string; item: RecordingExport }) {
-  const navigate = useNavigate()
-  const { pathname, search } = useLocation()
   const [message, setMessage] = useState("")
   const [audioUrl, setAudioUrl] = useState<string>()
-  const [pending, setPending] = useState(false)
-  const request = useRef<AbortController | null>(null)
+  const pending = false
 
-  useEffect(() => () => request.current?.abort(), [])
-
-  async function openExport(disposition: "inline" | "attachment") {
-    if (request.current) return
-    const controller = new AbortController()
-    request.current = controller
+  // 署名付き URL はクラスタ内エンドポイントを指すことがあり、ブラウザから到達できない
+  // （mixed content / DNS 解決不可）。API が中継する同一オリジンの URL を使う。
+  function openExport(disposition: "inline" | "attachment") {
     setMessage("")
-    setPending(true)
-    if (disposition === "inline") setAudioUrl(undefined)
-    try {
-      const { url } = await api.exportUrl(recordingId, item.id, disposition, controller.signal)
-      if (controller.signal.aborted) return
-      if (!/^https?:$/.test(new URL(url).protocol)) throw new Error("Invalid media URL")
-      if (disposition === "attachment") visit(url)
-      else setAudioUrl(url)
-    } catch (error) {
-      if (controller.signal.aborted) return
-      if (error instanceof ApiError && error.status === 401) {
-        void navigate(loginPath(pathname + search), { replace: true })
-      } else {
-        setMessage("エクスポートの URL を取得できませんでした。")
-      }
-    } finally {
-      request.current = null
-      if (!controller.signal.aborted) setPending(false)
-    }
+    const url = api.exportContentUrl(recordingId, item.id, disposition === "attachment")
+    if (disposition === "attachment") visit(url)
+    else setAudioUrl(url)
   }
 
   return (

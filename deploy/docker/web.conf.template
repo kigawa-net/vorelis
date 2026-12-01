@@ -4,7 +4,7 @@ server {
 
     add_header X-Content-Type-Options nosniff always;
     add_header Referrer-Policy no-referrer always;
-    add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self' ${VORELIS_WEB_CONNECT_SRC}; media-src 'self' https: http:; base-uri 'none'; object-src 'none'; frame-ancestors 'none'" always;
+    add_header Content-Security-Policy "default-src 'self'; script-src 'self' https://static.cloudflareinsights.com; style-src 'self'; connect-src 'self' ${VORELIS_WEB_CONNECT_SRC}; media-src 'self' https: http:; base-uri 'none'; object-src 'none'; frame-ancestors 'none'" always;
 
     # The API can issue multiple cookie chunks in one response.
     large_client_header_buffers 4 32k;
