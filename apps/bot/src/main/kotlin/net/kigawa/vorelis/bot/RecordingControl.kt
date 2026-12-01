@@ -78,7 +78,10 @@ internal class RecordingControl(
     private var current: Entry? = null
 
     fun start(actor: Actor, channelId: ULong? = null, memberChannelId: ULong? = null): StartResult {
-        if (!actor.canManage) return StartResult.Denied
+        // 開始は「サーバー管理」または「VC に在室していること」で許可する。
+        // 停止・状態確認・ポリシー変更は従来どおり canManage のみ。
+        // 一般ユーザーは自分の VC だけを対象にできる（channel オプションは管理者のみ）。
+        if (!actor.canManage && (channelId != null || memberChannelId == null)) return StartResult.Denied
         // 明示 > 実行者の参加 VC > 既定 の順。"VC に入ってコマンド" で設定なしでも開始できる。
         val resolvedChannel = channelId ?: memberChannelId ?: defaultChannelId
             ?: return StartResult.NoChannel

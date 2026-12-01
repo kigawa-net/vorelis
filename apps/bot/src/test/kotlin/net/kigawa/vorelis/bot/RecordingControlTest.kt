@@ -67,6 +67,27 @@ internal class RecordingControlTest {
     }
 
     @Test
+    fun `a member in a voice channel may start recording`() = runBlocking<Unit> {
+        val control = RecordingControl(scope, null, consent, ::fake, { statuses[it] }, 5_000)
+        val started = assertInstanceOf(StartResult.Started::class.java, control.start(member, memberChannelId = 88u))
+        assertEquals(88uL, started.channelId)
+        // 停止は管理者のみ
+        assertEquals(StopResult.Denied, control.stop(member))
+    }
+
+    @Test
+    fun `a member cannot target another channel explicitly`() {
+        val control = RecordingControl(scope, null, consent, ::fake, { statuses[it] }, 5_000)
+        assertEquals(StartResult.Denied, control.start(member, channelId = 99u, memberChannelId = 88u))
+    }
+
+    @Test
+    fun `a member who is not in a voice channel is denied`() {
+        val control = RecordingControl(scope, null, consent, ::fake, { statuses[it] }, 5_000)
+        assertEquals(StartResult.Denied, control.start(member))
+    }
+
+    @Test
     fun `start without any channel is rejected`() {
         val control = RecordingControl(scope, null, consent, ::fake, { statuses[it] }, 5_000)
         assertEquals(StartResult.NoChannel, control.start(admin))
