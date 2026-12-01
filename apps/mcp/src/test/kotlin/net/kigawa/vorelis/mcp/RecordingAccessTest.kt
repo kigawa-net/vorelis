@@ -8,11 +8,14 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.nio.file.Files
+import java.nio.file.Path
 import java.time.Duration
 import java.util.UUID
 
@@ -87,6 +90,28 @@ class RecordingAccessTest {
         for (expiry in listOf("0", "-1", "3601", "null", "\"300\"", "1.5")) {
             assertEquals("invalid_argument", download(expiry).errorCode())
         }
+    }
+
+    @Test
+    fun `download_export writes the object to the download directory`() = runBlocking {
+        val directory = Files.createTempDirectory("vorelis-mcp-download")
+        val bytes = byteArrayOf(1, 2, 3, 4)
+        val writer = RecordingAccess(
+            catalog, setOf(catalog.guild.discordId),
+            loadExport = { key -> assertEquals(catalog.key, key); bytes },
+            downloadDir = directory,
+            signDownload = { _, _, _ -> "https://example.invalid/download" },
+        )
+        val result = callTool(writer, "download_export", buildJsonObject {
+            put("recordingId", catalog.session.id.toString())
+            put("exportId", catalog.savedExport.id.toString())
+        })
+        assertFalse(result.isError == true)
+        val body = result.json().jsonObject
+        assertEquals("4", body.getValue("bytes").jsonPrimitive.content)
+        val file = Path.of(body.getValue("path").jsonPrimitive.content)
+        assertTrue(file.startsWith(directory))
+        assertArrayEquals(bytes, Files.readAllBytes(file))
     }
 
     @Test

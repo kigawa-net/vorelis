@@ -40,7 +40,11 @@ internal fun invalidArgument(message: String): Nothing = throw RequestFailure("i
 internal class RecordingAccess(
     private val catalog: RecordingCatalog,
     private val allowlist: Set<ULong>,
-    private val signDownload: suspend (ExportKey, Duration, Boolean) -> String,
+    /** 署名付き URL が使えない環境（クラスタ内 S3）向けに、MCP 自身が取得して保存する。 */
+    private val loadExport: suspend (ExportKey) -> ByteArray = { ByteArray(0) },
+    private val downloadDir: java.nio.file.Path = java.nio.file.Path.of("downloads"),
+    // 末尾に置くことで、既存の `RecordingAccess(catalog, allowlist) { ... }` がそのまま動く。
+    private val signDownload: suspend (ExportKey, Duration, Boolean) -> String = { _, _, _ -> "" },
 ) {
     fun list(guildId: ULong, limit: Int, offset: Long): JsonArray {
         if (guildId !in allowlist) throw RequestFailure("forbidden", "Guild is not allowed")
@@ -165,17 +169,36 @@ internal class RecordingAccess(
     }
 
     suspend fun download(id: UUID, exportId: UUID, expiry: Long, onGuild: (ULong) -> Unit): JsonObject {
-        val (recording, guildId) = authorizedRecording(id, onGuild = onGuild)
-        val export = catalog.export(id, exportId) ?: notFound()
-        val channel = catalog.channel(recording.channelId)?.takeIf { it.guildId == recording.guildId } ?: notFound()
-        val key = runCatching { ExportKey.parse(export.objectKey) }.getOrNull()
-            ?.takeIf { it.guildId == guildId && it.channelId == channel.discordId && it.sessionId == id }
-            ?: notFound()
+        val key = exportKey(id, exportId, onGuild)
         val url = signDownload(key, Duration.ofSeconds(expiry), true)
         return buildJsonObject {
             put("url", url)
             put("expiresInSeconds", expiry)
         }
+    }
+
+    /** エクスポートを取得してローカルに保存する。署名付き URL がブラウザ/エージェントから届かない構成向け。 */
+    suspend fun saveExport(id: UUID, exportId: UUID, onGuild: (ULong) -> Unit): JsonObject {
+        val key = exportKey(id, exportId, onGuild)
+        val bytes = loadExport(key)
+        java.nio.file.Files.createDirectories(downloadDir)
+        val file = downloadDir.resolve("$id-$exportId-${key.path}").normalize()
+        require(file.startsWith(downloadDir.normalize())) { "Invalid download path" }
+        java.nio.file.Files.write(file, bytes)
+        return buildJsonObject {
+            put("path", file.toAbsolutePath().toString())
+            put("bytes", bytes.size)
+            put("format", key.path.substringAfterLast('.', ""))
+        }
+    }
+
+    private suspend fun exportKey(id: UUID, exportId: UUID, onGuild: (ULong) -> Unit): ExportKey {
+        val (recording, guildId) = authorizedRecording(id, onGuild = onGuild)
+        val export = catalog.export(id, exportId) ?: notFound()
+        val channel = catalog.channel(recording.channelId)?.takeIf { it.guildId == recording.guildId } ?: notFound()
+        return runCatching { ExportKey.parse(export.objectKey) }.getOrNull()
+            ?.takeIf { it.guildId == guildId && it.channelId == channel.discordId && it.sessionId == id }
+            ?: notFound()
     }
 
     fun readResource(uri: String): JsonObject {

@@ -48,6 +48,7 @@ private const val GET_RECORDING = "get_recording"
 private const val GET_TRANSCRIPT = "get_transcript"
 private const val GET_SUMMARY = "get_summary"
 private const val CREATE_DOWNLOAD_URL = "create_download_url"
+private const val DOWNLOAD_EXPORT = "download_export"
 private const val JSON_MIME_TYPE = "application/json"
 private val logger = LoggerFactory.getLogger("net.kigawa.vorelis.mcp")
 
@@ -99,7 +100,7 @@ private val tools = listOf(
     recordingTool(GET_SUMMARY, "Get the recording's Markdown meeting summary."),
     Tool(
         name = CREATE_DOWNLOAD_URL,
-        description = "Sign a temporary download URL for a recording export.",
+        description = "Sign a temporary download URL for a recording export (only useful when S3 is reachable from the client).",
         inputSchema = ToolSchema(
             properties = buildJsonObject {
                 put("recordingId", recordingIdSchema)
@@ -109,6 +110,19 @@ private val tools = listOf(
             required = listOf("recordingId", "exportId"),
         ),
         annotations = ToolAnnotations(readOnlyHint = true),
+    ),
+    Tool(
+        name = DOWNLOAD_EXPORT,
+        description = "Download a recording export to a local file on the machine running this MCP server and return its path.",
+        inputSchema = ToolSchema(
+            properties = buildJsonObject {
+                put("recordingId", recordingIdSchema)
+                put("exportId", recordingIdSchema)
+            },
+            required = listOf("recordingId", "exportId"),
+        ),
+        // ローカルにファイルを書くので read-only ではない。
+        annotations = ToolAnnotations(readOnlyHint = false, destructiveHint = false, idempotentHint = true),
     ),
 )
 
@@ -198,13 +212,17 @@ internal suspend fun callTool(access: RecordingAccess, name: String, args: JsonO
                 val limit = args.integer("limit", SEARCH_DEFAULT_LIMIT, 1..100L)
                 access.search(guildId, query, limit.toInt())
             }
-            GET_RECORDING, GET_TRANSCRIPT, GET_SUMMARY, CREATE_DOWNLOAD_URL -> {
+            GET_RECORDING, GET_TRANSCRIPT, GET_SUMMARY, CREATE_DOWNLOAD_URL, DOWNLOAD_EXPORT -> {
                 val id = parseRecordingId(args.requiredString("recordingId")) ?: invalidArgument("Invalid recordingId")
                 audit["recordingId"] = JsonPrimitive(id.toString())
                 when (name) {
                     GET_RECORDING -> access.detail(id, onGuild = ::recordGuild)
                     GET_TRANSCRIPT -> access.transcript(id, ::recordGuild)
                     GET_SUMMARY -> access.summary(id, ::recordGuild)
+                    DOWNLOAD_EXPORT -> {
+                        val exportId = parseRecordingId(args.requiredString("exportId")) ?: invalidArgument("Invalid exportId")
+                        access.saveExport(id, exportId, ::recordGuild)
+                    }
                     else -> {
                         val exportId = parseRecordingId(args.requiredString("exportId")) ?: invalidArgument("Invalid exportId")
                         val expiry = args.integer("expiresInSeconds", DEFAULT_EXPIRY, 1..MAX_EXPIRY)

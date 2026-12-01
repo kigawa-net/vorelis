@@ -24,10 +24,10 @@ class McpProtocolTest {
             server.initialize()
             val tools = server.request("tools/list").getValue("tools").jsonArray
             assertEquals(
-                setOf("list_recordings", "search_transcripts", "get_recording", "get_transcript", "get_summary", "create_download_url"),
+                setOf("list_recordings", "search_transcripts", "get_recording", "get_transcript", "get_summary", "create_download_url", "download_export"),
                 tools.map { it.jsonObject.getValue("name").jsonPrimitive.content }.toSet(),
             )
-            assertEquals(6, tools.size)
+            assertEquals(7, tools.size)
 
             val result = server.call("list_recordings", """{"guildId":"101"}""")
             val recording = result.toolJson().jsonArray.single().jsonObject

@@ -23,7 +23,11 @@ fun main() {
         val storage = S3StorageConfig.fromEnvironment(env)
         MariaDbPersistence.openReadOnly(database).use { db ->
             S3SegmentStorage.open(storage).use { s3 ->
-                val access = RecordingAccess(MariaDbRecordingCatalog(db), allowlist, s3::presignedGetUrl)
+                val downloadDir = java.nio.file.Path.of(env["VORELIS_MCP_DOWNLOAD_DIR"] ?: "./downloads")
+                val access = RecordingAccess(
+                    MariaDbRecordingCatalog(db), allowlist,
+                    loadExport = s3::get, downloadDir = downloadDir, signDownload = s3::presignedGetUrl,
+                )
                 runBlocking { serveStdio(access, protocolOutput) }
             }
         }

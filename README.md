@@ -586,8 +586,9 @@ Claude Desktop の `claude_desktop_config.json` に次のエントリーを追�
   `vorelis://guilds/{discordGuildId}/recordings/{recordingId}` を読むと同じ JSON を取得できる。
 - `get_transcript` と `get_summary` は録音の UUID を `recordingId` で受け取り、保存済みの結果を全文返す。
   許可外の録音と未作成の結果には `not_found` が返る。
-- `create_download_url` は録音とエクスポートの UUID を受け取り、添付ファイル用の URL を返す。
-  `expiresInSeconds` は 1–3600 秒（既定 300 秒）。
+- `download_export` は録音とエクスポートの UUID を受け取り、**MCP サーバー自身が S3 から取得して
+  ローカルに保存**し、パスとサイズを返す（署名付き URL がクラスタ内 S3 を指し、クライアントから
+  到達できない構成のため）。保存先は `VORELIS_MCP_DOWNLOAD_DIR`（既定 `./downloads`）。
 
 [DB 直参照と Guild 制限の設計](docs/adr/0011-mcp-server.md)
 
