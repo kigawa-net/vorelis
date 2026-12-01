@@ -40,7 +40,7 @@ class DiscordHttpOAuthClientTest {
                 "/api/users/@me", "/api/users/@me/guilds" -> {
                     assertEquals(HttpMethod.Get, request.method)
                     assertEquals("Bearer discord-token", request.headers[HttpHeaders.Authorization])
-                    if (path.endsWith("/guilds")) """[{"id":"43","name":"Guild","permissions":"32"}]"""
+                    if (path.endsWith("/guilds")) """[{"id":"43","name":"Guild","permissions":32}]"""
                     else """{"id":"42","username":"User"}"""
                 }
                 else -> error("Unexpected path")

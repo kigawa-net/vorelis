@@ -27,13 +27,30 @@ class DiscordTokens(@SerialName("access_token") val accessToken: String)
 data class DiscordUser(val id: String)
 
 @Serializable
-data class DiscordGuild(val id: String, val permissions: String = "0") {
+data class DiscordGuild(
+    val id: String,
+    // Discord は permissions を文字列で返すが、数値で返す場合もある（2026-12-01 に数値で返り、
+    // 文字列としてデコードできずログインが失敗した）。どちらでも受ける。
+    @Serializable(with = FlexibleStringSerializer::class) val permissions: String = "0",
+) {
     /** True when the user holds ADMINISTRATOR or MANAGE_GUILD in this guild (Discord sends the bitfield as a string). */
     val canManage: Boolean
         get() = (permissions.toULongOrNull() ?: 0uL) and MANAGE_MASK != 0uL
 }
 
 private const val MANAGE_MASK = 0x28uL // ADMINISTRATOR (0x8) | MANAGE_GUILD (0x20)
+
+internal object FlexibleStringSerializer : kotlinx.serialization.KSerializer<String> {
+    override val descriptor = kotlinx.serialization.descriptors.PrimitiveSerialDescriptor(
+        "FlexibleString", kotlinx.serialization.descriptors.PrimitiveKind.STRING,
+    )
+
+    override fun deserialize(decoder: kotlinx.serialization.encoding.Decoder): String =
+        (decoder as kotlinx.serialization.json.JsonDecoder).decodeJsonElement().jsonPrimitive.content
+
+    override fun serialize(encoder: kotlinx.serialization.encoding.Encoder, value: String) =
+        encoder.encodeString(value)
+}
 private val log = LoggerFactory.getLogger(DiscordHttpOAuthClient::class.java)
 
 class DiscordHttpOAuthClient(
