@@ -181,7 +181,12 @@ private suspend fun runBot(
             // Compatibility for VORELIS_AUTO_START: seed an enabled default policy once; later /record auto changes win.
             val seeded = policyRepo.insertDefaultIfAbsent(
                 guildRecord.id,
-                buildJsonObject { put("enabled", true); put("targetChannels", JsonArray(listOf(JsonPrimitive(config.channelId.toString())))) },
+                buildJsonObject {
+                    put("enabled", true)
+                    // 既定 VC が無ければ全 VC を対象にする（人が入った VC で録音する）。
+                    val channel = config.channelId
+                    if (channel != null) put("targetChannels", JsonArray(listOf(JsonPrimitive(channel.toString()))))
+                },
             )
             if (seeded) log.info("VORELIS_AUTO_START seeded an enabled auto-record policy for the default channel")
         }

@@ -93,16 +93,22 @@ internal class RecordCommandHandler(
         }
     }
 
-    suspend fun handle(subcommand: RecordSubcommand, actor: Actor, channelId: ULong? = null): String = when (subcommand) {
+    suspend fun handle(
+        subcommand: RecordSubcommand,
+        actor: Actor,
+        channelId: ULong? = null,
+        memberChannelId: ULong? = null,
+    ): String = when (subcommand) {
         // consent and revoke take no user argument: they only ever act on the caller.
         RecordSubcommand.CONSENT ->
             if (consent.grant(actor.userId)) "録音への同意を保存しました。以後あなたの音声が録音されます。" else "すでに同意済みです。"
         RecordSubcommand.REVOKE ->
             if (consent.revoke(actor.userId)) "同意を取り消しました。これ以降あなたの音声は保存されません。" else "同意していません。"
-        RecordSubcommand.START -> when (val result = control.start(actor, channelId)) {
+        RecordSubcommand.START -> when (val result = control.start(actor, channelId, memberChannelId)) {
             is StartResult.Started -> "録音を開始します(<#${result.channelId}>)。同意したユーザーの音声のみ保存されます。"
             is StartResult.AlreadyRecording -> "すでに録音中です(<#${result.channelId}>、状態: ${statusName(result.status)})。"
             StartResult.Denied -> DENIED
+            StartResult.NoChannel -> "ボイスチャンネルに参加してから実行してください（または channel を指定してください）。"
             StartResult.InvalidChannel -> "指定されたボイスチャンネルを利用できません。"
             StartResult.LeasedElsewhere -> "このボイスチャンネルは他のインスタンスが録音中です。"
             StartResult.Failed -> "録音を開始できませんでした。"
@@ -146,10 +152,12 @@ internal class RecordCommandListener(
         }
         val actor = Actor(event.user.idLong.toULong(), event.member?.hasPermission(MANAGE_PERMISSION) == true)
         val channelId = event.getOption(CHANNEL_OPTION)?.asChannel?.idLong?.toULong()
+        // オプション未指定なら、コマンドを打った人が今入っている VC を使う。
+        val memberChannelId = event.member?.voiceState?.channel?.idLong?.toULong()
         event.deferReply(true).queue()
         scope.launch {
             val message = try {
-                if (auto != null) handler.handleAuto(auto, actor, channelId) else handler.handle(checkNotNull(subcommand), actor, channelId)
+                if (auto != null) handler.handleAuto(auto, actor, channelId) else handler.handle(checkNotNull(subcommand), actor, channelId, memberChannelId)
             } catch (failure: Exception) {
                 log.error("Command {} failed ({})", auto?.key ?: subcommand?.key, failure.javaClass.simpleName)
                 "コマンドの実行に失敗しました。"

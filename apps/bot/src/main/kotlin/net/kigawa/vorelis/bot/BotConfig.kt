@@ -6,7 +6,8 @@ import java.nio.file.Path
 internal class BotConfig(
     val token: String,
     val guildId: ULong,
-    val channelId: ULong,
+    /** 既定の VC。未設定なら /record start は実行者の参加している VC を使う。 */
+    val channelId: ULong?,
     val database: DatabaseConfig,
     val spoolDir: Path,
     val segmentMillis: Long,
@@ -32,6 +33,13 @@ internal class BotConfig(
             fun id(name: String): ULong {
                 val value = environment[name]?.toULongOrNull()
                 return requireNotNull(value?.takeIf { it > 0u }) { "$name must be a Discord ID" }
+            }
+
+            /** 空文字と未設定は「既定なし」として扱う（VC はコマンド実行者から決める）。 */
+            fun idOrNull(name: String): ULong? {
+                val raw = environment[name]?.trim()
+                if (raw.isNullOrEmpty()) return null
+                return requireNotNull(raw.toULongOrNull()?.takeIf { it > 0u }) { "$name must be a Discord ID" }
             }
 
             val segmentSeconds = environment["VORELIS_SEGMENT_SECONDS"] ?: "60"
@@ -71,7 +79,7 @@ internal class BotConfig(
             return BotConfig(
                 requireNotNull(environment["VORELIS_TOKEN"]?.takeIf { it.isNotBlank() }) { "VORELIS_TOKEN must be set" },
                 id("VORELIS_GUILD_ID"),
-                id("VORELIS_CHANNEL_ID"),
+                idOrNull("VORELIS_CHANNEL_ID"),
                 DatabaseConfig.fromEnvironment(environment),
                 Path.of(environment["VORELIS_SPOOL_DIR"] ?: "./spool"),
                 seconds * 1000,

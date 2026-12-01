@@ -32,6 +32,8 @@ internal sealed interface StartResult {
     /** Another bot instance holds the recording lease of the channel. */
     data object LeasedElsewhere : StartResult
     data object Denied : StartResult
+    /** 明示も既定も無く、実行者の VC も取得できない。 */
+    data object NoChannel : StartResult
     data object InvalidChannel : StartResult
     data object Failed : StartResult
 }
@@ -59,7 +61,7 @@ internal sealed interface StatusResult {
  */
 internal class RecordingControl(
     private val scope: CoroutineScope,
-    private val defaultChannelId: ULong,
+    private val defaultChannelId: ULong?,
     private val consent: ConsentService,
     private val prepare: (channelId: ULong) -> PreparedRecording,
     private val statusOf: (UUID) -> RecordingStatus?,
@@ -75,8 +77,11 @@ internal class RecordingControl(
     private val lock = Any()
     private var current: Entry? = null
 
-    fun start(actor: Actor, channelId: ULong? = null): StartResult {
+    fun start(actor: Actor, channelId: ULong? = null, memberChannelId: ULong? = null): StartResult {
         if (!actor.canManage) return StartResult.Denied
+        // 明示 > 実行者の参加 VC > 既定 の順。"VC に入ってコマンド" で設定なしでも開始できる。
+        val resolvedChannel = channelId ?: memberChannelId ?: defaultChannelId
+            ?: return StartResult.NoChannel
         synchronized(lock) {
             current?.let {
                 return StartResult.AlreadyRecording(it.recording.sessionId, it.recording.channelId, statusOf(it.recording.sessionId))
@@ -84,7 +89,7 @@ internal class RecordingControl(
             // Consent is read again for every session so changes made elsewhere are never missed.
             consent.reload()
             val recording = try {
-                prepare(channelId ?: defaultChannelId)
+                prepare(resolvedChannel)
             } catch (invalid: InvalidChannelException) {
                 return StartResult.InvalidChannel
             } catch (failure: Exception) {

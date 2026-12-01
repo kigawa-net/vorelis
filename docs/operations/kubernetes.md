@@ -40,7 +40,7 @@
 2. `kigawa-net-k8s` の `main` にマージ（ArgoCD が同期）
 3. `kubectl -n kigawa-net-vorelis get pods` で api / worker / web が Running
 4. `curl https://vorelis.kigawa.net/healthz` → `{"status":"ok"}`
-5. Bot を有効化: ConfigMap の `VORELIS_GUILD_ID` / `VORELIS_CHANNEL_ID` を設定し、
+5. Bot を有効化: ConfigMap の `VORELIS_GUILD_ID` を設定し（`VORELIS_CHANNEL_ID` は省略可）、
    `kubectl -n kigawa-net-vorelis scale deploy/vorelis-bot --replicas=1`
 6. 実音声の確認は [first-connection.md](first-connection.md) の手順（`scripts/first-connection.sh` は
    compose 前提なので、k8s では手動手順または同等の確認を行う）

@@ -60,6 +60,20 @@ internal class RecordingControlTest {
     }
 
     @Test
+    fun `start uses the member's current channel when no option and no default`() = runBlocking<Unit> {
+        val control = RecordingControl(scope, null, consent, ::fake, { statuses[it] }, 5_000)
+        val started = assertInstanceOf(StartResult.Started::class.java, control.start(admin, memberChannelId = 77u))
+        assertEquals(77uL, started.channelId)
+    }
+
+    @Test
+    fun `start without any channel is rejected`() {
+        val control = RecordingControl(scope, null, consent, ::fake, { statuses[it] }, 5_000)
+        assertEquals(StartResult.NoChannel, control.start(admin))
+        assertEquals(0, prepared.get())
+    }
+
+    @Test
     fun `an explicit channel overrides the default`() {
         val started = assertInstanceOf(StartResult.Started::class.java, control().start(admin, 77u))
         assertEquals(77uL, started.channelId)

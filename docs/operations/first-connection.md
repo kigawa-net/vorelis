@@ -35,7 +35,8 @@ aws s3api head-bucket --bucket "$VORELIS_S3_BUCKET" --region "$VORELIS_S3_REGION
 | 変数 | 内容 |
 | --- | --- |
 | `VORELIS_TOKEN` | Discord bot トークン（必須。ログやチャットに貼らない） |
-| `VORELIS_GUILD_ID`, `VORELIS_CHANNEL_ID` | 対象サーバーと既定 VC の ID（開発者モードで右クリック → ID をコピー） |
+| `VORELIS_GUILD_ID` | 対象サーバーの ID（開発者モードで右クリック → ID をコピー） |
+| `VORELIS_CHANNEL_ID` | 省略可。既定の VC。未設定なら `/record start` を実行した人の VC を使う |
 | `VORELIS_DB_*` | DB 接続（compose では設定済み） |
 | `VORELIS_SPOOL_DIR` | スプール。bot と worker で同じボリュームを共有する |
 | `VORELIS_AUTO_START` | 初回は `false`（`/record start` で手動開始） |

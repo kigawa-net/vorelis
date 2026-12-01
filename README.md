@@ -81,7 +81,7 @@ bot は Guild にスラッシュコマンド `/record` を登録する。応答�
 
 | コマンド | 内容 | 権限 |
 | --- | --- | --- |
-| `/record start [channel]` | 録音を開始する。`channel` 省略時は `VORELIS_CHANNEL_ID`。録音中なら状態を返すだけ | サーバー管理（管理者も可） |
+| `/record start [channel]` | 録音を開始する。`channel` 省略時は**実行者の参加している VC**、それが無ければ `VORELIS_CHANNEL_ID`。録音中なら状態を返すだけ | サーバー管理（管理者も可） |
 | `/record stop` | 録音を停止して確定処理を開始する | サーバー管理（管理者も可） |
 | `/record status` | 録音状態と同意済み人数を表示する | サーバー管理（管理者も可） |
 | `/record consent` | 自分の音声の録音・保存に同意する | 誰でも（本人のみ） |
@@ -94,7 +94,7 @@ bot は Guild にスラッシュコマンド `/record` を登録する。応答�
 
 | 環境変数 | 既定 | 内容 |
 | --- | --- | --- |
-| `VORELIS_AUTO_START` | `false` | `true` のとき、Guild の自動録音ポリシーが未設定なら「`VORELIS_CHANNEL_ID` を対象に有効」で作成する（下記）。それ以外はコマンドで開始する |
+| `VORELIS_AUTO_START` | `false` | `true` のとき、Guild の自動録音ポリシーが未設定なら有効な既定ポリシーを作る（`VORELIS_CHANNEL_ID` があればその VC、無ければ全 VC が対象）。それ以外はコマンドで開始する |
 
 ### 自動録音ポリシー
 
@@ -202,7 +202,8 @@ MariaDB と、ワーカーが読み書きできる共有スプールを用意す
 | 環境変数 | 用途・既定値 |
 | --- | --- |
 | `VORELIS_TOKEN` | 必須。Discord bot トークン |
-| `VORELIS_GUILD_ID`, `VORELIS_CHANNEL_ID` | 必須。Discord のサーバー ID と VC の ID |
+| `VORELIS_GUILD_ID` | 必須。Discord のサーバー ID |
+| `VORELIS_CHANNEL_ID` | 省略可。既定の VC の ID（未設定ならコマンド実行者の VC を使う） |
 | `VORELIS_DB_NAME`, `VORELIS_DB_USER`, `VORELIS_DB_PASSWORD` | 必須。DB 名、ユーザー、パスワード |
 | `VORELIS_DB_HOST`, `VORELIS_DB_PORT` | DB 接続先。既定は `localhost`、`3306` |
 | `VORELIS_SPOOL_DIR` | スプールのルート。既定は `./spool`。bot と worker で同じディレクトリを指定 |
