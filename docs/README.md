@@ -58,3 +58,4 @@
 | [0038](adr/0038-monitoring-alerts.md) | SLO とアラートルール |
 | [0039](adr/0039-backup-restore.md) | バックアップとリストア |
 | [0040](adr/0040-first-connection-script.md) | 実環境の検証スクリプト |
+| [0041](adr/0041-mariadb-ha.md) | MariaDB の高可用性（提案・未実施） |
