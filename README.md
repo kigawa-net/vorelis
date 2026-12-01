@@ -94,6 +94,7 @@ bot は Guild にスラッシュコマンド `/record` を登録する。応答�
 
 | 環境変数 | 既定 | 内容 |
 | --- | --- | --- |
+| `VORELIS_CONSENT_DEFAULT` | `required` | `granted` にすると**全員同意**とみなし、`/record revoke` で拒否した人だけ除外する（オプトアウト）。既定は明示同意が必要 |
 | `VORELIS_AUTO_START` | `false` | `true` のとき、Guild の自動録音ポリシーが未設定なら有効な既定ポリシーを作る（`VORELIS_CHANNEL_ID` があればその VC、無ければ全 VC が対象）。それ以外はコマンドで開始する |
 
 ### 自動録音ポリシー
