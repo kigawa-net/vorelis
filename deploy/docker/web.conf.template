@@ -15,6 +15,13 @@ server {
         proxy_hide_header Referrer-Policy;
         proxy_buffer_size 32k;
         proxy_buffers 4 32k;
+        # API のローリング更新中に一時的な接続失敗が出ても、1 回だけ別接続で再試行する。
+        # （Pod 入れ替えの瞬間に 502 が返るのを防ぐ）
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_connect_timeout 5s;
+        proxy_next_upstream error timeout http_502 http_503;
+        proxy_next_upstream_tries 2;
     }
 
     location /assets/ {
