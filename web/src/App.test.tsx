@@ -15,7 +15,7 @@ vi.mock("./api", async (importOriginal) => ({
     recording: vi.fn(),
     transcript: vi.fn(),
     summary: vi.fn(),
-    exportUrl: vi.fn(),
+    exportContentUrl: vi.fn(),
   },
 }))
 vi.mock("./navigation", async (importOriginal) => ({
@@ -49,7 +49,7 @@ const detail: RecordingDetail = {
   gaps: [],
   gapSummary: { count: 0, totalMillis: 0, longestMillis: 0 },
 }
-const signed = { url: "https://storage.example.test/export.ogg?signature=example", expiresInSeconds: 300 }
+const contentPath = "/api/v1/recordings/recording-1/exports/export-1/content"
 const transcript: Transcript = {
   language: "ja",
   model: "whisper",
@@ -76,7 +76,7 @@ beforeEach(() => {
   vi.mocked(api.recording).mockResolvedValue(detail)
   vi.mocked(api.transcript).mockResolvedValue(transcript)
   vi.mocked(api.summary).mockResolvedValue({ model: "meeting-model", markdown: "議題を確認した。", createdAt: summary.endedAt! })
-  vi.mocked(api.exportUrl).mockResolvedValue(signed)
+  vi.mocked(api.exportContentUrl).mockReturnValue(contentPath)
 })
 
 afterEach(() => {
@@ -258,41 +258,20 @@ describe("Recording detail", () => {
     expect(writeText).toHaveBeenCalledWith(transcript.text)
   })
 
-  it("requests a signed attachment URL before navigating to it", async () => {
+  it("navigates to the API content URL for download", async () => {
     open("/recordings/recording-1")
-    const button = await screen.findByRole("button", { name: "ダウンロード" })
-    expect(api.exportUrl).not.toHaveBeenCalled()
-    fireEvent.click(button)
-    await waitFor(() => expect(visit).toHaveBeenCalledWith(signed.url))
-    expect(api.exportUrl).toHaveBeenCalledWith("recording-1", "export-1", "attachment", expect.any(AbortSignal))
+    fireEvent.click(await screen.findByRole("button", { name: "ダウンロード" }))
+    await waitFor(() => expect(visit).toHaveBeenCalledWith(contentPath + "?download=1"))
+    expect(api.exportContentUrl).toHaveBeenCalledWith("recording-1", "export-1", true)
   })
 
-  it("sets the audio source only after an explicit request and disables preload", async () => {
+  it("sets the audio source to the API content URL only after an explicit request", async () => {
     const { container } = open("/recordings/recording-1")
     const button = await screen.findByRole("button", { name: "再生を準備" })
     expect(container.querySelector("audio")).toBeNull()
     fireEvent.click(button)
-    await waitFor(() => expect(container.querySelector("audio")?.getAttribute("src")).toBe(signed.url))
+    await waitFor(() => expect(container.querySelector("audio")?.getAttribute("src")).toBe(contentPath))
     expect(container.querySelector("audio")?.preload).toBe("none")
-    expect(api.exportUrl).toHaveBeenCalledWith("recording-1", "export-1", "inline", expect.any(AbortSignal))
-    expect(visit).not.toHaveBeenCalled()
-  })
-
-  it("announces a download failure without leaving the detail", async () => {
-    vi.mocked(api.exportUrl).mockRejectedValue(new ApiError(404, "not_found", "Resource not found"))
-    open("/recordings/recording-1")
-    fireEvent.click(await screen.findByRole("button", { name: "ダウンロード" }))
-    expect((await screen.findByRole("alert")).textContent).toContain("URL を取得できませんでした")
-    expect(visit).not.toHaveBeenCalled()
-  })
-
-  it("redirects to login when the session expires during a download", async () => {
-    vi.mocked(api.exportUrl).mockRejectedValue(new ApiError(401, "unauthorized", "A valid session is required"))
-    const path = "/recordings/recording-1?guildId=guild-one"
-    open(path)
-    fireEvent.click(await screen.findByRole("button", { name: "ダウンロード" }))
-    expect(await screen.findByRole("button", { name: "Discord でログイン" })).toBeTruthy()
-    expect(new URLSearchParams(router?.state.location.search).get("returnTo")).toBe(path)
     expect(visit).not.toHaveBeenCalled()
   })
 
