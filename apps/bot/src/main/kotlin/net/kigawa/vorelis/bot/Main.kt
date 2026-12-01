@@ -66,7 +66,9 @@ fun main(args: Array<String>) {
         }
         0
     } catch (failure: Throwable) {
-        log.error("Bot stopped with an error ({})", failure.javaClass.simpleName)
+        // 起動時の失敗は設定ミスが多く、メッセージがないと切り分けできない（トークン等は含まれない）。
+        log.error("Bot stopped with an error ({}): {}", failure.javaClass.simpleName, failure.message)
+        log.debug("Bot start failure", failure)
         1
     } finally {
         finished.countDown()
