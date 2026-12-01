@@ -11,6 +11,7 @@ import io.ktor.http.parameters
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import org.slf4j.LoggerFactory
 
 interface DiscordOAuthClient {
     suspend fun exchange(code: String, redirectUri: String): DiscordTokens = exchange(code, redirectUri, null)
@@ -33,6 +34,7 @@ data class DiscordGuild(val id: String, val permissions: String = "0") {
 }
 
 private const val MANAGE_MASK = 0x28uL // ADMINISTRATOR (0x8) | MANAGE_GUILD (0x20)
+private val log = LoggerFactory.getLogger(DiscordHttpOAuthClient::class.java)
 
 class DiscordHttpOAuthClient(
     private val http: HttpClient,
@@ -58,8 +60,13 @@ class DiscordHttpOAuthClient(
         decode(http.get("$API/users/@me/guilds") { bearerAuth(accessToken) })
 
     private suspend inline fun <reified T> decode(response: HttpResponse): T {
-        check(response.status.isSuccess()) { "Discord OAuth request failed" }
-        return json.decodeFromString(response.bodyAsText())
+        val body = response.bodyAsText()
+        if (!response.status.isSuccess()) {
+            // error / error_description のみ。トークンは含まれない。原因の切り分けに必要。
+            log.warn("Discord OAuth request failed: status={} body={}", response.status.value, body.take(300))
+            throw IllegalStateException("Discord OAuth request failed (${response.status.value})")
+        }
+        return json.decodeFromString(body)
     }
 
     private companion object {
