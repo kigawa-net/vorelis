@@ -30,7 +30,8 @@ fun main() {
             S3SegmentStorage.open(config.storage).use { storage ->
                 HttpClient(CIO) {
                     followRedirects = false
-                    install(HttpTimeout) { requestTimeoutMillis = 10_000 }
+                    // Discord のトークン交換が稀に 10 秒を超えるため余裕を持たせる（超えるとコードが消費済みになり再ログインが要る）。
+                    install(HttpTimeout) { requestTimeoutMillis = 30_000 }
                 }.use { http ->
                     val oauth = DiscordHttpOAuthClient(http, config.clientId, config.clientSecret)
                     embeddedServer(Netty, configure = {

@@ -53,7 +53,11 @@ internal fun Route.discordAuthRoutes(
             user.id to guilds.associate { it.id.toULong() to it.canManage }
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (_: Exception) {
+        } catch (failure: Exception) {
+            // 例外の種類とメッセージだけを残す（トークン・コードは含まれない）。
+            call.application.environment.log.warn(
+                "Discord authorization failed ({}): {}", failure.javaClass.simpleName, failure.message,
+            )
             throw ApiFailure(HttpStatusCode.BadGateway, "discord_oauth_failed", "Discord authorization failed")
         }
         val guildIds = withContext(Dispatchers.IO) {
