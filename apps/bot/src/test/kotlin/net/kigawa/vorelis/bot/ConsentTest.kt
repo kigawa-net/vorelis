@@ -9,14 +9,44 @@ import java.util.UUID
 
 internal class FakeConsentStore(initial: Set<ULong> = emptySet()) : ConsentStore {
     val granted = initial.toMutableSet()
+    val revoked = mutableSetOf<ULong>()
     override fun setGranted(userId: ULong, granted: Boolean) {
-        if (granted) this.granted.add(userId) else this.granted.remove(userId)
+        if (granted) {
+            this.granted.add(userId)
+            revoked.remove(userId)
+        } else {
+            this.granted.remove(userId)
+            revoked.add(userId)
+        }
     }
 
     override fun listGranted(): Set<ULong> = granted.toSet()
+    override fun listRevoked(): Set<ULong> = revoked.toSet()
 }
 
 class ConsentServiceTest {
+    @Test
+    fun `opt-out mode allows everyone except those who refused`() {
+        val store = FakeConsentStore()
+        val consent = ConsentService(store, defaultGranted = true)
+        assertTrue(consent.isAllowed(1uL))
+        assertEquals(true, consent.revoke(2uL))
+        assertFalse(consent.isAllowed(2uL))
+        assertEquals(1, consent.revokedCount)
+        assertEquals(true, consent.grant(2uL))
+        assertTrue(consent.isAllowed(2uL))
+        assertEquals(0, consent.revokedCount)
+    }
+
+    @Test
+    fun `opt-out mode keeps refusals across reload`() {
+        val store = FakeConsentStore()
+        val consent = ConsentService(store, defaultGranted = true)
+        consent.revoke(3uL)
+        consent.reload()
+        assertFalse(consent.isAllowed(3uL))
+    }
+
     @Test
     fun `grant and revoke apply immediately and are persisted and audited`() {
         val store = FakeConsentStore()

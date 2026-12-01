@@ -93,6 +93,12 @@ internal class RecordCommandHandler(
         }
     }
 
+    private fun consentSummary(granted: Int): String =
+        if (consent.defaultGranted) "同意: 全員（拒否 ${consent.revokedCount} 人）" else "同意済みユーザー: $granted 人"
+
+    private fun consentNote(): String =
+        if (consent.defaultGranted) "同意した音声と、拒否していないユーザーの音声を保存します。" else "同意したユーザーの音声のみ保存されます。"
+
     suspend fun handle(
         subcommand: RecordSubcommand,
         actor: Actor,
@@ -105,7 +111,7 @@ internal class RecordCommandHandler(
         RecordSubcommand.REVOKE ->
             if (consent.revoke(actor.userId)) "同意を取り消しました。これ以降あなたの音声は保存されません。" else "同意していません。"
         RecordSubcommand.START -> when (val result = control.start(actor, channelId, memberChannelId)) {
-            is StartResult.Started -> "録音を開始します(<#${result.channelId}>)。同意したユーザーの音声のみ保存されます。"
+            is StartResult.Started -> "録音を開始します(<#${result.channelId}>)。${consentNote()}"
             is StartResult.AlreadyRecording -> "すでに録音中です(<#${result.channelId}>、状態: ${statusName(result.status)})。"
             StartResult.Denied -> DENIED
             StartResult.NoChannel -> "ボイスチャンネルに参加してから実行してください（または channel を指定してください）。"
@@ -120,9 +126,9 @@ internal class RecordCommandHandler(
             StopResult.Denied -> DENIED
         }
         RecordSubcommand.STATUS -> when (val result = control.status(actor)) {
-            is StatusResult.Idle -> "録音していません。同意済みユーザー: ${result.consentedUsers} 人"
+            is StatusResult.Idle -> "録音していません。${consentSummary(result.consentedUsers)}"
             is StatusResult.Active ->
-                "録音中(<#${result.channelId}>、状態: ${statusName(result.status)})。同意済みユーザー: ${result.consentedUsers} 人"
+                "録音中(<#${result.channelId}>、状態: ${statusName(result.status)})。${consentSummary(result.consentedUsers)}"
             StatusResult.Denied -> DENIED
         }
     }

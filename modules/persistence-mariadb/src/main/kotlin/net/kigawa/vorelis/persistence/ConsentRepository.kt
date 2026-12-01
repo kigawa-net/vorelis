@@ -39,6 +39,12 @@ class ConsentRepository internal constructor(private val database: Database) {
             .map { it[UserConsents.userId] }.toSet()
     }
 
+    /** Users who explicitly refused (used when consent is granted by default). */
+    fun listRevoked(guildId: UUID): Set<ULong> = transaction(database) {
+        UserConsents.selectAll().where { (UserConsents.guildId eq guildId) and (UserConsents.granted eq false) }
+            .map { it[UserConsents.userId] }.toSet()
+    }
+
     /** Every recorded decision, granted or revoked, ordered by user ID. */
     fun list(guildId: UUID): List<UserConsent> = transaction(database) {
         UserConsents.selectAll().where { UserConsents.guildId eq guildId }

@@ -11,6 +11,7 @@ import io.ktor.http.parameters
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonPrimitive
 import org.slf4j.LoggerFactory
 
 interface DiscordOAuthClient {

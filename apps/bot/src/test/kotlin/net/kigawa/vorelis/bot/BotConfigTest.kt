@@ -19,6 +19,16 @@ class BotConfigTest {
     }
 
     @Test
+    fun `consent is required by default and can default to granted`() {
+        assertEquals(false, BotConfig.fromEnvironment(base).consentDefaultGranted)
+        assertEquals(false, BotConfig.fromEnvironment(base + ("VORELIS_CONSENT_DEFAULT" to "required")).consentDefaultGranted)
+        assertEquals(true, BotConfig.fromEnvironment(base + ("VORELIS_CONSENT_DEFAULT" to "granted")).consentDefaultGranted)
+        assertThrows<IllegalArgumentException> {
+            BotConfig.fromEnvironment(base + ("VORELIS_CONSENT_DEFAULT" to "yes"))
+        }
+    }
+
+    @Test
     fun `instance id and lease ttl have defaults and are validated`() {
         val defaults = BotConfig.fromEnvironment(base)
         assertEquals(30L, defaults.leaseTtlSeconds)

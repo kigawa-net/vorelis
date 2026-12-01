@@ -204,7 +204,7 @@ private suspend fun startGuild(
 ): GuildRuntime {
     val guildId = guild.idLong.toULong()
     val guildRecord = persistence.guilds.upsert(guildId, guild.name)
-    val consent = ConsentService(RepositoryConsentStore(persistence.consents, guildRecord.id)) { action, userId ->
+    val consent = ConsentService(RepositoryConsentStore(persistence.consents, guildRecord.id), config.consentDefaultGranted) { action, userId ->
         persistence.auditLogs.record(guildRecord.id, userId, action, buildJsonObject { put("source", "discord-command") })
     }
     val manager = guild.audioManager

@@ -13,6 +13,8 @@ internal class BotConfig(
     val spoolDir: Path,
     val segmentMillis: Long,
     val autoStart: Boolean = false,
+    /** true なら全員同意とみなし、明示的に拒否した人だけ除外する。 */
+    val consentDefaultGranted: Boolean = false,
     val reconnectAttempts: Int = ReconnectPolicy.DEFAULT_ATTEMPTS,
     val reconnectInitialMillis: Long = ReconnectPolicy.DEFAULT_INITIAL_MILLIS,
     val gapMinMillis: Long = DEFAULT_GAP_MIN_MILLIS,
@@ -24,6 +26,12 @@ internal class BotConfig(
         const val DEFAULT_LEASE_TTL_SECONDS = 30L
 
         /** Recording starts at launch only when explicitly enabled; commands are the default way to start. */
+        internal fun parseConsentDefault(value: String?): Boolean = when (value?.trim()?.lowercase()) {
+            null, "", "required" -> false
+            "granted", "opt-out" -> true
+            else -> throw IllegalArgumentException("VORELIS_CONSENT_DEFAULT must be required or granted")
+        }
+
         internal fun parseAutoStart(value: String?): Boolean = when (value?.trim()?.lowercase()) {
             null, "", "false" -> false
             "true" -> true
@@ -85,6 +93,7 @@ internal class BotConfig(
                 Path.of(environment["VORELIS_SPOOL_DIR"] ?: "./spool"),
                 seconds * 1000,
                 parseAutoStart(environment["VORELIS_AUTO_START"]),
+                parseConsentDefault(environment["VORELIS_CONSENT_DEFAULT"]),
                 attempts,
                 initial,
                 gapMin,
