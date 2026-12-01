@@ -5,7 +5,8 @@ import java.nio.file.Path
 
 internal class BotConfig(
     val token: String,
-    val guildId: ULong,
+    /** 対象 Guild。null なら Bot が参加している全 Guild を扱う。 */
+    val guildId: ULong?,
     /** 既定の VC。未設定なら /record start は実行者の参加している VC を使う。 */
     val channelId: ULong?,
     val database: DatabaseConfig,
@@ -78,7 +79,7 @@ internal class BotConfig(
             } ?: DEFAULT_LEASE_TTL_SECONDS
             return BotConfig(
                 requireNotNull(environment["VORELIS_TOKEN"]?.takeIf { it.isNotBlank() }) { "VORELIS_TOKEN must be set" },
-                id("VORELIS_GUILD_ID"),
+                idOrNull("VORELIS_GUILD_ID"),
                 idOrNull("VORELIS_CHANNEL_ID"),
                 DatabaseConfig.fromEnvironment(environment),
                 Path.of(environment["VORELIS_SPOOL_DIR"] ?: "./spool"),

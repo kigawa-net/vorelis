@@ -89,7 +89,7 @@ internal object DoctorChecks {
     ): List<Check> = listOf(
         check("config") {
             val config = BotConfig.fromEnvironment(env)
-            CheckResult.ok("guild=${config.guildId} segment=${config.segmentMillis / 1000}s spool=${config.spoolDir}")
+            CheckResult.ok("guild=${config.guildId ?: "all"} segment=${config.segmentMillis / 1000}s spool=${config.spoolDir}")
         },
         check("dave-native") {
             val version = LibDave.getMaxSupportedProtocolVersion().toInt()

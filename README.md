@@ -202,7 +202,7 @@ MariaDB と、ワーカーが読み書きできる共有スプールを用意す
 | 環境変数 | 用途・既定値 |
 | --- | --- |
 | `VORELIS_TOKEN` | 必須。Discord bot トークン |
-| `VORELIS_GUILD_ID` | 必須。Discord のサーバー ID |
+| `VORELIS_GUILD_ID` | 省略可。指定すると**その Guild だけ**を扱う。未設定なら Bot が参加している**全 Guild** を扱う（Guild ごとに 1 録音まで） |
 | `VORELIS_CHANNEL_ID` | 省略可。既定の VC の ID（未設定ならコマンド実行者の VC を使う） |
 | `VORELIS_DB_NAME`, `VORELIS_DB_USER`, `VORELIS_DB_PASSWORD` | 必須。DB 名、ユーザー、パスワード |
 | `VORELIS_DB_HOST`, `VORELIS_DB_PORT` | DB 接続先。既定は `localhost`、`3306` |

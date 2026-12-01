@@ -114,121 +114,155 @@ private suspend fun runBot(
                 ready.onAwait { it }
             }
         } ?: return
-        val guild = requireNotNull(online.getGuildById(config.guildId.toString())) { "Configured guild is unavailable" }
-        val guildRecord = persistence.guilds.upsert(config.guildId, guild.name)
-        val consent = ConsentService(RepositoryConsentStore(persistence.consents, guildRecord.id)) { action, userId ->
-            persistence.auditLogs.record(guildRecord.id, userId, action, buildJsonObject { put("source", "discord-command") })
+        val targets = online.guilds.filter { config.guildId == null || it.idLong.toULong() == config.guildId }
+        if (targets.isEmpty()) {
+            error("No guild to serve (invite the bot, or set VORELIS_GUILD_ID to one of its guilds)")
         }
-        val manager = guild.audioManager
-
-        fun prepare(channelId: ULong): PreparedRecording {
-            val channel = guild.getVoiceChannelById(channelId.toString())
-                ?: throw InvalidChannelException("Voice channel is unavailable")
-            val recording = prepareRecording(
-                persistence, spool, config.guildId, guild.name, channelId, channel.name, config.segmentMillis, consent, metrics,
-                ReconnectPolicy(config.reconnectAttempts, config.reconnectInitialMillis),
-                config.gapMinMillis, config.sinkCapacity, tracer,
-            )
-            return PreparedRecording(
-                recording.sessionId, channelId,
-                // A session row exists before the lease is taken; drop it when the lease is refused.
-                discard = { persistence.recordingDeletions.deleteSession(recording.sessionId) },
-            ) { stopSignal ->
-                val connected = CompletableDeferred<Unit>()
-                // The voice connection can drop at any time; the gateway going down ends every recording.
-                val voiceLost = CompletableDeferred<Unit>()
-                disconnected.invokeOnCompletion { voiceLost.complete(Unit) }
-                try {
-                    recording.run(
-                        stopSignal, connected, voiceLost,
-                        connect = {
-                            manager.setAutoReconnect(false)
-                            manager.connectionListener = voiceListener(connected, voiceLost, requireConnecting = false)
-                            manager.openAudioConnection(channel)
-                        },
-                        setReceiver = { manager.receivingHandler = it },
-                        reconnect = {
-                            val attemptConnected = CompletableDeferred<Unit>()
-                            val attemptLost = CompletableDeferred<Unit>()
-                            disconnected.invokeOnCompletion { attemptLost.complete(Unit) }
-                            manager.connectionListener = null
-                            manager.closeAudioConnection()
-                            manager.connectionListener = voiceListener(attemptConnected, attemptLost, requireConnecting = true)
-                            manager.openAudioConnection(channel)
-                            val joined = withTimeoutOrNull(30_000) {
-                                select<Boolean> {
-                                    stopSignal.onAwait { false }
-                                    attemptLost.onAwait { false }
-                                    attemptConnected.onAwait { true }
-                                }
-                            } ?: false
-                            if (joined) attemptLost else null
-                        },
-                    )
-                } finally {
-                    manager.connectionListener = null
-                    manager.closeAudioConnection()
-                }
+        val runtimes = targets.mapNotNull { guild ->
+            try {
+                startGuild(online, guild, config, persistence, spool, metrics, tracer, disconnected)
+            } catch (failure: Exception) {
+                log.error("Guild {} could not be initialised ({})", guild.id, failure.javaClass.simpleName)
+                log.debug("Guild initialisation failure", failure)
+                null
             }
         }
-
-        val controlScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-        val control = RecordingControl(
-            controlScope, config.channelId, consent, ::prepare,
-            { persistence.sessions.find(it)?.status },
-            leases = PersistenceLeaseGate(persistence, config.instanceId, Duration.ofSeconds(config.leaseTtlSeconds)),
-        )
-        val policyRepo = persistence.recordingPolicies
-        if (config.autoStart) {
-            // Compatibility for VORELIS_AUTO_START: seed an enabled default policy once; later /record auto changes win.
-            val seeded = policyRepo.insertDefaultIfAbsent(
-                guildRecord.id,
-                buildJsonObject {
-                    put("enabled", true)
-                    // 既定 VC が無ければ全 VC を対象にする（人が入った VC で録音する）。
-                    val channel = config.channelId
-                    if (channel != null) put("targetChannels", JsonArray(listOf(JsonPrimitive(channel.toString()))))
-                },
-            )
-            if (seeded) log.info("VORELIS_AUTO_START seeded an enabled auto-record policy for the default channel")
-        }
-        fun loadPolicies(): GuildPolicies = try {
-            policyRepo.resolveAll(guildRecord.id)
-        } catch (failure: Exception) {
-            // A broken stored policy must never start a recording.
-            log.error("Could not load the auto-record policy; auto-record stays off ({})", failure.javaClass.simpleName)
-            GuildPolicies(RecordingPolicySettings(), emptyMap())
-        }
-        val engine = AutoRecordEngine(online.selfUser.idLong.toULong(), loadPolicies())
-        val driver = AutoRecordDriver(controlScope, engine, ControlTarget(control))
-        val policyService = AutoPolicyService(
-            object : PolicyStore {
-                override fun updateDefault(changes: JsonObject) = policyRepo.update(guildRecord.id, null, changes)
-                override fun load() = policyRepo.resolveAll(guildRecord.id)
-            },
-            driver::setPolicies,
-        ) { action, userId ->
-            persistence.auditLogs.record(guildRecord.id, userId, action, buildJsonObject { put("source", "discord-command") })
-        }
-        online.addEventListener(
-            RecordCommandListener(guild.idLong, RecordCommandHandler(control, consent, policyService), controlScope),
-        )
-        online.addEventListener(AutoRecordVoiceListener(guild.idLong, driver))
-        guild.updateCommands().addCommands(recordCommandData()).complete()
-        driver.snapshot(
-            guild.voiceChannels.associate { it.idLong.toULong() to it.members.map { member -> member.idLong.toULong() } },
-            guild.voiceChannels.flatMap { it.members }.associate { it.idLong.toULong() to roleIdsOf(it) },
-        )
+        if (runtimes.isEmpty()) error("No guild could be initialised")
+        log.info("Serving {} guild(s)", runtimes.size)
         select<Unit> {
             stop.onAwait { }
             disconnected.onAwait { }
         }
-        driver.close()
-        control.shutdown()
-        controlScope.cancel()
+        runtimes.forEach { runCatching { it.close() } }
     } finally {
         jda.shutdownNow()
     }
+}
+
+/** Everything the bot runs for one guild: consent, one recording at a time, auto-record, commands. */
+private class GuildRuntime(
+    private val driver: AutoRecordDriver,
+    private val control: RecordingControl,
+    private val scope: CoroutineScope,
+) {
+    suspend fun close() {
+        driver.close()
+        runCatching { control.shutdown() }
+        scope.cancel()
+    }
+}
+
+private suspend fun startGuild(
+    online: JDA,
+    guild: net.dv8tion.jda.api.entities.Guild,
+    config: BotConfig,
+    persistence: MariaDbPersistence,
+    spool: LocalSpool,
+    metrics: BotMetrics,
+    tracer: io.opentelemetry.api.trace.Tracer,
+    disconnected: CompletableDeferred<Unit>,
+): GuildRuntime {
+    val guildId = guild.idLong.toULong()
+    val guildRecord = persistence.guilds.upsert(guildId, guild.name)
+    val consent = ConsentService(RepositoryConsentStore(persistence.consents, guildRecord.id)) { action, userId ->
+        persistence.auditLogs.record(guildRecord.id, userId, action, buildJsonObject { put("source", "discord-command") })
+    }
+    val manager = guild.audioManager
+
+    fun prepare(channelId: ULong): PreparedRecording {
+        val channel = guild.getVoiceChannelById(channelId.toString())
+            ?: throw InvalidChannelException("Voice channel is unavailable")
+        val recording = prepareRecording(
+            persistence, spool, guildId, guild.name, channelId, channel.name, config.segmentMillis, consent, metrics,
+            ReconnectPolicy(config.reconnectAttempts, config.reconnectInitialMillis),
+            config.gapMinMillis, config.sinkCapacity, tracer,
+        )
+        return PreparedRecording(
+            recording.sessionId, channelId,
+            discard = { persistence.recordingDeletions.deleteSession(recording.sessionId) },
+        ) { stopSignal ->
+            val connected = CompletableDeferred<Unit>()
+            val voiceLost = CompletableDeferred<Unit>()
+            disconnected.invokeOnCompletion { voiceLost.complete(Unit) }
+            try {
+                recording.run(
+                    stopSignal, connected, voiceLost,
+                    connect = {
+                        manager.setAutoReconnect(false)
+                        manager.connectionListener = voiceListener(connected, voiceLost, requireConnecting = false)
+                        manager.openAudioConnection(channel)
+                    },
+                    setReceiver = { manager.receivingHandler = it },
+                    reconnect = {
+                        val attemptConnected = CompletableDeferred<Unit>()
+                        val attemptLost = CompletableDeferred<Unit>()
+                        disconnected.invokeOnCompletion { attemptLost.complete(Unit) }
+                        manager.connectionListener = null
+                        manager.closeAudioConnection()
+                        manager.connectionListener = voiceListener(attemptConnected, attemptLost, requireConnecting = true)
+                        manager.openAudioConnection(channel)
+                        val joined = withTimeoutOrNull(30_000) {
+                            select<Boolean> {
+                                stopSignal.onAwait { false }
+                                attemptLost.onAwait { false }
+                                attemptConnected.onAwait { true }
+                            }
+                        } ?: false
+                        if (joined) attemptLost else null
+                    },
+                )
+            } finally {
+                manager.connectionListener = null
+                manager.closeAudioConnection()
+            }
+        }
+    }
+
+    val controlScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    val control = RecordingControl(
+        controlScope, config.channelId, consent, ::prepare,
+        { persistence.sessions.find(it)?.status },
+        leases = PersistenceLeaseGate(persistence, config.instanceId, Duration.ofSeconds(config.leaseTtlSeconds)),
+    )
+    val policyRepo = persistence.recordingPolicies
+    if (config.autoStart) {
+        val seeded = policyRepo.insertDefaultIfAbsent(
+            guildRecord.id,
+            buildJsonObject {
+                put("enabled", true)
+                val channel = config.channelId
+                if (channel != null) put("targetChannels", JsonArray(listOf(JsonPrimitive(channel.toString()))))
+            },
+        )
+        if (seeded) log.info("VORELIS_AUTO_START seeded an enabled auto-record policy for guild {}", guildId)
+    }
+    fun loadPolicies(): GuildPolicies = try {
+        policyRepo.resolveAll(guildRecord.id)
+    } catch (failure: Exception) {
+        log.error("Could not load the auto-record policy; auto-record stays off ({})", failure.javaClass.simpleName)
+        GuildPolicies(RecordingPolicySettings(), emptyMap())
+    }
+    val engine = AutoRecordEngine(online.selfUser.idLong.toULong(), loadPolicies())
+    val driver = AutoRecordDriver(controlScope, engine, ControlTarget(control))
+    val policyService = AutoPolicyService(
+        object : PolicyStore {
+            override fun updateDefault(changes: JsonObject) = policyRepo.update(guildRecord.id, null, changes)
+            override fun load() = policyRepo.resolveAll(guildRecord.id)
+        },
+        driver::setPolicies,
+    ) { action, userId ->
+        persistence.auditLogs.record(guildRecord.id, userId, action, buildJsonObject { put("source", "discord-command") })
+    }
+    online.addEventListener(
+        RecordCommandListener(guild.idLong, RecordCommandHandler(control, consent, policyService), controlScope),
+    )
+    online.addEventListener(AutoRecordVoiceListener(guild.idLong, driver))
+    guild.updateCommands().addCommands(recordCommandData()).complete()
+    driver.snapshot(
+        guild.voiceChannels.associate { it.idLong.toULong() to it.members.map { member -> member.idLong.toULong() } },
+        guild.voiceChannels.flatMap { it.members }.associate { it.idLong.toULong() to roleIdsOf(it) },
+    )
+    return GuildRuntime(driver, control, controlScope)
 }
 
 /**
