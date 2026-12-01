@@ -134,8 +134,9 @@ internal class RecordingControl(
         }
     }
 
-    suspend fun stop(actor: Actor): StopResult {
-        if (!actor.canManage) return StopResult.Denied
+    /** 開始と同じ基準で停止できる（サーバー管理、または VC に在室）。 */
+    suspend fun stop(actor: Actor, memberChannelId: ULong? = null): StopResult {
+        if (!actor.canManage && memberChannelId == null) return StopResult.Denied
         val entry = synchronized(lock) { current } ?: return StopResult.NotRecording
         return StopResult.Stopped(entry.recording.sessionId, stopAndJoin(entry))
     }

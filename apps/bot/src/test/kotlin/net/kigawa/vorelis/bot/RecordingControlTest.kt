@@ -71,8 +71,8 @@ internal class RecordingControlTest {
         val control = RecordingControl(scope, null, consent, ::fake, { statuses[it] }, 5_000)
         val started = assertInstanceOf(StartResult.Started::class.java, control.start(member, memberChannelId = 88u))
         assertEquals(88uL, started.channelId)
-        // 停止は管理者のみ
-        assertEquals(StopResult.Denied, control.stop(member))
+        // 停止も開始と同じ基準（VC 在室なら可）
+        assertInstanceOf(StopResult.Stopped::class.java, control.stop(member, memberChannelId = 88u))
     }
 
     @Test

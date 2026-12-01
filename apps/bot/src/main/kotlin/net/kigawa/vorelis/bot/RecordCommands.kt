@@ -127,7 +127,7 @@ internal class RecordCommandHandler(
             StartResult.LeasedElsewhere -> "このボイスチャンネルは他のインスタンスが録音中です。"
             StartResult.Failed -> "録音を開始できませんでした。"
         }
-        RecordSubcommand.STOP -> when (val result = control.stop(actor)) {
+        RecordSubcommand.STOP -> when (val result = control.stop(actor, memberChannelId)) {
             is StopResult.Stopped -> {
                 notify?.invoke("⏹ 録音を停止しました。処理が終わると録音一覧に表示されます。")
                 if (result.finished) "録音を停止しました。" else "停止を要求しました。確定処理は継続しています。"
