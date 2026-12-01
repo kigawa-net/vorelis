@@ -66,8 +66,8 @@ class WebhookIntegrationTest {
         val enqueued = mutableSetOf<UUID>()
         val mix = MixAudioHandler(
             persistence.sessions::find,
-            { persistence.completeMix(it, false) },
-            { persistence.exports.register(it.id, "ogg", "701/1701/${it.id}/mixed.ogg", 1234) },
+            { id, _ -> persistence.completeMix(id, false) },
+            { persistence.exports.register(it.id, "ogg", "701/1701/${it.id}/mixed.ogg", 1234); false },
             { id -> enqueued += enqueueCompleted(id).id },
         )
         val mixJob = enqueue(JobTypes.MIX_AUDIO, session)

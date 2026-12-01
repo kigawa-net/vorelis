@@ -125,6 +125,23 @@ class WorkerLoopTest {
     }
 
     @Test
+    fun `a silent mix is reported to the completion transition`() = runBlocking {
+        val session = recordingSession(RecordingStatus.PROCESSING)
+        val job = recordingJob(JobTypes.MIX_AUDIO, session.id)
+        val queue = FakeQueue(job)
+        var silentFlag: Boolean? = null
+        val handler = MixAudioHandler(
+            { session },
+            { _, silent -> silentFlag = silent; true },
+            { true },
+            {},
+        )
+        runOneClaim(queue, handler)
+        assertEquals(true, silentFlag)
+        assertEquals(listOf(Settlement(job.id, JobStatus.COMPLETED)), queue.settlements.toList())
+    }
+
+    @Test
     fun `mix succeeds if another worker completed the session before its transition`() = runBlocking {
         var session = recordingSession(RecordingStatus.PROCESSING)
         val job = recordingJob(JobTypes.MIX_AUDIO, session.id)

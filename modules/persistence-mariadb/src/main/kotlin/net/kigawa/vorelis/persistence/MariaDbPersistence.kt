@@ -104,9 +104,13 @@ class MariaDbPersistence private constructor(
         true
     }
 
-    fun completeMix(sessionId: UUID, sttEnabled: Boolean, perTrack: Boolean = false): Boolean = transaction(database) {
+    fun completeMix(sessionId: UUID, sttEnabled: Boolean, perTrack: Boolean = false, silent: Boolean = false): Boolean = transaction(database) {
         if (!sessions.transition(sessionId, RecordingStatus.PROCESSING, RecordingStatus.COMPLETED)) {
             return@transaction false
+        }
+        // 無音のミックスを STT に渡すと幻覚（「ううう…」）が出るため、投入しない。
+        if (sttEnabled && silent) {
+            return@transaction true
         }
         if (sttEnabled && perTrack) {
             // One job per speaker, keyed by the speaker's first track; the handler gathers all of that speaker's segments.

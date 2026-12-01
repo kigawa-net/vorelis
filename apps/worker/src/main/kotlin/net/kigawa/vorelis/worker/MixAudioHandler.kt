@@ -24,15 +24,16 @@ import kotlin.io.path.deleteRecursively
 
 class MixAudioHandler internal constructor(
     private val findSession: (UUID) -> RecordingSession?,
-    private val transitionToCompleted: (UUID) -> Boolean,
-    private val mixAndStore: suspend (RecordingSession) -> Unit,
+    private val transitionToCompleted: (UUID, Boolean) -> Boolean,
+    /** 戻り値はミックスが無音だったか。true なら文字起こしを投入しない。 */
+    private val mixAndStore: suspend (RecordingSession) -> Boolean,
     private val onCompleted: (UUID) -> Unit,
 ) : JobHandler {
     internal constructor(
         findSession: (UUID) -> RecordingSession?,
         transitionToCompleted: (UUID) -> Boolean,
         mixAndStore: suspend (RecordingSession) -> Unit,
-    ) : this(findSession, transitionToCompleted, mixAndStore, {})
+    ) : this(findSession, { id, _ -> transitionToCompleted(id) }, { mixAndStore(it); false }, {})
 
     constructor(
         persistence: MariaDbPersistence,
@@ -42,7 +43,7 @@ class MixAudioHandler internal constructor(
         webhookEnabled: Boolean = false,
     ) : this(
         persistence.sessions::find,
-        { persistence.completeMix(it, sttEnabled, sttPerTrack) },
+        { id, silent -> persistence.completeMix(id, sttEnabled, sttPerTrack, silent) },
         { session -> mixAndStore(session, persistence, storage) },
         { id ->
             if (webhookEnabled) {
@@ -68,9 +69,9 @@ class MixAudioHandler internal constructor(
         }
         check(session.status == PROCESSING) { "Recording session is not ready to mix" }
 
-        mixAndStore(session)
+        val silent = mixAndStore(session)
         ensureActive()
-        check(transitionToCompleted(id) || findSession(id)?.status == COMPLETED) {
+        check(transitionToCompleted(id, silent) || findSession(id)?.status == COMPLETED) {
             "Recording session could not be completed"
         }
         onCompleted(id)
@@ -84,7 +85,7 @@ class MixAudioHandler internal constructor(
             session: RecordingSession,
             persistence: MariaDbPersistence,
             storage: S3SegmentStorage,
-        ) {
+        ): Boolean {
             val guild = checkNotNull(persistence.guilds.find(session.guildId))
             val channel = checkNotNull(persistence.channels.find(session.channelId))
             val key = ExportKey(guild.discordId, channel.discordId, session.id, "mixed.ogg")
@@ -107,6 +108,7 @@ class MixAudioHandler internal constructor(
                 coroutineContext.ensureActive()
                 persistence.exports.register(session.id, "ogg", key.toString(), storedBytes)
                 logger.info("Mixed session {} (users={}, packets={}, silent={})", session.id, result.users, result.packets, result.silent)
+                return result.silent
             }
         }
     }
