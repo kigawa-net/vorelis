@@ -2,6 +2,7 @@
 kotlin = "2.2.21"
 jda = "6.7.0"
 jdave = "0.1.8"
+libdave = "0.2.0"
 coroutines = "1.10.2"
 slf4j = "2.0.19"
 junit = "5.13.4"
@@ -50,6 +51,9 @@ aws-sdk-s3 = { module = "aws.sdk.kotlin:s3", version.ref = "aws-sdk" }
 jda = { module = "net.dv8tion:JDA", version.ref = "jda" }
 jdave-api = { module = "club.minnced:jdave-api", version.ref = "jdave" }
 jdave-native = { module = "club.minnced:jdave-native-linux-x86-64", version.ref = "jdave" }
+libdave-adapter-jda = { module = "moe.kyokobot.libdave:adapter-jda", version.ref = "libdave" }
+libdave-impl-jni = { module = "moe.kyokobot.libdave:impl-jni", version.ref = "libdave" }
+libdave-native-x64 = { module = "moe.kyokobot.libdave:natives-linux-x86-64", version.ref = "libdave" }
 kotlinx-coroutines = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
 slf4j-simple = { module = "org.slf4j:slf4j-simple", version.ref = "slf4j" }
 slf4j-api = { module = "org.slf4j:slf4j-api", version.ref = "slf4j" }

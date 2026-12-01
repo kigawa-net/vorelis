@@ -1,6 +1,6 @@
 package net.kigawa.vorelis.bot
 
-import club.minnced.discord.jdave.ffi.LibDave
+import moe.kyokobot.libdave.NativeDaveFactory
 import kotlinx.coroutines.runBlocking
 import net.kigawa.vorelis.persistence.DatabaseConfig
 import net.kigawa.vorelis.persistence.DatabaseDoctor
@@ -92,7 +92,7 @@ internal object DoctorChecks {
             CheckResult.ok("guild=${config.guildId ?: "all"} segment=${config.segmentMillis / 1000}s spool=${config.spoolDir}")
         },
         check("dave-native") {
-            val version = LibDave.getMaxSupportedProtocolVersion().toInt()
+            val version = NativeDaveFactory().maxSupportedProtocolVersion()
             if (version > 0) CheckResult.ok("max protocol version $version") else CheckResult.fail("DAVE native reports no protocol support")
         },
         check("database-migrations") { withDatabase(env) { database ->

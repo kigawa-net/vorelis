@@ -1,7 +1,7 @@
 package net.kigawa.vorelis.bot
 
-import club.minnced.discord.jdave.ffi.LibDave
-import club.minnced.discord.jdave.interop.JDaveSessionFactory
+import moe.kyokobot.libdave.NativeDaveFactory
+import moe.kyokobot.libdave.jda.LDJDADaveSessionFactory
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
@@ -58,7 +58,7 @@ fun main(args: Array<String>) {
     runtime.addShutdownHook(hook)
     val exitCode = try {
         val config = BotConfig.fromEnvironment()
-        check(LibDave.getMaxSupportedProtocolVersion().toInt() > 0) { "DAVE native is unavailable" }
+        check(NativeDaveFactory().maxSupportedProtocolVersion() > 0) { "DAVE native is unavailable" }
         Tracing.fromEnvironment("vorelis-bot").use { tracing ->
         MariaDbPersistence.open(config.database).use { persistence ->
             val spool = LocalSpool(config.spoolDir)
@@ -105,7 +105,7 @@ private suspend fun runBot(
     val jda = JDABuilder.createLight(config.token, GatewayIntent.GUILD_VOICE_STATES)
         .enableCache(CacheFlag.VOICE_STATE)
         .setMemberCachePolicy(MemberCachePolicy.VOICE)
-        .setAudioModuleConfig(AudioModuleConfig().withDaveSessionFactory(JDaveSessionFactory()))
+        .setAudioModuleConfig(AudioModuleConfig().withDaveSessionFactory(LDJDADaveSessionFactory(NativeDaveFactory())))
         .setEnableShutdownHook(false)
         .addEventListeners(listener)
         .build()

@@ -33,10 +33,11 @@ dependencies {
     implementation(project(":modules:storage-local"))
     implementation(project(":modules:storage-s3"))
     implementation(libs.jda)
-    implementation(libs.jdave.api)
+    implementation(libs.libdave.adapter.jda)
+    implementation(libs.libdave.impl.jni)
     implementation(libs.kotlinx.coroutines)
     implementation(libs.slf4j.api)
-    runtimeOnly(libs.jdave.native)
+    runtimeOnly(libs.libdave.native.x64)
     runtimeOnly(libs.slf4j.simple)
 
     testImplementation(libs.testcontainers.mariadb)
