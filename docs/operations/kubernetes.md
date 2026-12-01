@@ -31,7 +31,8 @@
    `radosgw-admin user create` / `bucket create` で作る（手順は k8s リポジトリの `vorelis/README.md`）。
 3. **Bitwarden SM**: `vorelis-secrets-bws.yaml` の `REPLACE_ME_*` を実 ID に置き換える。
 4. **Discord アプリ**: リダイレクト `https://vorelis.kigawa.net/api/v1/auth/discord/callback`、
-   Bot 権限（View Channels / Connect / Send Messages）、Intent `GUILD_VOICE_STATES`。
+   Bot 権限（View Channels / Connect / Speak / Send Messages）、Intent `GUILD_VOICE_STATES`。
+   **VC のチャンネル上書き**で拒否されていないことも確認する（招待時の権限はロールに付く）。
 5. **DNS**: `vorelis.kigawa.net` を Cloudflare からクラスタへ。
 
 ## 手順

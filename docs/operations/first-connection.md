@@ -52,7 +52,7 @@ Developer Portal で次を確認する。
 - **Privileged Gateway Intents**: 録音とコマンドだけなら不要。許可ロール（Allowed Roles）をリアルタイムに反映するときだけ
   Server Members Intent を有効化（[ADR 0027](../adr/0027-allowed-roles.md)）。bot が使う Intent は `GUILD_VOICE_STATES`。
 - **招待 URL（OAuth2 → URL Generator）**: スコープ `bot` と `applications.commands`。Bot 権限は
-  View Channels / Connect（録音する VC に対して）。スラッシュコマンドの登録に `applications.commands` が必要。
+  View Channels / Connect / Speak（録音する VC に対して。Speak が無いと `InsufficientPermissionException` で接続できないことがある）。スラッシュコマンドの登録に `applications.commands` が必要。
 - **Web ログイン用 OAuth**（Web を使う場合）: リダイレクト URI に `<VORELIS_PUBLIC_BASE_URL>/api/v1/auth/discord/callback` を登録し、
   `VORELIS_DISCORD_CLIENT_ID` / `VORELIS_DISCORD_CLIENT_SECRET` を設定する（README の管理 API の節）。
 - 録音対象の VC に bot が Connect できる権限があること。

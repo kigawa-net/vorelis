@@ -146,7 +146,10 @@ internal class RecordCommandListener(
         if (event.name != RECORD_COMMAND) return
         val auto = if (event.subcommandGroup == AUTO_GROUP) AutoSubcommand.find(event.subcommandName) else null
         val subcommand = if (event.subcommandGroup == null) RecordSubcommand.find(event.subcommandName) else null
-        if ((subcommand == null && auto == null) || event.guild?.idLong != guildId) {
+        // Guild ごとにリスナーを登録しているので、他 Guild のイベントは黙って無視する
+        // （reply すると別 Guild のリスナーが先に応答して "already acknowledged" になる）。
+        if (event.guild?.idLong != guildId) return
+        if (subcommand == null && auto == null) {
             event.reply("このコマンドは利用できません。").setEphemeral(true).queue()
             return
         }
