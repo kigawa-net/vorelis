@@ -32,7 +32,8 @@ class DiscordAuthorization(
             parameters.append("client_id", clientId)
             parameters.append("response_type", "code")
             parameters.append("redirect_uri", redirectUri)
-            parameters.append("scope", "identify guilds")
+            // 空白は %20 で送る（Ktor の parameters は + にする。Discord は %20 を想定）。
+            encodedParameters.append("scope", "identify%20guilds")
             parameters.append("state", state)
             parameters.append("code_challenge", challenge)
             parameters.append("code_challenge_method", "S256")
