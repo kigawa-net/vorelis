@@ -12,6 +12,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withTimeout
@@ -21,6 +22,8 @@ import net.dv8tion.jda.api.JDABuilder
 import net.dv8tion.jda.api.audio.AudioModuleConfig
 import net.dv8tion.jda.api.audio.hooks.ConnectionListener
 import net.dv8tion.jda.api.audio.hooks.ConnectionStatus
+import net.dv8tion.jda.api.events.guild.GuildJoinEvent
+import net.dv8tion.jda.api.events.guild.GuildLeaveEvent
 import net.dv8tion.jda.api.events.session.ReadyEvent
 import net.dv8tion.jda.api.events.session.ShutdownEvent
 import net.dv8tion.jda.api.hooks.ListenerAdapter
@@ -37,6 +40,7 @@ import net.kigawa.vorelis.persistence.RecordingPolicySettings
 import net.kigawa.vorelis.storage.local.LocalSpool
 import org.slf4j.LoggerFactory
 import java.time.Duration
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import kotlin.system.exitProcess
 
@@ -118,22 +122,58 @@ private suspend fun runBot(
         if (targets.isEmpty()) {
             error("No guild to serve (invite the bot, or set VORELIS_GUILD_ID to one of its guilds)")
         }
-        val runtimes = targets.mapNotNull { guild ->
+        val runtimes = ConcurrentHashMap<Long, GuildRuntime>()
+        val lifecycle = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        suspend fun startIfWanted(guild: net.dv8tion.jda.api.entities.Guild): GuildRuntime? =
+            if (config.guildId != null && guild.idLong.toULong() != config.guildId) null else startGuild(
+                online, guild, config, persistence, spool, metrics, tracer, disconnected,
+            )
+
+        for (guild in targets) {
             try {
-                startGuild(online, guild, config, persistence, spool, metrics, tracer, disconnected)
+                startIfWanted(guild)?.let { runtimes[guild.idLong] = it }
             } catch (failure: Exception) {
                 log.error("Guild {} could not be initialised ({})", guild.id, failure.javaClass.simpleName)
                 log.debug("Guild initialisation failure", failure)
-                null
             }
         }
         if (runtimes.isEmpty()) error("No guild could be initialised")
         log.info("Serving {} guild(s)", runtimes.size)
+
+        // 招待されたら再起動なしで扱い始める（外されたら片付ける）。
+        online.addEventListener(object : ListenerAdapter() {
+            override fun onGuildJoin(event: GuildJoinEvent) {
+                lifecycle.launch {
+                    runCatching { startIfWanted(event.guild) }
+                        .onSuccess { runtime ->
+                            if (runtime != null) {
+                                runtimes[event.guild.idLong] = runtime
+                                log.info("Now serving guild {} ({} guild(s))", event.guild.id, runtimes.size)
+                            }
+                        }
+                        .onFailure { failure ->
+                            log.error("Guild {} could not be initialised ({})", event.guild.id, failure.javaClass.simpleName)
+                            log.debug("Guild initialisation failure", failure)
+                        }
+                }
+            }
+
+            override fun onGuildLeave(event: GuildLeaveEvent) {
+                lifecycle.launch {
+                    runtimes.remove(event.guild.idLong)?.let {
+                        runCatching { it.close() }
+                        log.info("Stopped serving guild {} ({} guild(s))", event.guild.id, runtimes.size)
+                    }
+                }
+            }
+        })
+
         select<Unit> {
             stop.onAwait { }
             disconnected.onAwait { }
         }
-        runtimes.forEach { runCatching { it.close() } }
+        runtimes.values.forEach { runCatching { it.close() } }
+        lifecycle.cancel()
     } finally {
         jda.shutdownNow()
     }
