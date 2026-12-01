@@ -104,6 +104,8 @@ internal class RecordCommandHandler(
         actor: Actor,
         channelId: ULong? = null,
         memberChannelId: ULong? = null,
+        /** 公開チャンネルへの通知（開始・停止）。テストや自動録音では省略される。 */
+        notify: ((String) -> Unit)? = null,
     ): String = when (subcommand) {
         // consent and revoke take no user argument: they only ever act on the caller.
         RecordSubcommand.CONSENT ->
@@ -111,7 +113,13 @@ internal class RecordCommandHandler(
         RecordSubcommand.REVOKE ->
             if (consent.revoke(actor.userId)) "同意を取り消しました。これ以降あなたの音声は保存されません。" else "同意していません。"
         RecordSubcommand.START -> when (val result = control.start(actor, channelId, memberChannelId)) {
-            is StartResult.Started -> "録音を開始します(<#${result.channelId}>)。${consentNote()}"
+            is StartResult.Started -> {
+                notify?.invoke(
+                    "🔴 <#${result.channelId}> で録音を開始しました。このチャンネルの音声は保存されます。" +
+                        "拒否する場合は `/record revoke` を実行してください。",
+                )
+                "録音を開始します(<#${result.channelId}>)。${consentNote()}"
+            }
             is StartResult.AlreadyRecording -> "すでに録音中です(<#${result.channelId}>、状態: ${statusName(result.status)})。"
             StartResult.Denied -> DENIED
             StartResult.NoChannel -> "ボイスチャンネルに参加してから実行してください（または channel を指定してください）。"
@@ -120,8 +128,10 @@ internal class RecordCommandHandler(
             StartResult.Failed -> "録音を開始できませんでした。"
         }
         RecordSubcommand.STOP -> when (val result = control.stop(actor)) {
-            is StopResult.Stopped ->
+            is StopResult.Stopped -> {
+                notify?.invoke("⏹ 録音を停止しました。処理が終わると録音一覧に表示されます。")
                 if (result.finished) "録音を停止しました。" else "停止を要求しました。確定処理は継続しています。"
+            }
             StopResult.NotRecording -> "録音していません。"
             StopResult.Denied -> DENIED
         }
@@ -166,7 +176,14 @@ internal class RecordCommandListener(
         event.deferReply(true).queue()
         scope.launch {
             val message = try {
-                if (auto != null) handler.handleAuto(auto, actor, channelId) else handler.handle(checkNotNull(subcommand), actor, channelId, memberChannelId)
+                if (auto != null) {
+                    handler.handleAuto(auto, actor, channelId)
+                } else {
+                    handler.handle(checkNotNull(subcommand), actor, channelId, memberChannelId) { notice ->
+                        // 公開チャンネル（コマンドを打った場所）へ通知する。
+                        event.channel.sendMessage(notice).queue()
+                    }
+                }
             } catch (failure: Exception) {
                 log.error("Command {} failed ({})", auto?.key ?: subcommand?.key, failure.javaClass.simpleName)
                 "コマンドの実行に失敗しました。"
