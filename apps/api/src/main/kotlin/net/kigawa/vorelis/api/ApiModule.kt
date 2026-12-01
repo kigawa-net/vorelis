@@ -59,11 +59,11 @@ internal fun Application.apiModule(
     tokens: SessionTokens,
     oauth: DiscordOAuthClient,
     reads: RecordingReads,
-    signDownload: suspend (ExportKey, Duration, Boolean) -> String,
     loadExport: suspend (ExportKey) -> ByteArray = { throw notFound() },
+    signDownload: suspend (ExportKey, Duration, Boolean) -> String,
 ) = apiModule(
     web, authorization, tokens, oauth, reads, ApiMetrics(),
-    signDownload = signDownload, loadExport = loadExport,
+    loadExport = loadExport, signDownload = signDownload,
 )
 
 internal fun Application.apiModule(
@@ -80,8 +80,8 @@ internal fun Application.apiModule(
     policies: PolicyStore = PolicyStore.Unconfigured,
     settings: SettingsResponse = SettingsResponse.fromEnvironment(emptyMap()),
     tracer: io.opentelemetry.api.trace.Tracer? = null,
-    signDownload: suspend (ExportKey, Duration, Boolean) -> String,
     loadExport: suspend (ExportKey) -> ByteArray = { throw notFound() },
+    signDownload: suspend (ExportKey, Duration, Boolean) -> String,
 ) {
     val logger = environment.log
     val audit = SafeAuditSink(auditSink, logger)

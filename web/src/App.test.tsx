@@ -15,7 +15,8 @@ vi.mock("./api", async (importOriginal) => ({
     recording: vi.fn(),
     transcript: vi.fn(),
     summary: vi.fn(),
-    exportContentUrl: vi.fn(),
+    exportContentUrl: (rid: string, eid: string, download = false) =>
+      `/api/v1/recordings/${rid}/exports/${eid}/content${download ? "?download=1" : ""}`,
   },
 }))
 vi.mock("./navigation", async (importOriginal) => ({
@@ -76,7 +77,6 @@ beforeEach(() => {
   vi.mocked(api.recording).mockResolvedValue(detail)
   vi.mocked(api.transcript).mockResolvedValue(transcript)
   vi.mocked(api.summary).mockResolvedValue({ model: "meeting-model", markdown: "議題を確認した。", createdAt: summary.endedAt! })
-  vi.mocked(api.exportContentUrl).mockReturnValue(contentPath)
 })
 
 afterEach(() => {
@@ -262,7 +262,6 @@ describe("Recording detail", () => {
     open("/recordings/recording-1")
     fireEvent.click(await screen.findByRole("button", { name: "ダウンロード" }))
     await waitFor(() => expect(visit).toHaveBeenCalledWith(contentPath + "?download=1"))
-    expect(api.exportContentUrl).toHaveBeenCalledWith("recording-1", "export-1", true)
   })
 
   it("sets the audio source to the API content URL only after an explicit request", async () => {
