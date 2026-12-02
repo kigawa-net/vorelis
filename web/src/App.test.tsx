@@ -139,6 +139,21 @@ describe("Recordings", () => {
     expect(screen.getByRole("link", { name: "Search" }).getAttribute("href")).toBe("/search?guildId=guild-two")
   })
 
+  it("filters recordings by status and keeps the filter in the URL", async () => {
+    open("/recordings?guildId=guild-one&status=failed")
+    const failed = await screen.findByRole("button", { name: "失敗" })
+    expect(failed.getAttribute("aria-pressed")).toBe("true")
+    expect(api.recordings).toHaveBeenLastCalledWith(
+      guilds[0].id, 21, 0, expect.any(AbortSignal), { status: ["FAILED"] },
+    )
+
+    fireEvent.click(screen.getByRole("button", { name: "完了" }))
+    await waitFor(() => expect(router?.state.location.search).toBe("?guildId=guild-one&status=completed"))
+    expect(api.recordings).toHaveBeenLastCalledWith(
+      guilds[0].id, 21, 0, expect.any(AbortSignal), { status: ["COMPLETED"] },
+    )
+  })
+
   it("announces loading and the empty recording state", async () => {
     let finishLoading!: (recordings: RecordingSummary[]) => void
     vi.mocked(api.recordings).mockImplementation(() => new Promise((resolve) => { finishLoading = resolve }))

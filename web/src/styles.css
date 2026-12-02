@@ -342,6 +342,24 @@ td { font-variant-numeric: tabular-nums; }
   border-radius: 0 0 var(--radius-lg) var(--radius-lg);
   background: #fbfdfd;
 }
+
+.filter-chips { display: flex; flex-wrap: wrap; gap: .4rem; margin-bottom: 1rem; }
+.filter-chips button {
+  min-height: 2.1rem;
+  padding: .3rem .9rem;
+  border-radius: 999px;
+  box-shadow: none;
+  font-size: .82rem;
+  font-weight: 650;
+}
+.filter-chips button[aria-pressed="true"] {
+  color: #fff;
+  background: linear-gradient(180deg, #176b5d, #0f5c50);
+  border-color: #0e5348;
+}
+.filter-chips button[aria-pressed="true"]:hover:not(:disabled) {
+  background: linear-gradient(180deg, #1b7a6a, #0d5146);
+}
 .pagination span { color: var(--muted); font-size: .86rem; font-variant-numeric: tabular-nums; }
 
 .message { padding: 1.4rem; color: var(--muted); }

@@ -7,11 +7,31 @@ import { SearchBox } from "./Search"
 
 const pageSize = 20
 
+type RecordingFilter = { label: string; status?: string[] }
+
+// Status groups exposed as filter chips. "all" must stay first so it is the default.
+const recordingFilters = {
+  all: { label: "すべて" },
+  completed: { label: "完了", status: ["COMPLETED"] },
+  live: { label: "録音中", status: ["RECORDING", "RECONNECTING", "CONNECTING"] },
+  processing: { label: "処理中", status: ["PROCESSING"] },
+  failed: { label: "失敗", status: ["FAILED"] },
+} satisfies Record<string, RecordingFilter>
+
+type FilterKey = keyof typeof recordingFilters
+
+function isFilterKey(value: string | null): value is FilterKey {
+  return value !== null && Object.prototype.hasOwnProperty.call(recordingFilters, value)
+}
+
 export async function loadRecordings({ request }: LoaderFunctionArgs) {
   const { searchParams } = new URL(request.url)
   const { guilds } = await api.me(request.signal)
   const requestedGuild = searchParams.get("guildId")
   const guildId = guilds.find((guild) => guild.id === requestedGuild)?.id ?? guilds[0]?.id
+  const requestedFilter = searchParams.get("status")
+  const filterKey = isFilterKey(requestedFilter) ? requestedFilter : "all"
+  const filter: RecordingFilter = recordingFilters[filterKey]
   const requestedOffset = Number(searchParams.get("offset"))
   const offset = requestedGuild === guildId && Number.isSafeInteger(requestedOffset) &&
     requestedOffset > 0 && requestedOffset <= Number.MAX_SAFE_INTEGER - pageSize && requestedOffset % pageSize === 0
@@ -20,15 +40,18 @@ export async function loadRecordings({ request }: LoaderFunctionArgs) {
 
   const [recordings, channels] = guildId
     ? await Promise.all([
-        api.recordings(guildId, pageSize + 1, offset, request.signal),
+        filter.status
+          ? api.recordings(guildId, pageSize + 1, offset, request.signal, { status: filter.status })
+          : api.recordings(guildId, pageSize + 1, offset, request.signal),
         api.channels(guildId, request.signal),
       ])
     : [[], []]
-  return { guilds, guildId, offset, recordings, channels }
+  return { guilds, guildId, offset, filterKey, recordings, channels }
 }
 
-function recordingSearch(guildId: string, offset: number) {
+function recordingSearch(guildId: string, offset: number, filterKey: FilterKey = "all") {
   const search = new URLSearchParams({ guildId })
+  if (filterKey !== "all") search.set("status", filterKey)
   if (offset) search.set("offset", String(offset))
   return search
 }
@@ -38,7 +61,7 @@ export function StatusBadge({ status }: { status: string }) {
 }
 
 export function Recordings() {
-  const { guilds, guildId, offset, recordings, channels } = useLoaderData<typeof loadRecordings>()
+  const { guilds, guildId, offset, filterKey, recordings, channels } = useLoaderData<typeof loadRecordings>()
   const [, setSearchParams] = useSearchParams()
   const { state } = useNavigation()
   const channelNames = new Map(channels.map(({ id, name }) => [id, name]))
@@ -50,13 +73,24 @@ export function Recordings() {
         {guildId && (
           <label className="guild-picker">
             Guild
-            <select value={guildId} onChange={(event) => setSearchParams(recordingSearch(event.target.value, 0))}>
+            <select value={guildId}
+              onChange={(event) => setSearchParams(recordingSearch(event.target.value, 0, filterKey))}>
               {guilds.map((guild) => <option key={guild.id} value={guild.id}>{guild.name || guild.discordId}</option>)}
             </select>
           </label>
         )}
       </PageHeading>
       {guildId && <SearchBox guildId={guildId} />}
+      {guildId && (
+        <nav className="filter-chips" aria-label="録音の状態で絞り込む">
+          {(Object.keys(recordingFilters) as FilterKey[]).map((key) => (
+            <button key={key} type="button" aria-pressed={filterKey === key} disabled={state !== "idle"}
+              onClick={() => setSearchParams(recordingSearch(guildId, 0, key))}>
+              {recordingFilters[key].label}
+            </button>
+          ))}
+        </nav>
+      )}
       <section className="panel" aria-label="録音一覧" aria-busy={state === "loading"}>
         {guildId && page.length ? (
           <div className="table-scroll" role="region" aria-label="録音一覧" tabIndex={0}>
@@ -68,7 +102,7 @@ export function Recordings() {
                 {page.map((recording) => (
                   <tr key={recording.id}>
                     <th scope="row">
-                      <Link to={{ pathname: `/recordings/${encodeURIComponent(recording.id)}`, search: recordingSearch(guildId, offset).toString() }}>
+                      <Link to={{ pathname: `/recordings/${encodeURIComponent(recording.id)}`, search: recordingSearch(guildId, offset, filterKey).toString() }}>
                         {channelNames.get(recording.channelId) || "不明なチャンネル"}
                       </Link>
                     </th>
@@ -82,15 +116,19 @@ export function Recordings() {
             </table>
           </div>
         ) : (
-          <p className="message" role="status">{guildId ? "録音はありません。" : "閲覧できる Guild がありません。"}</p>
+          <p className="message" role="status">
+            {guildId
+              ? filterKey === "all" ? "録音はありません。" : "条件に一致する録音はありません。"
+              : "閲覧できる Guild がありません。"}
+          </p>
         )}
         {guildId && (offset > 0 || recordings.length > pageSize) && (
           <nav className="pagination" aria-label="録音一覧のページ">
             <button type="button" disabled={!offset || state !== "idle"}
-              onClick={() => setSearchParams(recordingSearch(guildId, offset - pageSize))}>前へ</button>
+              onClick={() => setSearchParams(recordingSearch(guildId, offset - pageSize, filterKey))}>前へ</button>
             <span>ページ {formatNumber(offset / pageSize + 1)}</span>
             <button type="button" disabled={recordings.length <= pageSize || state !== "idle"}
-              onClick={() => setSearchParams(recordingSearch(guildId, offset + pageSize))}>次へ</button>
+              onClick={() => setSearchParams(recordingSearch(guildId, offset + pageSize, filterKey))}>次へ</button>
           </nav>
         )}
       </section>
