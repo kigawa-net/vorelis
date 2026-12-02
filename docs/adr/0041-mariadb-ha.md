@@ -42,6 +42,28 @@ Pod が載っているノードが落ちると DB に到達できず、API・wor
 5. `VORELIS_DB_HOST` を新 Service へ切り替え、アプリを 1 レプリカずつ起動
 6. 問題があれば旧 CR に戻す（旧データは残す）
 
+## 実測結果（2026-12-02、Galera の試行）
+
+本番 DB には触れず、別 CR `vorelis-db-ha`（3 レプリカ、各 2Gi、`rook-ceph-rbd`）で Galera を試した。
+
+- `mariadb:11` は事前に全ノードへ配布し、イメージ取得待ちは解消した（DaemonSet で 1 分）。
+- クラスタ初期化は成功したが、**各ノードの初回 InnoDB 初期化に約 10 分**かかった。
+- 3 台目の参加時に 44MB の SST が発生し、**転送に約 18 分**（実効 40KB/s 程度）。
+  その間にブートストラップノードが
+  `It may not be safe to bootstrap the cluster from this node ... set safe_to_bootstrap to 1`
+  で再ブートストラップを拒否し、残り 2 台も quorum を失って CrashLoopBackOff になった。
+- データ投入前の空クラスタでこの状態のため、実データでの再同期はさらに時間がかかる。
+
 ## 決定
 
-未決定。実施する場合はメンテナンス時間を確保し、上の手順で行う。
+**A（Galera）は `rook-ceph-rbd` 上では採用しない。** C（現状維持 + バックアップ/復旧手順）を継続する。
+`vorelis-db-ha` は `replicas: 0` / `galera.enabled: false` にして停止させ、未使用のまま残している。
+
+次に HA を試すなら、quorum を持たない B（非同期レプリケーション）を候補にする。
+ただし operator 上 alpha で自動昇格がないため、切り替えは手動になる。
+
+Galera をどうしても使う場合は、次のいずれかが前提になる。
+
+- Ceph 側の IO を改善する（別プール、NVMe、`replicated`→`erasure` ではなく性能調整）
+- 初期同期だけでもローカルディスク（`local-path`）を使い、レプリケーションは Galera に任せる
+- 3 ノードを同時に初期化できるよう `galera.recovery.clusterBootstrapTimeout` を延ばす
