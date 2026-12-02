@@ -96,10 +96,25 @@ describe("Transcripts", () => {
   it("lists recordings with transcripts, linking to the detail page", async () => {
     vi.mocked(api.recordings).mockResolvedValue([done])
     await open("/transcripts")
-    expect(api.recordings).toHaveBeenCalledWith("g1", 100, 0, expect.any(AbortSignal), { hasTranscript: true })
+    expect(api.recordings).toHaveBeenCalledWith("g1", 21, 0, expect.any(AbortSignal), { hasTranscript: true })
     const row = screen.getByRole("row", { name: /voice-a/ })
     expect(row.textContent).toContain("1:05")
-    expect(within(row).getByRole("link", { name: "録音詳細" }).getAttribute("href")).toBe("/recordings/r2")
+    expect(within(row).getByRole("link", { name: "録音詳細" }).getAttribute("href"))
+      .toBe("/recordings/r2?guildId=g1")
+  })
+
+  it("pages through recordings with transcripts", async () => {
+    vi.mocked(api.recordings).mockResolvedValue(
+      Array.from({ length: 21 }, (_, index) => ({ ...done, id: `r${index}` })),
+    )
+    await open("/transcripts")
+    await act(async () => {
+      screen.getByRole("button", { name: "次へ" }).click()
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    expect(api.recordings).toHaveBeenLastCalledWith("g1", 21, 20, expect.any(AbortSignal), { hasTranscript: true })
+    expect(router?.state.location.search).toBe("?guildId=g1&offset=20")
+    expect(screen.getByText("ページ 2")).toBeTruthy()
   })
 
   it("shows the empty state", async () => {
