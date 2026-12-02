@@ -62,8 +62,34 @@ class FfmpegMixerTest {
         assertTrue(beforeOverlap > 100 && afterOverlap > 100)
     }
 
-    private fun writeTonePack(userId: Long, frequency: Int, startMillis: Long): Path {
-        val ogg = directory.resolve("$userId.ogg")
+    @Test
+    fun `keeps one speaker's later segment on the session timeline`() {
+        assumeTrue(isAvailable("ffmpeg") && isAvailable("ffprobe"), "ffmpeg and ffprobe are required")
+        val first = writeTonePack(1, 440, 0, "first")
+        val second = writeTonePack(1, 880, 5_000, "second")
+        val output = directory.resolve("gapped.ogg")
+
+        val result = FfmpegMixer.mix(listOf(listOf(first, second)), output)
+        assertEquals(FfmpegMixer.Result(1, 100L, 6L * SAMPLE_RATE, 0L, false), result)
+
+        val bytes = runCommand(
+            "ffmpeg", "-v", "error", "-i", output.toString(), "-f", "f32le",
+            "-acodec", "pcm_f32le", "-ac", "2", "-ar", "48000", "pipe:1",
+        )
+        val pcm = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer()
+        val left = FloatArray(bytes.size / FRAME_BYTES) { pcm.get(it * CHANNELS) }
+        assertEquals(6 * SAMPLE_RATE, left.size)
+        val firstTone = energy(left, 440, 200)
+        val secondTone = energy(left, 880, 5_200)
+        val earlierSecondTone = energy(left, 880, 1_200)
+        val gap = energy(left, 600, 2_500)
+        assertTrue(firstTone > 100 * gap)
+        assertTrue(secondTone > 100 * gap)
+        assertTrue(earlierSecondTone < secondTone / 100)
+    }
+
+    private fun writeTonePack(userId: Long, frequency: Int, startMillis: Long, tag: String = userId.toString()): Path {
+        val ogg = directory.resolve("$tag.ogg")
         runCommand(
             "ffmpeg", "-v", "error", "-f", "lavfi",
             "-i", "sine=frequency=$frequency:sample_rate=48000:duration=1",
@@ -72,7 +98,7 @@ class FfmpegMixerTest {
         // Take 50 full packets. The encoder can emit an extra packet for pre-skip/end padding.
         val payloads = readOggPackets(ogg).drop(2).take(50)
         assertEquals(50, payloads.size)
-        val pack = directory.resolve("$userId.opuspack")
+        val pack = directory.resolve("$tag.opuspack")
         OpusPackWriter(Files.newOutputStream(pack).buffered()).use { writer ->
             payloads.forEachIndexed { index, payload ->
                 writer.append(RecordedPacket(userId, userId.toInt(), index, index * 960, startMillis + index * 20, 0, payload))

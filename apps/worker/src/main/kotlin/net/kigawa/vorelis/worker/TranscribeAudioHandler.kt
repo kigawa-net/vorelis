@@ -90,7 +90,7 @@ class TranscribeAudioHandler(
                 Files.write(temp.resolve("$index.opuspack"), storage.get(ObjectKey.parse(segment.objectKey)))
             }
             val ogg = temp.resolve("track.ogg")
-            val written = runInterruptible { OpusPackToOgg.convert(packs, ogg).writtenRecords }
+            val written = runInterruptible { OpusPackToOgg.convert(packs, ogg, preserveGaps = true).writtenRecords }
             if (written == 0) {
                 logger.warn("Track {} of session {} has no audio packets; skipping transcription", trackId, sessionId)
                 return

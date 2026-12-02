@@ -26,6 +26,21 @@ class OpusPackToOggTest {
     }
 
     @Test
+    fun `keeps session positions and fills gaps with silence when requested`() {
+        val pack = writePack("input.opuspack", taggedPacket(1, 0, 0), taggedPacket(1, 100, 1))
+        val output = directory.resolve("out.ogg")
+
+        val result = OpusPackToOgg.convert(listOf(pack), output, preserveGaps = true)
+
+        assertEquals(OpusPackToOgg.Result(2, 0, 0, 0), result)
+        val audio = readOggPages(Files.readAllBytes(output)).drop(2)
+        // 0 ms and 100 ms packets plus four 20 ms silence packets at 20..80 ms.
+        assertEquals(6, audio.size)
+        assertEquals(listOf(960L, 1920L, 2880L, 3840L, 4800L, 5760L), audio.map { it.granule })
+        assertEquals(listOf(0, 0xff, 0xff, 0xff, 0xff, 1), audio.map { it.payload[1].toInt() and 0xff })
+    }
+
+    @Test
     fun `rejects packets from multiple users`() {
         val first = writePack("1/input.opuspack", taggedPacket(1, 0, 1))
         val second = writePack("2/input.opuspack", taggedPacket(2, 20, 2))

@@ -58,7 +58,9 @@ object FfmpegMixer {
             val mixer = PcmMixer(maxFrames)
             var packets = 0L
             for (packs in users) {
-                val track = OpusPackToOgg.convert(packs, ogg)
+                // Keep each speaker on the session clock; otherwise a long pause collapses and
+                // every speaker's audio is packed into the first few minutes.
+                val track = OpusPackToOgg.convert(packs, ogg, preserveGaps = true)
                 val startMillis = track.firstSessionMillis ?: continue
                 packets += track.writtenRecords
                 runFfmpeg(

@@ -14,8 +14,15 @@ object OpusPackToOgg {
         val skippedRecords: Int get() = crcMismatches + truncatedRecords
     }
 
-    /** Writes one user's packets in time order on a contiguous 20 ms decode timeline. */
-    fun convert(inputs: Iterable<Path>, output: Path): Result {
+    /**
+     * Writes one user's packets in time order.
+     *
+     * By default the output is a contiguous 20 ms decode timeline; gaps and missing packets are
+     * removed. Set [preserveGaps] to insert 20 ms silence packets so that each packet keeps its
+     * `sessionMillis` position. The mixer needs this to keep speakers aligned when one speaker
+     * stops talking for a while.
+     */
+    fun convert(inputs: Iterable<Path>, output: Path, preserveGaps: Boolean = false): Result {
         val packets = mutableListOf<RecordedPacket>()
         var crcMismatches = 0
         var truncatedRecords = 0
@@ -51,9 +58,28 @@ object OpusPackToOgg {
         packets.sortBy { it.sessionMillis }
         Files.newOutputStream(output).buffered().use { stream ->
             OggOpusWriter(stream).use { writer ->
-                packets.forEachIndexed { index, packet -> writer.append(packet.copy(sessionMillis = index * 20L)) }
+                if (!preserveGaps) {
+                    packets.forEachIndexed { index, packet -> writer.append(packet.copy(sessionMillis = index * 20L)) }
+                } else {
+                    var nextMillis = packets.firstOrNull()?.sessionMillis ?: 0L
+                    for (packet in packets) {
+                        val atMillis = maxOf(packet.sessionMillis, nextMillis)
+                        var silenceMillis = nextMillis
+                        while (silenceMillis < atMillis) {
+                            writer.append(packet.copy(sessionMillis = silenceMillis, payload = SILENCE_PACKET))
+                            silenceMillis += PACKET_MILLIS
+                        }
+                        writer.append(packet.copy(sessionMillis = atMillis))
+                        nextMillis = atMillis + PACKET_MILLIS
+                    }
+                }
             }
         }
         return Result(packets.size, crcMismatches, truncatedRecords, packets.firstOrNull()?.sessionMillis)
     }
+
+    private const val PACKET_MILLIS = 20L
+
+    // A 20 ms Opus comfort-noise packet; libopus emits this shape for silence.
+    private val SILENCE_PACKET = byteArrayOf(0xf8.toByte(), 0xff.toByte(), 0xfe.toByte())
 }
