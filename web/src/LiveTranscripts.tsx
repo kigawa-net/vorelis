@@ -1,13 +1,17 @@
-import { useEffect, useState } from "react"
+import { Fragment, useEffect, useRef, useState } from "react"
 import { Link, useLoaderData, useNavigation, useRevalidator, useSearchParams } from "react-router"
 import type { LoaderFunctionArgs } from "react-router"
 import { api } from "./api"
-import { formatDuration, formatElapsed, formatNumber, formatTime } from "./format"
+import { formatClock, formatDuration, formatElapsed, formatNumber, formatTime } from "./format"
 import { PageHeading } from "./PageHeading"
 import { StatusBadge } from "./Recordings"
 
 export const liveStatuses = ["RECORDING", "RECONNECTING", "CONNECTING"]
 export const liveRefreshMillis = 10_000
+const gapReasonLabels: Record<string, string> = {
+  "packet.loss": "パケットロス",
+  "voice.disconnected": "接続断",
+}
 const liveLimit = 100
 export const transcriptPageSize = 20
 
@@ -79,10 +83,33 @@ export function LivePage() {
   const [updatedAt, setUpdatedAt] = useState(() => Date.now())
   const channelNames = new Map(channels.map(({ id, name }) => [id, name]))
   const detailById = new Map(details.flatMap((detail) => detail ? [[detail.id, detail] as const] : []))
+  // Track lastSeqNo between refreshes to tell "受信中" from "停止".
+  const previousSequences = useRef(new Map<string, number | null>())
+  const [trackProgress, setTrackProgress] = useState(new Map<string, boolean | null>())
+  const [openId, setOpenId] = useState<string | null>(null)
 
   useEffect(() => {
     setUpdatedAt(Date.now())
   }, [recordings])
+
+  useEffect(() => {
+    const previous = previousSequences.current
+    const nextSequences = new Map<string, number | null>()
+    const nextProgress = new Map<string, boolean | null>()
+    for (const detail of details) {
+      if (!detail) continue
+      for (const track of detail.tracks) {
+        const key = `${detail.id}:${track.id}`
+        const before = previous.get(key)
+        const advanced = before === undefined ? null
+          : track.lastSeqNo != null && before != null && track.lastSeqNo > before
+        nextSequences.set(key, track.lastSeqNo)
+        nextProgress.set(key, advanced)
+      }
+    }
+    previousSequences.current = nextSequences
+    setTrackProgress(nextProgress)
+  }, [details])
 
   useEffect(() => {
     const tick = setInterval(() => setNow(Date.now()), 1000)
@@ -109,30 +136,93 @@ export function LivePage() {
               <thead>
                 <tr>
                   <th>チャンネル</th><th>状態</th><th>開始時刻</th><th>経過時間</th><th>参加者数</th>
-                  <th>セグメント</th><th>トラック</th><th>欠損</th>
+                  <th>セグメント</th><th>トラック</th><th>欠損</th><th>内訳</th>
                 </tr>
               </thead>
               <tbody>
                 {recordings.map((recording) => {
                   const detail = detailById.get(recording.id)
                   return (
-                    <tr key={recording.id}>
-                      <th scope="row">
-                        <Link to={{
-                          pathname: `/recordings/${encodeURIComponent(recording.id)}`,
-                          search: new URLSearchParams({ guildId, from: "live" }).toString(),
-                        }}>
-                          {channelNames.get(recording.channelId) || "不明なチャンネル"}
-                        </Link>
-                      </th>
-                      <td data-label="状態"><StatusBadge status={recording.status} /></td>
-                      <td data-label="開始時刻">{formatTime(recording.startedAt)}</td>
-                      <td data-label="経過時間">{formatElapsed(recording.startedAt, now)}</td>
-                      <td data-label="参加者数">{formatNumber(recording.participantCount)}</td>
-                      <td data-label="セグメント">{detail ? formatNumber(detail.segmentCount) : "—"}</td>
-                      <td data-label="トラック">{detail ? formatNumber(detail.tracks.length) : "—"}</td>
-                      <td data-label="欠損">{detail ? `${formatNumber(detail.gapSummary.count)} 件` : "—"}</td>
-                    </tr>
+                    <Fragment key={recording.id}>
+                      <tr>
+                        <th scope="row">
+                          <Link to={{
+                            pathname: `/recordings/${encodeURIComponent(recording.id)}`,
+                            search: new URLSearchParams({ guildId, from: "live" }).toString(),
+                          }}>
+                            {channelNames.get(recording.channelId) || "不明なチャンネル"}
+                          </Link>
+                        </th>
+                        <td data-label="状態"><StatusBadge status={recording.status} /></td>
+                        <td data-label="開始時刻">{formatTime(recording.startedAt)}</td>
+                        <td data-label="経過時間">{formatElapsed(recording.startedAt, now)}</td>
+                        <td data-label="参加者数">{formatNumber(recording.participantCount)}</td>
+                        <td data-label="セグメント">{detail ? formatNumber(detail.segmentCount) : "—"}</td>
+                        <td data-label="トラック">{detail ? formatNumber(detail.tracks.length) : "—"}</td>
+                        <td data-label="欠損">{detail ? `${formatNumber(detail.gapSummary.count)} 件` : "—"}</td>
+                        <td data-label="内訳">
+                          {detail ? (
+                            <button type="button" className="live-detail-toggle"
+                              aria-expanded={openId === recording.id}
+                              onClick={() => setOpenId(openId === recording.id ? null : recording.id)}>
+                              内訳
+                            </button>
+                          ) : "—"}
+                        </td>
+                      </tr>
+                      {openId === recording.id && detail && (
+                        <tr className="live-detail-row">
+                          <td colSpan={9}>
+                            <div className="live-detail-grid">
+                              <section>
+                                <h3>トラック</h3>
+                                {detail.tracks.length ? (
+                                  <ul className="detail-list">
+                                    {detail.tracks.map((track) => {
+                                      const progress = trackProgress.get(`${recording.id}:${track.id}`)
+                                      const status = progress == null ? "計測中"
+                                        : track.lastSeqNo == null ? "未受信"
+                                          : progress ? "受信中" : "停止"
+                                      const className = track.lastSeqNo == null ? ""
+                                        : progress === false ? "stopped" : progress ? "receiving" : ""
+                                      return (
+                                        <li key={track.id}>
+                                          <strong>{track.displayName || `ユーザー ${track.userId}`}</strong>
+                                          <span>
+                                            最終シーケンス {track.lastSeqNo ?? "—"} ·{" "}
+                                            <span className={`live-track-status ${className}`}>{status}</span>
+                                            {" "}· SSRC {track.ssrc}
+                                          </span>
+                                        </li>
+                                      )
+                                    })}
+                                  </ul>
+                                ) : <p>トラックはありません。</p>}
+                              </section>
+                              <section>
+                                <h3>直近の欠損</h3>
+                                {detail.gaps.length ? (
+                                  <ul className="detail-list">
+                                    {detail.gaps.slice(-3).reverse().map((gap) => (
+                                      <li key={gap.id}>
+                                        <strong>
+                                          {formatClock(gap.startMillis)} ·{" "}
+                                          {formatNumber((gap.endMillis - gap.startMillis) / 1000)} 秒
+                                        </strong>
+                                        <span>
+                                          {gapReasonLabels[gap.reason] ?? gap.reason}
+                                          {gap.trackId === null ? "（セッション全体）" : ""}
+                                        </span>
+                                      </li>
+                                    ))}
+                                  </ul>
+                                ) : <p>欠損なし</p>}
+                              </section>
+                            </div>
+                          </td>
+                        </tr>
+                      )}
+                    </Fragment>
                   )
                 })}
               </tbody>

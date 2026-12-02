@@ -354,6 +354,17 @@ td { font-variant-numeric: tabular-nums; }
   animation: pulse 1.6s ease-in-out infinite;
 }
 .live-updated { color: var(--muted); font-size: .8rem; font-weight: 500; }
+.live-detail-toggle { min-height: 2rem; padding: .2rem .7rem; font-size: .78rem; box-shadow: none; }
+.live-detail-row > td { padding-top: .3rem; background: #fbfdfd; }
+.live-detail-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+  gap: 1rem;
+}
+.live-detail-grid h3 { margin: 0 0 .35rem; color: var(--muted); font-size: .82rem; letter-spacing: .04em; }
+.live-track-status { font-weight: 700; }
+.live-track-status.receiving { color: var(--success); }
+.live-track-status.stopped { color: var(--danger); }
 
 .pagination {
   display: flex;

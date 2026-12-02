@@ -76,6 +76,21 @@ describe("Live sessions", () => {
     expect(api.recordings).toHaveBeenCalledTimes(1)
   })
 
+  it("expands a session and shows track progress and recent gaps", async () => {
+    vi.mocked(api.recording)
+      .mockResolvedValueOnce(liveDetail)
+      .mockResolvedValueOnce({ ...liveDetail, tracks: [{ ...liveDetail.tracks[0], lastSeqNo: 130 }] })
+    await open("/live")
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000) })
+    await act(async () => {
+      screen.getByRole("button", { name: "内訳" }).click()
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    expect(screen.getByText(/最終シーケンス 130/)).toBeTruthy()
+    expect(screen.getByText("受信中")).toBeTruthy()
+    expect(screen.getByText("パケットロス")).toBeTruthy()
+  })
+
   it("polls every 10 seconds, refreshes manually, and stops polling after unmount", async () => {
     await open("/live")
     await act(async () => { await vi.advanceTimersByTimeAsync(10_000) })
