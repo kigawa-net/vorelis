@@ -132,6 +132,12 @@ describe("Recordings", () => {
     expect(api.recordings).toHaveBeenLastCalledWith(guilds[1].id, 21, 0, expect.any(AbortSignal))
   })
 
+  it("updates the document title for the current page", async () => {
+    open("/recordings")
+    await screen.findByRole("row", { name: /音声会議/ })
+    expect(document.title).toBe("Recordings · Vorelis")
+  })
+
   it("keeps the selected guild in the main navigation", async () => {
     open("/recordings?guildId=guild-two")
     await screen.findByRole("row", { name: /音声会議/ })
@@ -152,6 +158,14 @@ describe("Recordings", () => {
     expect(api.recordings).toHaveBeenLastCalledWith(
       guilds[0].id, 21, 0, expect.any(AbortSignal), { status: ["COMPLETED"] },
     )
+  })
+
+  it("offers to clear the status filter when no recording matches", async () => {
+    vi.mocked(api.recordings).mockResolvedValueOnce([])
+    open("/recordings?guildId=guild-one&status=failed")
+    expect(await screen.findByText("条件に一致する録音はありません。")).toBeTruthy()
+    fireEvent.click(screen.getByRole("button", { name: "すべて表示" }))
+    await waitFor(() => expect(router?.state.location.search).toBe("?guildId=guild-one"))
   })
 
   it("announces loading and the empty recording state", async () => {
@@ -206,6 +220,18 @@ describe("Recording detail", () => {
     expect(segments.getByText("Action item を決めます。")).toBeTruthy()
     fireEvent.change(search, { target: { value: "該当なし" } })
     expect(screen.getByText("一致するセグメントはありません。").getAttribute("role")).toBe("status")
+  })
+
+  it("shows the participant display name and keeps the user ID", async () => {
+    vi.mocked(api.recording).mockResolvedValue({
+      ...detail,
+      tracks: [{ ...detail.tracks[0], displayName: "kigawa" }],
+    })
+    open("/recordings/recording-1")
+    const heading = await screen.findByRole("heading", { name: "参加者" })
+    const participants = within(heading.closest("section") as HTMLElement)
+    expect(participants.getByText("kigawa")).toBeTruthy()
+    expect(participants.getByText(/ID 400/)).toBeTruthy()
   })
 
   it("labels per-speaker segments by the last four digits of the user ID and leaves others unlabelled", async () => {

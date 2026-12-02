@@ -117,6 +117,15 @@ describe("Search", () => {
     expect(api.search).not.toHaveBeenCalled()
   })
 
+  it("notes when the result list reaches the display limit", async () => {
+    vi.mocked(api.search).mockResolvedValueOnce({
+      query: "議題",
+      results: Array.from({ length: 50 }, (_, index) => ({ ...response.results[0], segmentId: `segment-${index}` })),
+    })
+    open(searchPath("議題"))
+    expect(await screen.findByText(/最大 50 件/)).toBeTruthy()
+  })
+
   it("shows the empty state when no segments match", async () => {
     vi.mocked(api.search).mockResolvedValueOnce({ query: "無", results: [] })
     open(searchPath("無"))

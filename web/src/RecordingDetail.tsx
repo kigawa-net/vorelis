@@ -16,6 +16,11 @@ export function loadRecording({ params, request }: LoaderFunctionArgs) {
 export function RecordingDetailPage() {
   const recording = useLoaderData<typeof loadRecording>()
   const { search } = useLocation()
+  // Prefer the Discord display name captured at recording time; fall back to the raw ID.
+  const displayNames = new Map<string, string>()
+  for (const track of recording.tracks) {
+    if (track.displayName) displayNames.set(track.userId, track.displayName)
+  }
 
   return (
     <>
@@ -39,12 +44,18 @@ export function RecordingDetailPage() {
           <h2>参加者</h2>
           {recording.participants.length ? (
             <ul className="detail-list">
-              {recording.participants.map(({ id, userId, joinedAt, leftAt }) => (
-                <li key={id}>
-                  <strong>{userId}</strong>
-                  <span>参加 {formatTime(joinedAt)} / 退出 {formatTime(leftAt)}</span>
-                </li>
-              ))}
+              {recording.participants.map(({ id, userId, joinedAt, leftAt }) => {
+                const displayName = displayNames.get(userId)
+                return (
+                  <li key={id}>
+                    <strong>{displayName ?? userId}</strong>
+                    <span>
+                      {displayName && `ID ${userId} · `}
+                      参加 {formatTime(joinedAt)} / 退出 {formatTime(leftAt)}
+                    </span>
+                  </li>
+                )
+              })}
             </ul>
           ) : <p>参加者は記録されていません。</p>}
         </section>

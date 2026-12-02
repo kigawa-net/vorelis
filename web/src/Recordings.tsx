@@ -116,11 +116,20 @@ export function Recordings() {
             </table>
           </div>
         ) : (
-          <p className="message" role="status">
-            {guildId
-              ? filterKey === "all" ? "録音はありません。" : "条件に一致する録音はありません。"
-              : "閲覧できる Guild がありません。"}
-          </p>
+          <>
+            <p className="message" role="status">
+              {guildId
+                ? filterKey === "all" ? "録音はありません。" : "条件に一致する録音はありません。"
+                : "閲覧できる Guild がありません。"}
+            </p>
+            {guildId && filterKey !== "all" && (
+              <div className="empty-action">
+                <button type="button" onClick={() => setSearchParams(recordingSearch(guildId, 0))}>
+                  すべて表示
+                </button>
+              </div>
+            )}
+          </>
         )}
         {guildId && (offset > 0 || recordings.length > pageSize) && (
           <nav className="pagination" aria-label="録音一覧のページ">

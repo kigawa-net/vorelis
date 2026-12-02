@@ -1,3 +1,4 @@
+import { useEffect } from "react"
 import type { ReactNode } from "react"
 import {
   Link, Navigate, NavLink, Outlet, redirect, useLocation, useNavigation,
@@ -45,12 +46,28 @@ function NavIcon({ name }: { name: IconName }) {
   )
 }
 
+const pageTitles: Record<string, string> = {
+  "/recordings": "Recordings",
+  "/live": "Live sessions",
+  "/transcripts": "Transcripts",
+  "/search": "検索",
+  "/channels": "Channels",
+  "/audit-logs": "Audit Logs",
+  "/settings": "Settings",
+}
+
 function Shell() {
   const navigation = useNavigation()
-  const { search } = useLocation()
+  const { pathname, search } = useLocation()
   const guildId = new URLSearchParams(search).get("guildId")
   // Keep the selected Guild when switching sections so lists and search do not reset to another one.
   const navSearch = guildId ? new URLSearchParams({ guildId }).toString() : ""
+
+  useEffect(() => {
+    const label = pathname.startsWith("/recordings/") ? "録音詳細" : pageTitles[pathname]
+    document.title = label ? `${label} · Vorelis` : "Vorelis · 録音アーカイブ"
+  }, [pathname])
+
   return (
     <div className="shell">
       <a className="skip-link" href="#main-content">本文へスキップ</a>

@@ -363,6 +363,8 @@ td { font-variant-numeric: tabular-nums; }
 .pagination span { color: var(--muted); font-size: .86rem; font-variant-numeric: tabular-nums; }
 
 .message { padding: 1.4rem; color: var(--muted); }
+.search-limit { padding: 0 1.4rem 1rem; color: var(--muted); font-size: .85rem; }
+.empty-action { padding: 0 1.4rem 1.4rem; }
 .error { color: var(--danger); }
 .success { color: var(--success); }
 .workspace > section > h1 { margin-bottom: 1.4rem; }

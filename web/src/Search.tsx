@@ -146,6 +146,11 @@ export function SearchPage() {
     body = (
       <section className="panel" aria-label="検索結果">
         <p className="message" role="status">{formatNumber(response.results.length)} 件</p>
+        {response.results.length >= searchLimit && (
+          <p className="search-limit" role="status">
+            最大 {searchLimit} 件まで表示しています。検索語を絞り込むと結果を限定できます。
+          </p>
+        )}
         <SearchResults guildId={guildId} query={query} response={response} />
       </section>
     )
