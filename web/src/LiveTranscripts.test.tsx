@@ -100,7 +100,7 @@ describe("Transcripts", () => {
     const row = screen.getByRole("row", { name: /voice-a/ })
     expect(row.textContent).toContain("1:05")
     expect(within(row).getByRole("link", { name: "録音詳細" }).getAttribute("href"))
-      .toBe("/recordings/r2?guildId=g1")
+      .toBe("/recordings/r2?guildId=g1&from=transcripts")
   })
 
   it("pages through recordings with transcripts", async () => {

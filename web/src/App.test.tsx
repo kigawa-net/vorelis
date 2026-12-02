@@ -222,6 +222,13 @@ describe("Recording detail", () => {
     expect(screen.getByText("一致するセグメントはありません。").getAttribute("role")).toBe("status")
   })
 
+  it("links back to the source list from the breadcrumb", async () => {
+    open("/recordings/recording-1?guildId=guild-one&from=transcripts&offset=20")
+    const nav = await screen.findByRole("navigation", { name: "パンくず" })
+    expect(within(nav).getByRole("link", { name: "Transcripts" }).getAttribute("href"))
+      .toBe("/transcripts?guildId=guild-one&offset=20")
+  })
+
   it("shows the participant display name and keeps the user ID", async () => {
     vi.mocked(api.recording).mockResolvedValue({
       ...detail,

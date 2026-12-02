@@ -13,9 +13,25 @@ export function loadRecording({ params, request }: LoaderFunctionArgs) {
   return api.recording(params.id!, request.signal)
 }
 
+/** Returns to the list the user came from, falling back to Recordings. */
+function sourceBreadcrumb(search: string) {
+  const params = new URLSearchParams(search)
+  const from = params.get("from")
+  params.delete("from")
+  if (from === "transcripts") {
+    return { to: { pathname: "/transcripts", search: params.toString() }, label: "Transcripts" }
+  }
+  if (from === "live") {
+    params.delete("offset")
+    return { to: { pathname: "/live", search: params.toString() }, label: "Live sessions" }
+  }
+  return { to: { pathname: "/recordings", search: params.toString() }, label: "Recordings" }
+}
+
 export function RecordingDetailPage() {
   const recording = useLoaderData<typeof loadRecording>()
   const { search } = useLocation()
+  const breadcrumb = sourceBreadcrumb(search)
   // Prefer the Discord display name captured at recording time; fall back to the raw ID.
   const displayNames = new Map<string, string>()
   const trackNames = new Map<string, string>()
@@ -27,7 +43,7 @@ export function RecordingDetailPage() {
   return (
     <>
       <nav className="breadcrumbs" aria-label="パンくず">
-        <Link to={{ pathname: "/recordings", search }}>Recordings</Link>
+        <Link to={breadcrumb.to}>{breadcrumb.label}</Link>
         <span aria-hidden="true">/</span>
         <span aria-current="page">{recording.channel.name}</span>
       </nav>

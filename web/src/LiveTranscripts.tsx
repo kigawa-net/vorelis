@@ -47,6 +47,12 @@ function transcriptSearch(guildId: string, offset: number) {
   return params
 }
 
+function transcriptRecordingSearch(guildId: string, offset: number) {
+  const params = transcriptSearch(guildId, offset)
+  params.set("from", "transcripts")
+  return params
+}
+
 function GuildPicker({ guilds, guildId }: { guilds: { id: string; name: string; discordId: string }[]; guildId: string }) {
   const [, setSearchParams] = useSearchParams()
   return (
@@ -95,7 +101,7 @@ export function LivePage() {
                     <th scope="row">
                       <Link to={{
                         pathname: `/recordings/${encodeURIComponent(recording.id)}`,
-                        search: new URLSearchParams({ guildId }).toString(),
+                        search: new URLSearchParams({ guildId, from: "live" }).toString(),
                       }}>
                         {channelNames.get(recording.channelId) || "不明なチャンネル"}
                       </Link>
@@ -142,7 +148,7 @@ export function TranscriptsPage() {
                     <th scope="row">
                       <Link to={{
                         pathname: `/recordings/${encodeURIComponent(recording.id)}`,
-                        search: transcriptSearch(guildId, offset).toString(),
+                        search: transcriptRecordingSearch(guildId, offset).toString(),
                       }}>録音詳細</Link>
                     </th>
                     <td data-label="チャンネル">{channelNames.get(recording.channelId) || "不明なチャンネル"}</td>
