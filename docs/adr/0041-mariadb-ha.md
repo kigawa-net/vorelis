@@ -56,14 +56,34 @@ Pod が載っているノードが落ちると DB に到達できず、API・wor
 
 ## 決定
 
-**A（Galera）は `rook-ceph-rbd` 上では採用しない。** C（現状維持 + バックアップ/復旧手順）を継続する。
-`vorelis-db-ha` は `replicas: 0` / `galera.enabled: false` にして停止させ、未使用のまま残している。
+**A（Galera）は `rook-ceph-rbd` 上では採用せず、B（非同期レプリケーション）を採用した。**
+2026-12-02 に `vorelis-db-repl`（1 primary + 2 replica、`semiSyncEnabled: false`、
+`primary.autoFailover: true`）を構築し、本番を切り替えた。
 
-次に HA を試すなら、quorum を持たない B（非同期レプリケーション）を候補にする。
-ただし operator 上 alpha で自動昇格がないため、切り替えは手動になる。
+- CR は `kigawa-net-k8s` の `vorelis/vorelis-db-repl.yaml`
+- 旧 `vorelis-db` はロールバック用に read-only で残している
+- 切り替え: 旧 DB を read-only → ダンプ → 新 primary へリストア → 全テーブルの
+  `CHECKSUM TABLE` 一致を確認 → `VORELIS_DB_HOST` を `vorelis-db-repl-primary` に変更 → アプリ再起動
+- 実測: ダンプ 64KB、リストア約 2.5 分、レプリカの lag 0、primary と secondary の件数一致
+
+### 必須: startupProbe を延ばす
+
+RBD では初回の InnoDB 初期化に 10 分以上かかる。operator 既定の `failureThreshold: 3`
+（約 30 秒）だと初期化中にコンテナが kill され、datadir が壊れて
+`InnoDB: The data file './ibdata1' has the wrong space ID` で CrashLoop する。
+CR で `startupProbe.failureThreshold: 360` を必ず指定する（2026-12-02 に実際に踏んだ）。
+
+### 残課題
+
+- `autoFailover` は operator が podIndex を切り替えるが、アプリ側は再接続が必要
+  （コネクションプールのリトライで数秒〜数十秒の停止）。
+- 旧 `vorelis-db` は動作確認後に削除する。
+- RBD の書き込みが遅く、`syncBinlog: 1` のままだと DDL（マイグレーション）に時間がかかる。
+  マイグレーション時は一時的に `sync_binlog=0` / `innodb_flush_log_at_trx_commit=2` に緩めるか、
+  DB だけ `local-path` へ移すことを検討する。
 
 Galera をどうしても使う場合は、次のいずれかが前提になる。
 
-- Ceph 側の IO を改善する（別プール、NVMe、`replicated`→`erasure` ではなく性能調整）
+- Ceph 側の IO を改善する（別プール、NVMe など）
 - 初期同期だけでもローカルディスク（`local-path`）を使い、レプリケーションは Galera に任せる
 - 3 ノードを同時に初期化できるよう `galera.recovery.clusterBootstrapTimeout` を延ばす
