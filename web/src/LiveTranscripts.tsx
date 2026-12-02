@@ -125,6 +125,13 @@ export function LivePage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [revalidator.revalidate])
 
+  const stalledCount = recordings.filter((recording) => {
+    const detail = detailById.get(recording.id)
+    return detail?.tracks.some(
+      (track) => trackProgress.get(`${recording.id}:${track.id}`)?.advanced === false,
+    )
+  }).length
+
   return (
     <>
       <PageHeading title="Live sessions" description="現在録音中・接続中のセッションです。10 秒ごとに自動更新します。">
@@ -133,6 +140,12 @@ export function LivePage() {
         <button type="button" onClick={() => { setNow(Date.now()); void revalidator.revalidate() }}
           disabled={revalidator.state === "loading"}>更新</button>
       </PageHeading>
+      {stalledCount > 0 && (
+        <div className="live-banner warning" role="alert">
+          <span className="live-dot" aria-hidden="true" />
+          <strong>{formatNumber(stalledCount)} セッション</strong>で音声の受信が止まっています
+        </div>
+      )}
       <section className="panel" aria-label="録音中のセッション" aria-busy={revalidator.state === "loading"}>
         {guildId && recordings.length ? (
           <div className="table-scroll" role="region" aria-label="録音中のセッション" tabIndex={0}>
@@ -241,6 +254,9 @@ export function LivePage() {
           <p className="message" role="status">{guildId ? "録音中のセッションはありません" : "閲覧できる Guild がありません。"}</p>
         )}
       </section>
+      <p className="live-note">
+        「受信中／停止」は 10 秒ごとの最終シーケンス番号の比較による目安です。
+      </p>
     </>
   )
 }

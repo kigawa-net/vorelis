@@ -96,6 +96,7 @@ describe("Live sessions", () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(10_000) })
     const row = screen.getByRole("row", { name: /voice-a/ })
     expect(row.className).toBe("live-row-warning")
+    expect(screen.getByRole("alert").textContent).toContain("1 セッション")
     await act(async () => {
       screen.getByRole("button", { name: "内訳" }).click()
       await vi.advanceTimersByTimeAsync(0)
