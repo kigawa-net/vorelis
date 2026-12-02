@@ -5,11 +5,13 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import net.kigawa.vorelis.ffmpeg.FfmpegMixer
+import net.kigawa.vorelis.ffmpeg.RecordingTooLongException
 import net.kigawa.vorelis.persistence.Job
 import net.kigawa.vorelis.persistence.JobTypes
 import net.kigawa.vorelis.persistence.MariaDbPersistence
 import net.kigawa.vorelis.persistence.RecordingSession
 import net.kigawa.vorelis.persistence.RecordingStatus.COMPLETED
+import net.kigawa.vorelis.persistence.RecordingStatus.FAILED
 import net.kigawa.vorelis.persistence.RecordingStatus.PROCESSING
 import net.kigawa.vorelis.storage.api.ExportKey
 import net.kigawa.vorelis.storage.api.ObjectKey
@@ -28,6 +30,8 @@ class MixAudioHandler internal constructor(
     /** 戻り値はミックスが無音だったか。true なら文字起こしを投入しない。 */
     private val mixAndStore: suspend (RecordingSession) -> Boolean,
     private val onCompleted: (UUID) -> Unit,
+    /** 恒久失敗（録音が長すぎる等）でセッションを FAILED にする。 */
+    private val failSession: (UUID) -> Unit = {},
 ) : JobHandler {
     internal constructor(
         findSession: (UUID) -> RecordingSession?,
@@ -55,6 +59,7 @@ class MixAudioHandler internal constructor(
                 )
             }
         },
+        { id -> persistence.sessions.transition(id, PROCESSING, FAILED) },
     )
 
     override val type = JobTypes.MIX_AUDIO
@@ -69,7 +74,13 @@ class MixAudioHandler internal constructor(
         }
         check(session.status == PROCESSING) { "Recording session is not ready to mix" }
 
-        val silent = mixAndStore(session)
+        val silent = try {
+            mixAndStore(session)
+        } catch (failure: RecordingTooLongException) {
+            // PROCESSING のまま残すと UI では「処理中」に見え続けるため、恒久失敗は FAILED にする。
+            failSession(id)
+            throw failure
+        }
         ensureActive()
         check(transitionToCompleted(id, silent) || findSession(id)?.status == COMPLETED) {
             "Recording session could not be completed"
