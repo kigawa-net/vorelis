@@ -73,12 +73,7 @@ object FfmpegMixer {
             val requiredBytes = if (maxFrames > 0) Math.multiplyExact(maxFrames, FRAME_BYTES.toLong()) else 0L
             // 長い録音はヒープに載せずディスクへ。OOM でワーカーごと落ちると他のジョブも巻き添えになる。
             val spillFile = if (requiredBytes > spillThresholdBytes) {
-                if (maxFrames > MAX_WAVE_FRAMES) {
-                    throw RecordingTooLongException(
-                        "Recording is too long to mix (${maxEndMillis / 60_000} min exceeds the ${MAX_WAVE_FRAMES / SAMPLE_RATE / 60} min WAV limit)",
-                    )
-                }
-                // PCM と中間 WAV で 2 倍のディスクを使う。
+                // PCM と ffmpeg に渡す生 PCM で 2 倍のディスクを使う。
                 val usable = Files.getFileStore(temp).usableSpace
                 if (requiredBytes * 2 > usable) {
                     throw RecordingTooLongException(
@@ -106,7 +101,7 @@ object FfmpegMixer {
                 runFfmpeg(
                     listOf("-i", ogg.toString(), "-f", "f32le", "-acodec", "pcm_f32le",
                         "-ac", CHANNELS.toString(), "-ar", SAMPLE_RATE.toString(), "pipe:1"),
-                    "decode", 120, stderr, ProcessBuilder.Redirect.to(raw.toFile()),
+                    "decode", 600, stderr, ProcessBuilder.Redirect.to(raw.toFile()),
                 )
                 val startFrame = Math.multiplyExact(startMillis, SAMPLE_RATE / 1000L)
                 addDecodedPcm(raw, startFrame, mixer)
@@ -115,12 +110,15 @@ object FfmpegMixer {
             // Encode one 20 ms silent packet's worth of PCM for a playable empty session.
             if (packets == 0L) mixer.add(0, FloatBuffer.allocate(SAMPLE_RATE / 50 * CHANNELS))
             val mixed = mixer.finish()
-            val wave = temp.resolve("mix.wav")
             val encoded = temp.resolve("mix.ogg")
-            mixed.writeWave(wave)
+            // WAV は 4 GiB までしか作れない。生の f32le を ffmpeg に渡して上限をなくす。
+            // 直前のデコードで使った raw を作り直すので、追加のディスクは使わない。
+            mixed.writeRaw(raw)
             runFfmpeg(
-                listOf("-i", wave.toString(), "-c:a", "libopus", "-b:a", "96k", "-f", "ogg", encoded.toString()),
-                "encode", 300, stderr, ProcessBuilder.Redirect.DISCARD,
+                listOf("-f", "f32le", "-acodec", "pcm_f32le",
+                    "-ac", CHANNELS.toString(), "-ar", SAMPLE_RATE.toString(),
+                    "-i", raw.toString(), "-c:a", "libopus", "-b:a", "96k", "-f", "ogg", encoded.toString()),
+                "encode", 1800, stderr, ProcessBuilder.Redirect.DISCARD,
             )
             try {
                 Files.move(encoded, destination, ATOMIC_MOVE, REPLACE_EXISTING)

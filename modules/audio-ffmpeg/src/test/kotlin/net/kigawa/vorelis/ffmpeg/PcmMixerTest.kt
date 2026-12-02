@@ -1,5 +1,7 @@
 package net.kigawa.vorelis.ffmpeg
 
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.nio.FloatBuffer
 import java.nio.file.Files
 import java.nio.file.Path
@@ -81,5 +83,23 @@ class PcmMixerTest {
         }
 
         assertArrayEquals(render(null), render(directory.resolve("mix.pcm")))
+    }
+
+    @Test
+    fun `raw output is identical on the heap and on disk`(@TempDir directory: Path) {
+        fun render(spill: Path?): ByteArray {
+            val mixer = PcmMixer(maxFrames = 3, spillFile = spill)
+            mixer.add(0, FloatBuffer.wrap(floatArrayOf(0.1f, 0.2f)))
+            mixer.add(1, FloatBuffer.wrap(floatArrayOf(0.3f, -0.4f, 0.5f, -0.6f)))
+            val output = directory.resolve(if (spill == null) "heap.f32" else "spilled.f32")
+            mixer.finish().writeRaw(output)
+            return Files.readAllBytes(output)
+        }
+
+        val heap = render(null)
+        assertEquals(3 * FRAME_BYTES, heap.size)
+        val floats = ByteBuffer.wrap(heap).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer()
+        assertArrayEquals(floatArrayOf(0.1f, 0.2f, 0.3f, -0.4f, 0.5f, -0.6f), FloatArray(6) { floats.get(it) }, 0f)
+        assertArrayEquals(heap, render(directory.resolve("mix.pcm")))
     }
 }

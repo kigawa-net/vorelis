@@ -5,6 +5,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
 import java.nio.channels.FileChannel
+import java.nio.channels.WritableByteChannel
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption.CREATE
@@ -16,7 +17,9 @@ internal const val SAMPLE_RATE = 48_000
 internal const val CHANNELS = 2
 internal const val FRAME_BYTES = CHANNELS * Float.SIZE_BYTES
 private const val WAVE_HEADER_BYTES = 56
-internal const val MAX_WAVE_FRAMES = (0xffffffffL - (WAVE_HEADER_BYTES - 8)) / FRAME_BYTES
+
+/** ヒープ上のバッファは Float 配列なので、インデックスが Int に収まる範囲に限る。 */
+internal const val MAX_HEAP_FRAMES = Int.MAX_VALUE.toLong() / CHANNELS
 
 /**
  * MappedByteBuffer は 1 つあたり 2 GiB までしかマップできないため、512 MiB ずつに分割する。
@@ -31,13 +34,16 @@ internal interface PcmBuffer {
     fun add(startFrame: Long, pcm: FloatBuffer)
     fun clamp(): PcmStats
     fun writeLittleEndian(out: DataOutputStream)
+
+    /** ミックス結果を f32le の生 PCM として書き出す。WAV の 4 GiB 上限がない。 */
+    fun writeRaw(out: WritableByteChannel)
     fun get(index: Long): Float
 }
 
 /** ヒープ上のバッファ。セッション長が分かっていれば最初から確保して倍々コピーのピークを避ける。 */
 internal class HeapPcmBuffer(maxFrames: Long = 0) : PcmBuffer {
     private var samples = FloatArray(
-        if (maxFrames > 0) (maxFrames.coerceAtMost(MAX_WAVE_FRAMES) * CHANNELS).toInt() else 0,
+        if (maxFrames > 0) (maxFrames.coerceAtMost(MAX_HEAP_FRAMES) * CHANNELS).toInt() else 0,
     )
     override var frames: Long = 0
         private set
@@ -46,11 +52,11 @@ internal class HeapPcmBuffer(maxFrames: Long = 0) : PcmBuffer {
         require(startFrame >= 0 && pcm.remaining() % CHANNELS == 0)
         if (!pcm.hasRemaining()) return
         val endFrame = Math.addExact(startFrame, (pcm.remaining() / CHANNELS).toLong())
-        require(endFrame <= MAX_WAVE_FRAMES) { "Mix is too long for a RIFF WAV file" }
+        require(endFrame <= MAX_HEAP_FRAMES) { "Mix is too long for an in-memory buffer" }
         val start = (startFrame * CHANNELS).toInt()
         val end = (endFrame * CHANNELS).toInt()
         if (end > samples.size) {
-            val capacity = (samples.size * 2L).coerceIn(end.toLong(), MAX_WAVE_FRAMES * CHANNELS)
+            val capacity = (samples.size * 2L).coerceIn(end.toLong(), MAX_HEAP_FRAMES * CHANNELS)
             samples = samples.copyOf(capacity.toInt())
         }
         for (index in start until end) {
@@ -78,6 +84,22 @@ internal class HeapPcmBuffer(maxFrames: Long = 0) : PcmBuffer {
         }
     }
 
+    override fun writeRaw(out: WritableByteChannel) {
+        val chunkFrames = 64 * 1024L
+        val chunk = ByteBuffer.allocate((chunkFrames * CHANNELS * Float.SIZE_BYTES).toInt())
+            .order(ByteOrder.LITTLE_ENDIAN)
+        val floats = chunk.asFloatBuffer()
+        var frame = 0L
+        while (frame < frames) {
+            val count = minOf(chunkFrames, frames - frame).toInt()
+            floats.clear()
+            floats.put(samples, (frame * CHANNELS).toInt(), count * CHANNELS)
+            chunk.position(0).limit(floats.position() * Float.SIZE_BYTES)
+            while (chunk.hasRemaining()) out.write(chunk)
+            frame += count
+        }
+    }
+
     override fun get(index: Long): Float = samples[index.toInt()]
 }
 
@@ -92,6 +114,7 @@ internal class FilePcmBuffer(
 ) : PcmBuffer {
     private val channel = FileChannel.open(file, CREATE, WRITE, READ, TRUNCATE_EXISTING)
     private val segments = ArrayList<FloatBuffer>()
+    private val segmentBytes = ArrayList<ByteBuffer>()
 
     override var frames: Long = 0
         private set
@@ -107,9 +130,10 @@ internal class FilePcmBuffer(
                 FileChannel.MapMode.READ_WRITE,
                 startFrame * FRAME_BYTES,
                 segmentLength * FRAME_BYTES,
-            )
+            ).order(ByteOrder.LITTLE_ENDIAN)
             // asFloatBuffer() はこのバッファのバイト順を引き継ぐ。
-            segments += mapped.order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer()
+            segments += mapped.asFloatBuffer()
+            segmentBytes += mapped
         }
         return segments[index]
     }
@@ -164,6 +188,20 @@ internal class FilePcmBuffer(
         }
     }
 
+    override fun writeRaw(out: WritableByteChannel) {
+        val totalBytes = frames * FRAME_BYTES
+        var written = 0L
+        var index = 0
+        while (written < totalBytes) {
+            val bytes = segmentBytes[index]
+            val length = minOf(bytes.capacity().toLong(), totalBytes - written).toInt()
+            val view = bytes.duplicate().position(0).limit(length)
+            while (view.hasRemaining()) out.write(view)
+            written += length
+            index++
+        }
+    }
+
     override fun get(index: Long): Float {
         val frame = index / CHANNELS
         val channel = index % CHANNELS
@@ -175,7 +213,7 @@ internal class FilePcmBuffer(
 internal class PcmMixer(maxFrames: Long = 0, spillFile: Path? = null) {
     private val buffer: PcmBuffer = if (spillFile != null) {
         require(maxFrames > 0) { "spillFile requires a known session length" }
-        FilePcmBuffer(spillFile, maxFrames.coerceAtMost(MAX_WAVE_FRAMES))
+        FilePcmBuffer(spillFile, maxFrames)
     } else {
         HeapPcmBuffer(maxFrames)
     }
@@ -202,6 +240,11 @@ internal class MixedPcm(
             samples[index] = buffer.get(index.toLong())
         }
         return samples
+    }
+
+    /** 生の f32le PCM を書き出す。RIFF WAV と違い 4 GiB を超えても扱える。 */
+    fun writeRaw(path: Path) {
+        FileChannel.open(path, CREATE, WRITE, TRUNCATE_EXISTING).use { buffer.writeRaw(it) }
     }
 
     fun writeWave(path: Path) {
