@@ -12,7 +12,7 @@ class SummaryGeneratorTest {
     fun `asks for grounded Japanese minutes and sends full text and timestamps within bounds`() = runBlocking {
         val expected = SummaryResult("## 決定事項\n- 来週に延期", "llm")
         val generator = SummaryGenerator(ChatClient { system, user ->
-            listOf("Markdown", "決定事項", "担当者", "期限", "未決事項", "次アクション", "箇条書き", "「推測」", "原文")
+            listOf("Markdown", "概要", "話題と要点", "決定事項", "未決事項", "次アクション", "箇条書き", "「推測」", "原文")
                 .forEach { assertTrue(it in system, "Missing instruction for $it") }
             assertTrue("来週に延期" in user)
             assertTrue("[125–2080 ms] 来週に延期" in user)
