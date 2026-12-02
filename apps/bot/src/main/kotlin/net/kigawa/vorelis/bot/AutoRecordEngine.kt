@@ -24,7 +24,8 @@ internal data class Decision(val action: AutoAction, val nextCheckNanos: Long? =
  *  - the bot itself and Excluded Users are never counted; when Allowed Roles is not empty, only members holding at
  *    one of those roles are counted (members are tracked with their role IDs, see [updateRoles]);
  *  - idle: an eligible channel with count >= Minimum Members for Start Delay without interruption => Join;
- *  - recording an eligible channel: count 0 for Stop Delay without interruption, or Maximum Duration elapsed => Stop;
+ *  - recording: count 0 for Stop Delay without interruption => Stop, whatever the channel's eligibility, so a
+ *    manual recording also ends when its voice channel empties; Maximum Duration applies only to eligible channels;
  *  - after a recording ended (by this engine, by hand, or because starting failed) the channel is not auto-started
  *    again until it has dropped below Minimum Members once, so a manual or limit stop is not undone at once.
  */
@@ -135,12 +136,13 @@ internal class AutoRecordEngine(private val botUserId: ULong, policies: GuildPol
 
     private fun evaluateRecording(now: Long, channel: ULong?): Decision {
         val since = recordingSinceNanos ?: now.also { recordingSinceNanos = it }
-        if (channel == null || stopIssued || !isEligible(channel)) {
+        if (channel == null || stopIssued) {
             emptySinceNanos = null
             return Decision(AutoAction.None)
         }
         val policy = policies.forChannel(channel)
-        val maxAt = policy.maximumDurationSeconds?.let { since + seconds(it) }
+        // 手動録音でも VC が無人になったら止める。最大時間は自動録音の対象チャンネルだけに適用する。
+        val maxAt = if (isEligible(channel)) policy.maximumDurationSeconds?.let { since + seconds(it) } else null
         if (maxAt != null && now - maxAt >= 0) return stop()
         if (countOf(channel) > 0) {
             emptySinceNanos = null

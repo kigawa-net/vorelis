@@ -171,10 +171,41 @@ class AutoRecordEngineTest {
     }
 
     @Test
-    fun `a recording in an excluded channel is left alone`() {
-        val e = engine(policy(start = 0, stop = 0, excludedChannels = setOf(ch)))
+    fun `a manual recording stops after the stop delay once the channel is empty`() {
+        val e = engine(policy(enabled = false, start = 0, stop = 30))
+        e.join(5u, 0)
+        assertEquals(AutoAction.None, e.at(1, RecorderState.RECORDING, ch).action)
+        val left = e.leave(5u, 100, state = RecorderState.RECORDING, rec = ch)
+        assertEquals(AutoAction.None, left.action)
+        assertEquals(130 * sec, left.nextCheckNanos)
+        assertEquals(AutoAction.None, e.at(129, RecorderState.RECORDING, ch).action)
+        assertEquals(AutoAction.Stop, e.at(130, RecorderState.RECORDING, ch).action)
+    }
+
+    @Test
+    fun `a recording outside the auto policy keeps running while people remain`() {
+        val e = engine(policy(start = 0, stop = 10, targets = setOf(99u)))
+        e.join(5u, 0)
         e.at(1, RecorderState.RECORDING, ch)
-        assertEquals(AutoAction.None, e.at(100, RecorderState.RECORDING, ch).action)
+        assertEquals(AutoAction.None, e.at(10_000, RecorderState.RECORDING, ch).action)
+    }
+
+    @Test
+    fun `an excluded channel is still stopped when empty`() {
+        val e = engine(policy(start = 0, stop = 5, excludedChannels = setOf(ch)))
+        e.join(5u, 0)
+        e.at(1, RecorderState.RECORDING, ch)
+        e.leave(5u, 10, state = RecorderState.RECORDING, rec = ch)
+        assertEquals(AutoAction.None, e.at(14, RecorderState.RECORDING, ch).action)
+        assertEquals(AutoAction.Stop, e.at(15, RecorderState.RECORDING, ch).action)
+    }
+
+    @Test
+    fun `maximum duration does not stop a manual recording outside the auto policy`() {
+        val e = engine(policy(enabled = false, start = 0, max = 60))
+        e.join(5u, 0)
+        e.at(1, RecorderState.RECORDING, ch)
+        assertEquals(AutoAction.None, e.at(10_000, RecorderState.RECORDING, ch).action)
     }
 
     @Test

@@ -117,6 +117,10 @@ VC に人が来たら自動で録音を開始し、無人になったら停止�
 
 退出と参加を繰り返すとタイマーはリセットされる。VC は同時に 1 つだけ録音する。
 
+ポリシーの対象外（無効・対象外・除外チャンネル）で手動録音している場合も、その VC の人数が 0 の状態が
+`stopDelaySeconds` 続けば自動で停止する。`maximumDurationSeconds` は自動録音の対象チャンネルだけに適用する
+（[ADR 0042](docs/adr/0042-empty-channel-auto-stop.md)）。
+
 
 Allowed Roles の設定例（ロール `111…` または `222…` を持つ人だけで開始・停止を判定する。API の `PUT /guilds/{id}/policies` で設定できる。Web 画面では未対応）:
 
