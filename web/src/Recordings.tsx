@@ -72,10 +72,10 @@ export function Recordings() {
                         {channelNames.get(recording.channelId) || "不明なチャンネル"}
                       </Link>
                     </th>
-                    <td>{formatTime(recording.startedAt)}</td>
-                    <td>{formatDuration(recording.startedAt, recording.endedAt)}</td>
-                    <td><StatusBadge status={recording.status} /></td>
-                    <td>{formatNumber(recording.participantCount)}</td>
+                    <td data-label="開始時刻">{formatTime(recording.startedAt)}</td>
+                    <td data-label="長さ">{formatDuration(recording.startedAt, recording.endedAt)}</td>
+                    <td data-label="状態"><StatusBadge status={recording.status} /></td>
+                    <td data-label="参加者数">{formatNumber(recording.participantCount)}</td>
                   </tr>
                 ))}
               </tbody>

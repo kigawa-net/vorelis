@@ -141,10 +141,10 @@ export function AuditLogs() {
               <tbody>
                 {page.map((entry) => (
                   <tr key={entry.id}>
-                    <td>{formatTime(entry.createdAt)}</td>
+                    <td data-label="時刻">{formatTime(entry.createdAt)}</td>
                     <th scope="row">{entry.action}</th>
-                    <td>{entry.actorUserId ?? "システム"}</td>
-                    <td><Details details={entry.details} /></td>
+                    <td data-label="実行者">{entry.actorUserId ?? "システム"}</td>
+                    <td data-label="詳細"><Details details={entry.details} /></td>
                   </tr>
                 ))}
               </tbody>

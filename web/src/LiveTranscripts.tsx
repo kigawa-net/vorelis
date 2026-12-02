@@ -76,10 +76,10 @@ export function LivePage() {
                         {channelNames.get(recording.channelId) || "不明なチャンネル"}
                       </Link>
                     </th>
-                    <td><StatusBadge status={recording.status} /></td>
-                    <td>{formatTime(recording.startedAt)}</td>
-                    <td>{formatElapsed(recording.startedAt, now)}</td>
-                    <td>{formatNumber(recording.participantCount)}</td>
+                    <td data-label="状態"><StatusBadge status={recording.status} /></td>
+                    <td data-label="開始時刻">{formatTime(recording.startedAt)}</td>
+                    <td data-label="経過時間">{formatElapsed(recording.startedAt, now)}</td>
+                    <td data-label="参加者数">{formatNumber(recording.participantCount)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -117,9 +117,9 @@ export function TranscriptsPage() {
                     <th scope="row">
                       <Link to={`/recordings/${encodeURIComponent(recording.id)}`}>録音詳細</Link>
                     </th>
-                    <td>{channelNames.get(recording.channelId) || "不明なチャンネル"}</td>
-                    <td>{formatTime(recording.startedAt)}</td>
-                    <td>{formatDuration(recording.startedAt, recording.endedAt)}</td>
+                    <td data-label="チャンネル">{channelNames.get(recording.channelId) || "不明なチャンネル"}</td>
+                    <td data-label="開始時刻">{formatTime(recording.startedAt)}</td>
+                    <td data-label="長さ">{formatDuration(recording.startedAt, recording.endedAt)}</td>
                   </tr>
                 ))}
               </tbody>

@@ -106,10 +106,10 @@ function SearchResults({ guildId, query, response }: { guildId: string; query: s
         <tbody>
           {response.results.map((result) => (
             <tr key={result.segmentId}>
-              <td>{formatClock(result.startMillis)}</td>
-              <td className="search-excerpt"><Highlight text={result.text} query={query} /></td>
-              <td>{result.userId ?? "—"}</td>
-              <td>
+              <td data-label="時刻">{formatClock(result.startMillis)}</td>
+              <td className="search-excerpt" data-label="発言"><Highlight text={result.text} query={query} /></td>
+              <td data-label="話者">{result.userId ?? "—"}</td>
+              <td data-label="録音">
                 <Link to={{
                   pathname: `/recordings/${encodeURIComponent(result.recordingId)}`,
                   search: new URLSearchParams({ guildId }).toString(),

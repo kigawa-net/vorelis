@@ -218,8 +218,8 @@ export function ChannelsPage() {
                   return (
                     <tr key={channel.id}>
                       <th scope="row">{channel.name}</th>
-                      <td>{override ? `上書きあり（${Object.keys(override.overrides).join(", ") || "—"}）` : "既定に従う"}</td>
-                      <td>
+                      <td data-label="状態">{override ? `上書きあり（${Object.keys(override.overrides).join(", ") || "—"}）` : "既定に従う"}</td>
+                      <td data-label="操作">
                         <button type="button" aria-label={`${channel.name} の上書きを編集`}
                           onClick={() => { setNotice(""); setEditing(editing === channel.id ? null : channel.id) }}>上書きを編集</button>
                       </td>

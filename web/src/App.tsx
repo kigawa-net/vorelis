@@ -1,3 +1,4 @@
+import type { ReactNode } from "react"
 import {
   Link, Navigate, NavLink, Outlet, redirect, useLocation, useNavigation,
   useRouteError, useSearchParams,
@@ -13,26 +14,72 @@ import { loadSearch, SearchPage } from "./Search"
 import { loadSettings, SettingsPage } from "./Settings"
 import { loginPath, visit } from "./navigation"
 
+type IconName = "recordings" | "live" | "transcripts" | "search" | "channels" | "audit" | "settings"
+
+const navItems: { to: string; label: string; icon: IconName }[] = [
+  { to: "/recordings", label: "Recordings", icon: "recordings" },
+  { to: "/live", label: "Live sessions", icon: "live" },
+  { to: "/transcripts", label: "Transcripts", icon: "transcripts" },
+  { to: "/search", label: "Search", icon: "search" },
+  { to: "/channels", label: "Channels", icon: "channels" },
+  { to: "/audit-logs", label: "Audit Logs", icon: "audit" },
+  { to: "/settings", label: "Settings", icon: "settings" },
+]
+
+const iconPaths: Record<IconName, ReactNode> = {
+  recordings: <><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M8 9h8M8 13h8M8 17h5" /></>,
+  live: <path d="M3 12h2l2-6 3 12 3-9 2 6 2-3h4" />,
+  transcripts: <><path d="M7 3h7l4 4v14H7z" /><path d="M14 3v5h4M10 12h6M10 16h6" /></>,
+  search: <><circle cx="11" cy="11" r="6" /><path d="m20 20-4.2-4.2" /></>,
+  channels: <path d="M9 4 7 20M17 4l-2 16M4 9h16M3 15h16" />,
+  audit: <><path d="M12 3l7 3v5c0 4.5-2.8 8-7 10-4.2-2-7-5.5-7-10V6z" /><path d="m9 12 2 2 4-4" /></>,
+  settings: <><circle cx="12" cy="12" r="3" /><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9 17 7M7 17l-2.1 2.1" /></>,
+}
+
+function NavIcon({ name }: { name: IconName }) {
+  return (
+    <svg className="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
+      {iconPaths[name]}
+    </svg>
+  )
+}
+
 function Shell() {
   const navigation = useNavigation()
   return (
     <div className="shell">
+      <a className="skip-link" href="#main-content">本文へスキップ</a>
       <aside className="sidebar">
-        <div className="brand">Vorelis</div>
+        <Link className="brand" to="/recordings" aria-label="Vorelis ホーム">
+          <span className="brand-mark" aria-hidden="true">V</span>
+          <span className="brand-copy">
+            <span className="brand-name">Vorelis</span>
+            <span className="brand-tagline">録音アーカイブ</span>
+          </span>
+        </Link>
         <nav aria-label="メインメニュー">
+          <p className="nav-heading">メニュー</p>
           <ul className="nav-list">
-            <li><NavLink to="/recordings">Recordings</NavLink></li>
-            <li><NavLink to="/live">Live sessions</NavLink></li>
-            <li><NavLink to="/transcripts">Transcripts</NavLink></li>
-            <li><NavLink to="/channels">Channels</NavLink></li>
-            <li><NavLink to="/audit-logs">Audit Logs</NavLink></li>
-            <li><NavLink to="/settings">Settings</NavLink></li>
+            {navItems.map((item) => (
+              <li key={item.to}>
+                <NavLink to={item.to}>
+                  <NavIcon name={item.icon} />
+                  <span>{item.label}</span>
+                </NavLink>
+              </li>
+            ))}
           </ul>
         </nav>
       </aside>
-      <main className="workspace">
+      <main id="main-content" className="workspace" tabIndex={-1}>
         <div className="navigation-status" role="status" aria-live="polite">
-          {navigation.state === "loading" ? "読み込み中…" : ""}
+          {navigation.state === "loading" && (
+            <>
+              <span className="spinner" aria-hidden="true" />
+              読み込み中…
+            </>
+          )}
         </div>
         <Outlet />
       </main>
@@ -49,6 +96,7 @@ function Login() {
   return (
     <main className="login">
       <section className="login-card" aria-labelledby="login-title">
+        <span className="login-mark" aria-hidden="true">V</span>
         <h1 id="login-title">Vorelis</h1>
         <p>録音を閲覧するにはログインしてください。</p>
         <button className="primary" type="button" onClick={() => visit(discordLoginUrl(returnTo))}>
