@@ -141,6 +141,17 @@ internal class RecordingControl(
         return StopResult.Stopped(entry.recording.sessionId, stopAndJoin(entry))
     }
 
+    /**
+     * Signals a stop without waiting for the session to wind down. Interactive commands use this so the Discord
+     * reply is not held up by finalization (spool flush, job enqueue); the recording job keeps running in [scope].
+     */
+    fun requestStop(actor: Actor, memberChannelId: ULong? = null): StopResult {
+        if (!actor.canManage && memberChannelId == null) return StopResult.Denied
+        val entry = synchronized(lock) { current } ?: return StopResult.NotRecording
+        entry.stop.complete(Unit)
+        return StopResult.Stopped(entry.recording.sessionId, false)
+    }
+
     /** Process shutdown: stops any running recording without an authorization check. */
     suspend fun shutdown() {
         synchronized(lock) { current }?.let { stopAndJoin(it) }
@@ -152,6 +163,10 @@ internal class RecordingControl(
     /** The running session's channel and database status, or null when nothing is running. */
     fun active(): Pair<ULong, RecordingStatus?>? = synchronized(lock) { current }
         ?.let { it.recording.channelId to statusOf(it.recording.sessionId) }
+
+    /** The running session's voice channel and session ID, or null when nothing is running. */
+    fun activeSession(): Pair<ULong, UUID>? = synchronized(lock) { current }
+        ?.let { it.recording.channelId to it.recording.sessionId }
 
     fun status(actor: Actor): StatusResult {
         if (!actor.canManage) return StatusResult.Denied

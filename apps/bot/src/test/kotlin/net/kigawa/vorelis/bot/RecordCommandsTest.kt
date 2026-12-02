@@ -82,6 +82,6 @@ class RecordCommandsTest {
         assertTrue(handler.handle(RecordSubcommand.START, admin).contains("録音を開始"))
         assertTrue(handler.handle(RecordSubcommand.START, admin).contains("すでに録音中"))
         assertTrue(handler.handle(RecordSubcommand.STATUS, admin).contains("録音中"))
-        assertTrue(handler.handle(RecordSubcommand.STOP, admin).contains("停止しました"))
+        assertTrue(handler.handle(RecordSubcommand.STOP, admin).contains("停止を要求しました"))
     }
 }

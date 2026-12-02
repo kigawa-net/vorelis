@@ -6,6 +6,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import net.kigawa.vorelis.persistence.RecordingStatus
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -127,6 +128,20 @@ internal class RecordingControlTest {
         }
         control.start(admin)
         assertFalse((control.stop(admin) as StopResult.Stopped).finished)
+    }
+
+    @Test
+    fun `requestStop returns immediately while a slow wind-down continues`() = runBlocking<Unit> {
+        val gate = CompletableDeferred<Unit>()
+        val slow = RecordingControl(
+            scope, 55u, consent,
+            { channel -> PreparedRecording(UUID.randomUUID(), channel) { gate.await() } },
+            { RecordingStatus.RECORDING }, 30_000,
+        )
+        slow.start(admin)
+        val stopped = withTimeout(1_000) { slow.requestStop(admin) }
+        assertFalse((stopped as StopResult.Stopped).finished)
+        gate.complete(Unit)
     }
 
     @Test

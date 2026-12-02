@@ -127,10 +127,10 @@ internal class RecordCommandHandler(
             StartResult.LeasedElsewhere -> "このボイスチャンネルは他のインスタンスが録音中です。"
             StartResult.Failed -> "録音を開始できませんでした。"
         }
-        RecordSubcommand.STOP -> when (val result = control.stop(actor, memberChannelId)) {
+        RecordSubcommand.STOP -> when (val result = control.requestStop(actor, memberChannelId)) {
             is StopResult.Stopped -> {
                 notify?.invoke("⏹ 録音を停止しました。処理が終わると録音一覧に表示されます。")
-                if (result.finished) "録音を停止しました。" else "停止を要求しました。確定処理は継続しています。"
+                "停止を要求しました。確定処理はバックグラウンドで継続しています。"
             }
             StopResult.NotRecording -> "録音していません。"
             StopResult.Denied -> DENIED
@@ -169,10 +169,12 @@ internal class RecordCommandListener(
             event.reply("このコマンドは利用できません。").setEphemeral(true).queue()
             return
         }
+        val commandKey = auto?.key ?: checkNotNull(subcommand).key
         val actor = Actor(event.user.idLong.toULong(), event.member?.hasPermission(MANAGE_PERMISSION) == true)
         val channelId = event.getOption(CHANNEL_OPTION)?.asChannel?.idLong?.toULong()
         // オプション未指定なら、コマンドを打った人が今入っている VC を使う。
         val memberChannelId = event.member?.voiceState?.channel?.idLong?.toULong()
+        val startedAt = System.nanoTime()
         event.deferReply(true).queue()
         scope.launch {
             val message = try {
@@ -185,10 +187,11 @@ internal class RecordCommandListener(
                     }
                 }
             } catch (failure: Exception) {
-                log.error("Command {} failed ({})", auto?.key ?: subcommand?.key, failure.javaClass.simpleName)
+                log.error("Command {} failed ({})", commandKey, failure.javaClass.simpleName)
                 "コマンドの実行に失敗しました。"
             }
             event.hook.editOriginal(message).queue()
+            log.info("Command {} replied in {} ms", commandKey, (System.nanoTime() - startedAt) / 1_000_000)
         }
     }
 }
