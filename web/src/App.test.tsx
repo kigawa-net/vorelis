@@ -222,6 +222,17 @@ describe("Recording detail", () => {
     expect(screen.getByText("一致するセグメントはありません。").getAttribute("role")).toBe("status")
   })
 
+  it("shows a live banner for an in-progress recording", async () => {
+    vi.mocked(api.recording).mockResolvedValue({
+      ...detail,
+      status: "RECORDING",
+      endedAt: null,
+    })
+    open("/recordings/recording-1")
+    expect(await screen.findByText("録音中")).toBeTruthy()
+    expect(screen.getByText(/最終更新/)).toBeTruthy()
+  })
+
   it("links back to the source list from the breadcrumb", async () => {
     open("/recordings/recording-1?guildId=guild-one&from=transcripts&offset=20")
     const nav = await screen.findByRole("navigation", { name: "パンくず" })

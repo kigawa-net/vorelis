@@ -36,8 +36,15 @@ async function loadList(
   return { guilds, guildId, offset, recordings, channels }
 }
 
-export const loadLive = ({ request }: LoaderFunctionArgs) =>
-  loadList(request, { status: liveStatuses }, liveLimit, 0)
+export const loadLive = async ({ request }: LoaderFunctionArgs) => {
+  const list = await loadList(request, { status: liveStatuses }, liveLimit, 0)
+  // The list endpoint is summary-only; fetch details for the (few) active sessions so the page can
+  // show live progress (segments, tracks, gaps). A session may finish between the two calls.
+  const details = await Promise.all(
+    list.recordings.map((recording) => api.recording(recording.id, request.signal).catch(() => null)),
+  )
+  return { ...list, details }
+}
 export const loadTranscripts = ({ request }: LoaderFunctionArgs) =>
   loadList(request, { hasTranscript: true }, transcriptPageSize + 1, transcriptPageSize)
 
@@ -66,10 +73,16 @@ function GuildPicker({ guilds, guildId }: { guilds: { id: string; name: string; 
 }
 
 export function LivePage() {
-  const { guilds, guildId, recordings, channels } = useLoaderData<typeof loadLive>()
+  const { guilds, guildId, recordings, channels, details } = useLoaderData<typeof loadLive>()
   const revalidator = useRevalidator()
   const [now, setNow] = useState(() => Date.now())
+  const [updatedAt, setUpdatedAt] = useState(() => Date.now())
   const channelNames = new Map(channels.map(({ id, name }) => [id, name]))
+  const detailById = new Map(details.flatMap((detail) => detail ? [[detail.id, detail] as const] : []))
+
+  useEffect(() => {
+    setUpdatedAt(Date.now())
+  }, [recordings])
 
   useEffect(() => {
     const tick = setInterval(() => setNow(Date.now()), 1000)
@@ -85,6 +98,7 @@ export function LivePage() {
     <>
       <PageHeading title="Live sessions" description="現在録音中・接続中のセッションです。10 秒ごとに自動更新します。">
         {guildId && <GuildPicker guilds={guilds} guildId={guildId} />}
+        <span className="live-updated">最終更新 {new Date(updatedAt).toLocaleTimeString()}</span>
         <button type="button" onClick={() => { setNow(Date.now()); void revalidator.revalidate() }}
           disabled={revalidator.state === "loading"}>更新</button>
       </PageHeading>
@@ -93,25 +107,34 @@ export function LivePage() {
           <div className="table-scroll" role="region" aria-label="録音中のセッション" tabIndex={0}>
             <table>
               <thead>
-                <tr><th>チャンネル</th><th>状態</th><th>開始時刻</th><th>経過時間</th><th>参加者数</th></tr>
+                <tr>
+                  <th>チャンネル</th><th>状態</th><th>開始時刻</th><th>経過時間</th><th>参加者数</th>
+                  <th>セグメント</th><th>トラック</th><th>欠損</th>
+                </tr>
               </thead>
               <tbody>
-                {recordings.map((recording) => (
-                  <tr key={recording.id}>
-                    <th scope="row">
-                      <Link to={{
-                        pathname: `/recordings/${encodeURIComponent(recording.id)}`,
-                        search: new URLSearchParams({ guildId, from: "live" }).toString(),
-                      }}>
-                        {channelNames.get(recording.channelId) || "不明なチャンネル"}
-                      </Link>
-                    </th>
-                    <td data-label="状態"><StatusBadge status={recording.status} /></td>
-                    <td data-label="開始時刻">{formatTime(recording.startedAt)}</td>
-                    <td data-label="経過時間">{formatElapsed(recording.startedAt, now)}</td>
-                    <td data-label="参加者数">{formatNumber(recording.participantCount)}</td>
-                  </tr>
-                ))}
+                {recordings.map((recording) => {
+                  const detail = detailById.get(recording.id)
+                  return (
+                    <tr key={recording.id}>
+                      <th scope="row">
+                        <Link to={{
+                          pathname: `/recordings/${encodeURIComponent(recording.id)}`,
+                          search: new URLSearchParams({ guildId, from: "live" }).toString(),
+                        }}>
+                          {channelNames.get(recording.channelId) || "不明なチャンネル"}
+                        </Link>
+                      </th>
+                      <td data-label="状態"><StatusBadge status={recording.status} /></td>
+                      <td data-label="開始時刻">{formatTime(recording.startedAt)}</td>
+                      <td data-label="経過時間">{formatElapsed(recording.startedAt, now)}</td>
+                      <td data-label="参加者数">{formatNumber(recording.participantCount)}</td>
+                      <td data-label="セグメント">{detail ? formatNumber(detail.segmentCount) : "—"}</td>
+                      <td data-label="トラック">{detail ? formatNumber(detail.tracks.length) : "—"}</td>
+                      <td data-label="欠損">{detail ? `${formatNumber(detail.gapSummary.count)} 件` : "—"}</td>
+                    </tr>
+                  )
+                })}
               </tbody>
             </table>
           </div>

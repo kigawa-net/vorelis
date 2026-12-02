@@ -1,9 +1,9 @@
-import { useState } from "react"
-import { Link, useLoaderData, useLocation } from "react-router"
+import { useEffect, useState } from "react"
+import { Link, useLoaderData, useLocation, useRevalidator } from "react-router"
 import type { LoaderFunctionArgs } from "react-router"
 import { api } from "./api"
 import type { RecordingExport } from "./api"
-import { formatDuration, formatNumber, formatTime } from "./format"
+import { formatDuration, formatElapsed, formatNumber, formatTime } from "./format"
 import { visit } from "./navigation"
 import { RecordingGaps } from "./RecordingGaps"
 import { RecordingDocuments } from "./RecordingDocuments"
@@ -11,6 +11,13 @@ import { StatusBadge } from "./Recordings"
 
 export function loadRecording({ params, request }: LoaderFunctionArgs) {
   return api.recording(params.id!, request.signal)
+}
+
+/** Statuses shown while the bot is still capturing or reconnecting. */
+const activeStatusLabels: Record<string, string> = {
+  RECORDING: "録音中",
+  RECONNECTING: "再接続中",
+  CONNECTING: "接続中",
 }
 
 /** Returns to the list the user came from, falling back to Recordings. */
@@ -32,6 +39,28 @@ export function RecordingDetailPage() {
   const recording = useLoaderData<typeof loadRecording>()
   const { search } = useLocation()
   const breadcrumb = sourceBreadcrumb(search)
+  const revalidator = useRevalidator()
+  const activeLabel = activeStatusLabels[recording.status]
+  const [now, setNow] = useState(() => Date.now())
+  const [updatedAt, setUpdatedAt] = useState(() => Date.now())
+
+  useEffect(() => {
+    setUpdatedAt(Date.now())
+  }, [recording])
+
+  useEffect(() => {
+    if (!activeLabel) return
+    const tick = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(tick)
+  }, [activeLabel])
+
+  useEffect(() => {
+    if (!activeLabel) return
+    const poll = setInterval(() => { void revalidator.revalidate() }, 10_000)
+    return () => clearInterval(poll)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeLabel, revalidator.revalidate])
+
   // Prefer the Discord display name captured at recording time; fall back to the raw ID.
   const displayNames = new Map<string, string>()
   const trackNames = new Map<string, string>()
@@ -47,6 +76,14 @@ export function RecordingDetailPage() {
         <span aria-hidden="true">/</span>
         <span aria-current="page">{recording.channel.name}</span>
       </nav>
+      {activeLabel && (
+        <div className="live-banner" role="status" aria-live="polite">
+          <span className="live-dot" aria-hidden="true" />
+          <strong>{activeLabel}</strong>
+          <span>経過 {formatElapsed(recording.startedAt, now)}</span>
+          <span className="live-updated">最終更新 {new Date(updatedAt).toLocaleTimeString()}</span>
+        </div>
+      )}
       <header className="page-heading">
         <h1>{recording.channel.name}</h1>
         <StatusBadge status={recording.status} />
@@ -103,7 +140,8 @@ export function RecordingDetailPage() {
           </ul>
         ) : <p>エクスポートはありません。</p>}
       </section>
-      <RecordingDocuments key={recording.id} recordingId={recording.id} />
+      {/* Remount when the status changes so documents are fetched again once processing completes. */}
+      <RecordingDocuments key={`${recording.id}-${recording.status}`} recordingId={recording.id} />
     </>
   )
 }

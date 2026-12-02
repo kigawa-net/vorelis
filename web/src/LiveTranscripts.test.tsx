@@ -2,13 +2,13 @@ import { act, cleanup, render, screen, within } from "@testing-library/react"
 import { createMemoryRouter, RouterProvider } from "react-router"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { api } from "./api"
-import type { RecordingSummary } from "./api"
+import type { RecordingDetail, RecordingSummary } from "./api"
 import { routes } from "./App"
 import { formatElapsed } from "./format"
 
 vi.mock("./api", async (importOriginal) => ({
   ...await importOriginal<typeof import("./api")>(),
-  api: { me: vi.fn(), channels: vi.fn(), recordings: vi.fn() },
+  api: { me: vi.fn(), channels: vi.fn(), recordings: vi.fn(), recording: vi.fn() },
 }))
 
 const guilds = [{ id: "g1", discordId: "1", name: "Guild 1" }]
@@ -19,6 +19,19 @@ const live: RecordingSummary = {
 const done: RecordingSummary = {
   id: "r2", channelId: "ch-a", status: "COMPLETED", startedAt: "2026-01-01T00:00:00Z",
   endedAt: "2026-01-01T00:01:05Z", participantCount: 2,
+}
+const liveDetail: RecordingDetail = {
+  id: "r1",
+  channel: channels[0],
+  status: "RECORDING",
+  startedAt: live.startedAt,
+  endedAt: null,
+  participants: [],
+  tracks: [{ id: "t1", userId: "u1", ssrc: 11, lastSeqNo: 120 }],
+  segmentCount: 42,
+  exports: [],
+  gaps: [{ id: "g1", trackId: "t1", startMillis: 1000, endMillis: 1200, reason: "packet.loss" }],
+  gapSummary: { count: 1, totalMillis: 200, longestMillis: 200 },
 }
 let router: ReturnType<typeof createMemoryRouter> | undefined
 
@@ -35,6 +48,7 @@ beforeEach(() => {
   vi.mocked(api.me).mockResolvedValue({ userId: "u", guilds, manageGuildIds: [] })
   vi.mocked(api.channels).mockResolvedValue(channels)
   vi.mocked(api.recordings).mockResolvedValue([live])
+  vi.mocked(api.recording).mockResolvedValue(liveDetail)
 })
 
 afterEach(() => {
@@ -50,10 +64,13 @@ describe("Live sessions", () => {
     expect(api.recordings).toHaveBeenCalledWith("g1", 100, 0, expect.any(AbortSignal), {
       status: ["RECORDING", "RECONNECTING", "CONNECTING"],
     })
+    expect(api.recording).toHaveBeenCalledWith("r1", expect.any(AbortSignal))
     const row = screen.getByRole("row", { name: /voice-a/ })
     expect(within(row).getByText("RECORDING").getAttribute("data-status")).toBe("RECORDING")
     expect(row.textContent).toContain("0:10")
     expect(row.textContent).toContain("3")
+    expect(within(row).getByText("42")).toBeTruthy()
+    expect(within(row).getByText("1 件")).toBeTruthy()
     await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
     expect(screen.getByRole("row", { name: /voice-a/ }).textContent).toContain("0:11")
     expect(api.recordings).toHaveBeenCalledTimes(1)
