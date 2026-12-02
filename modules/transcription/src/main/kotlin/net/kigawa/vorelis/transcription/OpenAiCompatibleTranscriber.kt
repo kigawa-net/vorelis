@@ -75,9 +75,16 @@ class OpenAiCompatibleTranscriber internal constructor(
                 if (response.status.value !in 200..299) throw TranscriptionException(diagnosticUrl, status)
                 val body = json.decodeFromString<VerboseResponse>(response.bodyAsText())
                 // Whisper の幻覚（同じ語の異常な繰り返し）を保存前に落とす。
+                var droppedLoop = false
                 val rawSegments = body.segments.orEmpty().mapNotNull { segment ->
                     require(segment.start.isFinite() && segment.end.isFinite() &&
                         segment.start >= 0 && segment.end >= segment.start)
+                    // compression_ratio は faster-whisper が付ける繰り返し度。2.4 を超えるのは
+                    // 「何?何?何?」のようなループなので、本文の形によらず落とす。
+                    if ((segment.compression_ratio ?: 0.0) > MAX_COMPRESSION_RATIO) {
+                        droppedLoop = true
+                        return@mapNotNull null
+                    }
                     val text = TranscriptSanitizer.sanitize(segment.text)
                     if (text.isBlank()) null else TranscriptionSegment(
                         (segment.start * 1000).roundToLong(),
@@ -86,7 +93,7 @@ class OpenAiCompatibleTranscriber internal constructor(
                     )
                 }
                 val segments = TranscriptSanitizer.sanitizeSegments(rawSegments)
-                val text = if (segments.size != rawSegments.size) {
+                val text = if (droppedLoop || segments.size != rawSegments.size) {
                     // 落としたセグメントの本文も残さないよう、残ったセグメントから組み直す。
                     TranscriptSanitizer.sanitize(segments.joinToString(" ") { it.text })
                 } else {
@@ -115,10 +122,18 @@ class OpenAiCompatibleTranscriber internal constructor(
     )
 
     @Serializable
-    private data class VerboseSegment(val start: Double, val end: Double, val text: String)
+    private data class VerboseSegment(
+        val start: Double,
+        val end: Double,
+        val text: String,
+        val compression_ratio: Double? = null,
+    )
 
     private companion object {
         const val MAX_RETRIES = 3
+
+        /** faster-whisper がループ判定に使う値。これより大きいセグメントは繰り返しの幻覚。 */
+        const val MAX_COMPRESSION_RATIO = 2.4
         val json = Json { ignoreUnknownKeys = true }
     }
 }

@@ -66,6 +66,24 @@ class OpenAiCompatibleTranscriberTest {
     }
 
     @Test
+    fun `drops segments that whisper marks as repetitive loops`() = runBlocking {
+        transcriber { _ ->
+            respond(
+                """{"text":"こんにちは 何?何?何?何?何?何?","language":"ja","duration":12.0,
+                    "segments":[
+                      {"start":0.0,"end":2.0,"text":"こんにちは","compression_ratio":1.6},
+                      {"start":2.0,"end":10.0,"text":"何?何?何?何?何?何?","compression_ratio":31.8}
+                    ]}""",
+            )
+        }.use { stt ->
+            assertEquals(
+                TranscriptionResult("こんにちは", "ja", 12.0, listOf(TranscriptionSegment(0, 2000, "こんにちは"))),
+                stt.transcribe(byteArrayOf(), "mixed.ogg", "ja"),
+            )
+        }
+    }
+
+    @Test
     fun `accepts text only and omits unset credentials and language`() = runBlocking {
         transcriber { request ->
             assertNull(request.headers[HttpHeaders.Authorization])
