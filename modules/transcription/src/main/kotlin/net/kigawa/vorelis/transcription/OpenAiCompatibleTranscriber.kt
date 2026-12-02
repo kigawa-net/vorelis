@@ -75,7 +75,7 @@ class OpenAiCompatibleTranscriber internal constructor(
                 if (response.status.value !in 200..299) throw TranscriptionException(diagnosticUrl, status)
                 val body = json.decodeFromString<VerboseResponse>(response.bodyAsText())
                 // Whisper の幻覚（同じ語の異常な繰り返し）を保存前に落とす。
-                val segments = body.segments.orEmpty().mapNotNull { segment ->
+                val rawSegments = body.segments.orEmpty().mapNotNull { segment ->
                     require(segment.start.isFinite() && segment.end.isFinite() &&
                         segment.start >= 0 && segment.end >= segment.start)
                     val text = TranscriptSanitizer.sanitize(segment.text)
@@ -85,7 +85,14 @@ class OpenAiCompatibleTranscriber internal constructor(
                         text,
                     )
                 }
-                TranscriptionResult(TranscriptSanitizer.sanitize(body.text), body.language, body.duration, segments)
+                val segments = TranscriptSanitizer.sanitizeSegments(rawSegments)
+                val text = if (segments.size != rawSegments.size) {
+                    // 落としたセグメントの本文も残さないよう、残ったセグメントから組み直す。
+                    TranscriptSanitizer.sanitize(segments.joinToString(" ") { it.text })
+                } else {
+                    TranscriptSanitizer.sanitize(body.text)
+                }
+                TranscriptionResult(text, body.language, body.duration, segments)
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
