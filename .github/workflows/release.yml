@@ -1,6 +1,7 @@
 name: Release images
 
-# main への push で Harbor へイメージを push する（k8s のマニフェストは :main を参照）。
+# main への push で Harbor へイメージを push する。k8s のマニフェストは :main ではなく
+# コミット SHA の不変タグを参照する（:main は巻き戻しで古いビルドを指すことがある）。
 # HARBOR_USERNAME / HARBOR_PASSWORD が未設定の間は何もしない（フォークや未設定のリポジトリで失敗させない）。
 on:
   push:
