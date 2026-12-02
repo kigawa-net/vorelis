@@ -81,13 +81,13 @@ function formatOffset(millis: number) {
   return `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`
 }
 
-/** Display names are not stored, so a speaker is labelled by the last four characters of the user ID. */
-function speakerLabel(userId: string) {
-  return `ユーザー ${userId.slice(-4)}`
+/** Uses the recorded Discord display name when available; otherwise labels by the last four characters of the user ID. */
+function speakerLabel(userId: string, userNames?: Record<string, string>) {
+  return userNames?.[userId] ?? `ユーザー ${userId.slice(-4)}`
 }
 
 function TranscriptContent({ transcript }: { transcript: Transcript }) {
-  const { language, model, durationSeconds, segments, text } = transcript
+  const { language, model, durationSeconds, segments, text, userNames } = transcript
   const [query, setQuery] = useState("")
   const keyword = query.trim().toLowerCase()
   const matchingSegments = segments
@@ -117,7 +117,7 @@ function TranscriptContent({ transcript }: { transcript: Transcript }) {
             {matchingSegments.map(({ index, startMillis, endMillis, text, userId }) => (
               <li key={index}>
                 <span className="segment-time">{formatOffset(startMillis)} – {formatOffset(endMillis)}</span>
-                {userId && <span className="segment-speaker">{speakerLabel(userId)}</span>}
+                {userId && <span className="segment-speaker">{speakerLabel(userId, userNames)}</span>}
                 <span className="segment-text">{text}</span>
               </li>
             ))}

@@ -114,8 +114,16 @@ internal data class ParticipantResponse(
 }
 
 @Serializable
-internal data class TrackResponse(val id: String, val userId: String, val ssrc: UInt, val lastSeqNo: Long?) {
-    constructor(track: RecordingTrack) : this(track.id.toString(), track.userId.toString(), track.ssrc, track.lastSeqNo)
+internal data class TrackResponse(
+    val id: String,
+    val userId: String,
+    val ssrc: UInt,
+    val lastSeqNo: Long?,
+    val displayName: String? = null,
+) {
+    constructor(track: RecordingTrack) : this(
+        track.id.toString(), track.userId.toString(), track.ssrc, track.lastSeqNo, track.displayName,
+    )
 }
 
 @Serializable
@@ -144,10 +152,17 @@ internal data class TranscriptResponse(
     val text: String?,
     val durationSeconds: Double?,
     val segments: List<TranscriptSegmentResponse>,
+    /** Speaker ID (string) to Discord display name, for the speakers whose name was recorded. */
+    val userNames: Map<String, String> = emptyMap(),
 ) {
     constructor(transcript: Transcript) : this(
         transcript.language, transcript.model, transcript.text, transcript.durationSeconds,
         transcript.segments.map(::TranscriptSegmentResponse),
+    )
+
+    constructor(transcript: Transcript, userNames: Map<String, String>) : this(
+        transcript.language, transcript.model, transcript.text, transcript.durationSeconds,
+        transcript.segments.map(::TranscriptSegmentResponse), userNames,
     )
 }
 

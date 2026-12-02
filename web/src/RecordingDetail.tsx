@@ -52,10 +52,10 @@ export function RecordingDetailPage() {
           <h2>トラック</h2>
           {recording.tracks.length ? (
             <ul className="detail-list">
-              {recording.tracks.map(({ id, userId, ssrc, lastSeqNo }) => (
+              {recording.tracks.map(({ id, userId, ssrc, lastSeqNo, displayName }) => (
                 <li key={id}>
                   <strong>{id}</strong>
-                  <span>ユーザー {userId} · SSRC {ssrc} · 最終シーケンス番号 {lastSeqNo ?? "—"}</span>
+                  <span>{displayName ? `${displayName} (${userId})` : `ユーザー ${userId}`} · SSRC {ssrc} · 最終シーケンス番号 {lastSeqNo ?? "—"}</span>
                 </li>
               ))}
             </ul>

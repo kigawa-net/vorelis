@@ -149,6 +149,8 @@ data class RecordingTrack(
     val userId: ULong,
     val ssrc: UInt,
     val lastSeqNo: Long?,
+    /** Discord の表示名（録音時点）。取得できなかった場合は null。 */
+    val displayName: String? = null,
 )
 
 class TrackRepository internal constructor(private val database: Database) {
@@ -157,17 +159,24 @@ class TrackRepository internal constructor(private val database: Database) {
             .orderBy(Tracks.id to SortOrder.ASC).map { it.toTrack() }
     }
 
-    fun upsert(sessionId: UUID, userId: ULong, ssrc: UInt): RecordingTrack = transaction(database) {
-        Tracks.upsert(onUpdate = { it[Tracks.id] = Tracks.id }) {
-            it[id] = UUID.randomUUID()
-            it[Tracks.sessionId] = sessionId
-            it[Tracks.userId] = userId
-            it[Tracks.ssrc] = ssrc
+    fun upsert(sessionId: UUID, userId: ULong, ssrc: UInt, displayName: String? = null): RecordingTrack =
+        transaction(database) {
+            Tracks.upsert(
+                onUpdate = {
+                    it[Tracks.id] = Tracks.id
+                    if (displayName != null) it[Tracks.displayName] = displayName
+                },
+            ) {
+                it[id] = UUID.randomUUID()
+                it[Tracks.sessionId] = sessionId
+                it[Tracks.userId] = userId
+                it[Tracks.ssrc] = ssrc
+                it[Tracks.displayName] = displayName
+            }
+            Tracks.selectAll().where {
+                (Tracks.sessionId eq sessionId) and (Tracks.userId eq userId) and (Tracks.ssrc eq ssrc)
+            }.single().toTrack()
         }
-        Tracks.selectAll().where {
-            (Tracks.sessionId eq sessionId) and (Tracks.userId eq userId) and (Tracks.ssrc eq ssrc)
-        }.single().toTrack()
-    }
 
     fun find(id: UUID): RecordingTrack? = transaction(database) {
         Tracks.selectAll().where { Tracks.id eq id }.singleOrNull()?.toTrack()
@@ -184,6 +193,7 @@ class TrackRepository internal constructor(private val database: Database) {
 
     private fun ResultRow.toTrack() = RecordingTrack(
         this[Tracks.id], this[Tracks.sessionId], this[Tracks.userId], this[Tracks.ssrc], this[Tracks.lastSeqNo],
+        this[Tracks.displayName],
     )
 }
 

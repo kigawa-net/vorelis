@@ -43,7 +43,10 @@ class CommandIntegrationTest {
                 val control = RecordingControl(
                     scope, 2u, consent,
                     { channel ->
-                        val recording = prepareRecording(persistence, spool, 1u, "Guild", channel, "Voice", 60_000, consent)
+                        val recording = prepareRecording(
+                            persistence, spool, 1u, "Guild", channel, "Voice", 60_000, consent,
+                            displayNameFor = { if (it == 3uL) "Alice" else null },
+                        )
                         PreparedRecording(recording.sessionId, channel) { stop ->
                             val connected = CompletableDeferred<Unit>()
                             recording.run(
@@ -86,6 +89,7 @@ class CommandIntegrationTest {
                     assertEquals(1, jobs.count { it.type == JobTypes.FINALIZE_RECORDING })
                     assertEquals(listOf(3uL), spool.list().map { it.key.userId.toULong() })
                     assertEquals(listOf(3uL), persistence.tracks.listBySession(started.sessionId).map { it.userId })
+                    assertEquals(listOf("Alice"), persistence.tracks.listBySession(started.sessionId).map { it.displayName })
                 }
                 scope.cancel()
             }

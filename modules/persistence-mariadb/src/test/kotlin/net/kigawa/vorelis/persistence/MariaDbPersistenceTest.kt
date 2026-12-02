@@ -304,11 +304,18 @@ class MariaDbPersistenceTest {
         assertNotEquals(first, second)
         assertEquals(2L, count("SELECT COUNT(*) FROM recording_participants"))
 
-        val track = persistence.tracks.upsert(session.id, userId, UInt.MAX_VALUE)
+        val track = persistence.tracks.upsert(session.id, userId, UInt.MAX_VALUE, "Tester")
         assertEquals(UInt.MAX_VALUE, track.ssrc)
+        assertEquals("Tester", track.displayName)
         assertTrue(persistence.tracks.updateLastSequence(track.id, 9))
         assertFalse(persistence.tracks.updateLastSequence(track.id, 8))
+        // 名前を渡さない再 upsert は既存の表示名を消さない（先に名前が取れなかった場合に備える）。
         assertEquals(track.copy(lastSeqNo = 9), persistence.tracks.upsert(session.id, userId, UInt.MAX_VALUE))
+        // 名前を渡した再 upsert は表示名を更新する。
+        assertEquals(
+            track.copy(lastSeqNo = 9, displayName = "Renamed"),
+            persistence.tracks.upsert(session.id, userId, UInt.MAX_VALUE, "Renamed"),
+        )
         persistence.gaps.record(session.id, track.id, 20, 40)
         assertEquals(1L, count("SELECT COUNT(*) FROM recording_gaps WHERE start_millis = 20 AND end_millis = 40"))
     }
