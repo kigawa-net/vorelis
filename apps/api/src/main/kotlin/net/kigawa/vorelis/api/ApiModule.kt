@@ -53,6 +53,12 @@ import java.util.UUID
 
 private val downloadLifetime = Duration.ofMinutes(5)
 
+/** Reads byte ranges of a stored export so audio players can seek without downloading the whole file. */
+internal interface ExportRangeReader {
+    suspend fun size(key: ExportKey): Long
+    suspend fun read(key: ExportKey, firstByte: Long, lastByte: Long): ByteArray
+}
+
 internal fun Application.apiModule(
     web: WebConfig,
     authorization: DiscordAuthorization,
@@ -60,10 +66,11 @@ internal fun Application.apiModule(
     oauth: DiscordOAuthClient,
     reads: RecordingReads,
     loadExport: suspend (ExportKey) -> ByteArray = { throw notFound() },
+    exportRange: ExportRangeReader? = null,
     signDownload: suspend (ExportKey, Duration, Boolean) -> String,
 ) = apiModule(
     web, authorization, tokens, oauth, reads, ApiMetrics(),
-    loadExport = loadExport, signDownload = signDownload,
+    loadExport = loadExport, exportRange = exportRange, signDownload = signDownload,
 )
 
 internal fun Application.apiModule(
@@ -81,6 +88,7 @@ internal fun Application.apiModule(
     settings: SettingsResponse = SettingsResponse.fromEnvironment(emptyMap()),
     tracer: io.opentelemetry.api.trace.Tracer? = null,
     loadExport: suspend (ExportKey) -> ByteArray = { throw notFound() },
+    exportRange: ExportRangeReader? = null,
     signDownload: suspend (ExportKey, Duration, Boolean) -> String,
 ) {
     val logger = environment.log
@@ -259,11 +267,26 @@ internal fun Application.apiModule(
                         it.sessionId == id && it.channelId == channel.discordId && it.guildId == guild.discordId
                     } ?: throw notFound()
                 }
-                val bytes = withContext(Dispatchers.IO) { loadExport(key) }
                 if (attachment) {
                     call.response.header(HttpHeaders.ContentDisposition, "attachment; filename=\"${key.path}\"")
                 }
-                call.respondBytes(bytes, ContentType("audio", "ogg"))
+                val requestedRange = call.request.headers[HttpHeaders.Range]
+                if (exportRange == null || requestedRange == null) {
+                    if (exportRange != null) call.response.header(HttpHeaders.AcceptRanges, "bytes")
+                    val bytes = withContext(Dispatchers.IO) { loadExport(key) }
+                    call.respondBytes(bytes, ContentType("audio", "ogg"))
+                    return@authenticatedGet
+                }
+                call.response.header(HttpHeaders.AcceptRanges, "bytes")
+                val total = withContext(Dispatchers.IO) { exportRange.size(key) }
+                val range = parseByteRange(requestedRange, total)
+                if (range == null) {
+                    call.response.header(HttpHeaders.ContentRange, "bytes */$total")
+                    throw rangeNotSatisfiable()
+                }
+                val bytes = withContext(Dispatchers.IO) { exportRange.read(key, range.firstByte, range.lastByte) }
+                call.response.header(HttpHeaders.ContentRange, "bytes ${range.firstByte}-${range.lastByte}/$total")
+                call.respondBytes(bytes, ContentType("audio", "ogg"), HttpStatusCode.PartialContent)
             }
             authenticatedGet("/recordings/{id}/exports/{exportId}/download", tokens, cookies, audit) { session ->
                 val id = parseUuid(call.parameters["id"])
@@ -471,6 +494,39 @@ internal fun parseStatuses(raw: String): Set<RecordingStatus> =
     }.toSet()
 
 internal fun badRequest() = ApiFailure(HttpStatusCode.BadRequest, "bad_request", "Invalid request")
+
+internal fun rangeNotSatisfiable() =
+    ApiFailure(HttpStatusCode.RequestedRangeNotSatisfiable, "range_not_satisfiable", "Requested range is not satisfiable")
+
+/** A single inclusive byte range, as requested by an HTTP `Range` header. */
+internal data class ByteRange(val firstByte: Long, val lastByte: Long)
+
+/**
+ * Parses a single `bytes=` range against [total]. Returns null when the header is malformed or unsatisfiable
+ * (multiple ranges are not supported because audio players only need one).
+ */
+internal fun parseByteRange(header: String, total: Long): ByteRange? {
+    val spec = header.trim()
+    if (!spec.startsWith("bytes=", ignoreCase = true)) return null
+    val part = spec.substring(6)
+    if (part.contains(',')) return null
+    val dash = part.indexOf('-')
+    if (dash < 0) return null
+    val first = part.substring(0, dash).trim()
+    val last = part.substring(dash + 1).trim()
+    if (first.isEmpty() && last.isEmpty()) return null
+    if (total <= 0) return null
+    return if (first.isEmpty()) {
+        // bytes=-500: the last 500 bytes.
+        val suffix = last.toLongOrNull()?.takeIf { it > 0 } ?: return null
+        ByteRange(maxOf(0, total - suffix), total - 1)
+    } else {
+        val start = first.toLongOrNull()?.takeIf { it >= 0 } ?: return null
+        if (start >= total) return null
+        val end = if (last.isEmpty()) total - 1 else last.toLongOrNull()?.takeIf { it >= start } ?: return null
+        ByteRange(start, minOf(end, total - 1))
+    }
+}
 
 internal fun forbidden() = ApiFailure(HttpStatusCode.Forbidden, "forbidden", "Access denied")
 

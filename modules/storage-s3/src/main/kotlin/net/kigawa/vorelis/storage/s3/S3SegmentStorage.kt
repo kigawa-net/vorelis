@@ -74,6 +74,30 @@ class S3SegmentStorage internal constructor(
             download(key.toString())
         }
 
+    /** Content length of a stored export, used to answer HTTP Range requests without downloading it. */
+    suspend fun size(key: ExportKey): Long =
+        perform({ S3ExportStorageException("size", key, it) }) {
+            val request = HeadObjectRequest {
+                bucket = this@S3SegmentStorage.bucket
+                this.key = key.toString()
+            }
+            checkNotNull(client.headObject(request).contentLength) { "Missing content length for $key" }
+        }
+
+    /** Reads the inclusive byte range of a stored export. */
+    suspend fun getRange(key: ExportKey, firstByte: Long, lastByte: Long): ByteArray =
+        perform({ S3ExportStorageException("getRange", key, it) }) {
+            require(firstByte >= 0 && lastByte >= firstByte) { "Invalid byte range $firstByte-$lastByte" }
+            val request = GetObjectRequest {
+                bucket = this@S3SegmentStorage.bucket
+                this.key = key.toString()
+                range = "bytes=$firstByte-$lastByte"
+            }
+            client.getObject(request) { response ->
+                checkNotNull(response.body) { "Missing S3 response body" }.toByteArray()
+            }
+        }
+
     suspend fun exists(key: ObjectKey): Boolean = perform("exists", key) {
         try {
             val request = HeadObjectRequest {

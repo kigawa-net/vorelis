@@ -132,6 +132,54 @@ class ApiRoutesTest {
     }
 
     @Test
+    fun `export content serves byte ranges so players can seek`() = testApplication {
+        application {
+            apiModule(
+                testWeb, authorization, tokens, oauth, reads,
+                loadExport = { exportBytes },
+                signDownload = { _, _, _ -> signedUrl },
+                exportRange = object : ExportRangeReader {
+                    override suspend fun size(key: ExportKey): Long {
+                        assertEquals(reads.keyA, key)
+                        return exportBytes.size.toLong()
+                    }
+
+                    override suspend fun read(key: ExportKey, firstByte: Long, lastByte: Long): ByteArray {
+                        assertEquals(reads.keyA, key)
+                        return exportBytes.copyOfRange(firstByte.toInt(), lastByte.toInt() + 1)
+                    }
+                },
+            )
+        }
+        val url = "/api/v1/recordings/${reads.recordingA.id}/exports/${reads.exportA.id}/content"
+
+        val partial = client.get(url) { bearerAuth(session); header(HttpHeaders.Range, "bytes=1-3") }
+        assertEquals(HttpStatusCode.PartialContent, partial.status)
+        assertEquals("bytes", partial.headers[HttpHeaders.AcceptRanges])
+        assertEquals("bytes 1-3/5", partial.headers[HttpHeaders.ContentRange])
+        assertEquals(listOf<Byte>(2, 3, 4), partial.bodyAsChannel().toByteArray().toList())
+
+        val suffix = client.get(url) { bearerAuth(session); header(HttpHeaders.Range, "bytes=-2") }
+        assertEquals(HttpStatusCode.PartialContent, suffix.status)
+        assertEquals("bytes 3-4/5", suffix.headers[HttpHeaders.ContentRange])
+
+        val openEnded = client.get(url) { bearerAuth(session); header(HttpHeaders.Range, "bytes=2-") }
+        assertEquals("bytes 2-4/5", openEnded.headers[HttpHeaders.ContentRange])
+
+        val beyondEnd = client.get(url) { bearerAuth(session); header(HttpHeaders.Range, "bytes=1-99") }
+        assertEquals("bytes 1-4/5", beyondEnd.headers[HttpHeaders.ContentRange])
+
+        val unsatisfiable = client.get(url) { bearerAuth(session); header(HttpHeaders.Range, "bytes=5-") }
+        assertEquals(HttpStatusCode.RequestedRangeNotSatisfiable, unsatisfiable.status)
+        assertEquals("bytes */5", unsatisfiable.headers[HttpHeaders.ContentRange])
+
+        val full = client.get(url) { bearerAuth(session) }
+        assertEquals(HttpStatusCode.OK, full.status)
+        assertEquals("bytes", full.headers[HttpHeaders.AcceptRanges])
+        assertEquals(exportBytes.toList(), full.bodyAsChannel().toByteArray().toList())
+    }
+
+    @Test
     fun `recording detail and downloads hide other guilds and exports from other sessions`() = withApi {
         val path = "/api/v1/recordings"
         val a = "$path/${reads.recordingA.id}"

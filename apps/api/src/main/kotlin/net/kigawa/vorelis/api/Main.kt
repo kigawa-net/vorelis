@@ -13,6 +13,7 @@ import net.kigawa.vorelis.metrics.newPrometheusRegistry
 import net.kigawa.vorelis.observability.Tracing
 import net.kigawa.vorelis.persistence.DatabaseConfig
 import net.kigawa.vorelis.persistence.MariaDbPersistence
+import net.kigawa.vorelis.storage.api.ExportKey
 import net.kigawa.vorelis.storage.s3.S3SegmentStorage
 import net.kigawa.vorelis.storage.s3.S3StorageConfig
 import org.slf4j.LoggerFactory
@@ -47,6 +48,11 @@ fun main() {
                             JobRecordingDeletionQueue(db.jobs), MariaDbPolicyStore(db),
                             SettingsResponse.fromEnvironment(System.getenv(), SettingsResponse.currentVersion()),
                             tracer = tracing.tracer, signDownload = storage::presignedGetUrl, loadExport = storage::get,
+                            exportRange = object : ExportRangeReader {
+                                override suspend fun size(key: ExportKey): Long = storage.size(key)
+                                override suspend fun read(key: ExportKey, firstByte: Long, lastByte: Long): ByteArray =
+                                    storage.getRange(key, firstByte, lastByte)
+                            },
                         )
                     }.start(wait = true)
                 }

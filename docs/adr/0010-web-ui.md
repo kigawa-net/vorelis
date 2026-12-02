@@ -36,3 +36,14 @@ S3 または S3 互換サービスのオリジンが必要。再生の可否は�
 Vitest と Testing Library で API クライアントをモックし、一覧・詳細、ページング、エラー、
 401 のログイン誘導、エクスポート URL の使用を検証する。API 側では Ktor のルートテストと
 MariaDB・LocalStack との統合テストで契約を検証する。OAuth クライアントはテスト用の実装を使う。
+
+## 追記（2026-12-02）: API 中継と Range 要求
+
+ブラウザーから S3 に到達できない環境では、署名付き URL の代わりに API が
+`/api/v1/recordings/{id}/exports/{exportId}/content` で音声を中継する。
+`download=1` を付けると `Content-Disposition: attachment` を返す。
+
+音声プレイヤーのシークに必要な `Range: bytes=...` を受け付け、S3 から該当範囲だけを取得して
+`206 Partial Content` と `Content-Range` を返す。範囲指定がなければ従来どおり全体を返し、
+`Accept-Ranges: bytes` を付ける。複数範囲と不正な範囲は `416` と `Content-Range: bytes */<size>` を返す。
+これにより 1 時間の録音でも全体を API のメモリに載せずにシークできる。
