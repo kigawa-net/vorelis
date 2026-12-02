@@ -47,6 +47,10 @@ function NavIcon({ name }: { name: IconName }) {
 
 function Shell() {
   const navigation = useNavigation()
+  const { search } = useLocation()
+  const guildId = new URLSearchParams(search).get("guildId")
+  // Keep the selected Guild when switching sections so lists and search do not reset to another one.
+  const navSearch = guildId ? new URLSearchParams({ guildId }).toString() : ""
   return (
     <div className="shell">
       <a className="skip-link" href="#main-content">本文へスキップ</a>
@@ -63,7 +67,7 @@ function Shell() {
           <ul className="nav-list">
             {navItems.map((item) => (
               <li key={item.to}>
-                <NavLink to={item.to}>
+                <NavLink to={{ pathname: item.to, search: navSearch }}>
                   <NavIcon name={item.icon} />
                   <span>{item.label}</span>
                 </NavLink>

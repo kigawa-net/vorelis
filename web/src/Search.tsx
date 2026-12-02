@@ -1,6 +1,6 @@
 import { useState } from "react"
 import type { FormEvent, ReactNode } from "react"
-import { Link, useLoaderData, useNavigate, useNavigation } from "react-router"
+import { Link, useLoaderData, useNavigate, useNavigation, useSearchParams } from "react-router"
 import type { LoaderFunctionArgs } from "react-router"
 import { api } from "./api"
 import type { SearchResponse } from "./api"
@@ -47,14 +47,16 @@ export function Highlight({ text, query }: { text: string; query: string }) {
 
 export async function loadSearch({ request }: LoaderFunctionArgs) {
   const { searchParams } = new URL(request.url)
-  const guildId = searchParams.get("guildId") ?? ""
+  const { guilds } = await api.me(request.signal)
+  const requestedGuild = searchParams.get("guildId")
+  const guildId = guilds.find((guild) => guild.id === requestedGuild)?.id ?? guilds[0]?.id ?? ""
   const raw = searchParams.get("q") ?? ""
   const parsed = parseSearchQuery(raw)
-  if (!guildId) return { guildId, raw, queryError: null, response: null }
-  if ("error" in parsed) return { guildId, raw, queryError: parsed.error, response: null }
+  if (!guildId) return { guilds, guildId, raw, queryError: null, response: null }
+  if ("error" in parsed) return { guilds, guildId, raw, queryError: parsed.error, response: null }
 
   const response = await api.search(guildId, parsed.query, searchLimit, 0, request.signal)
-  return { guildId, raw, queryError: null, response }
+  return { guilds, guildId, raw, queryError: null, response }
 }
 
 export function SearchBox({ guildId, initialValue = "" }: { guildId: string; initialValue?: string }) {
@@ -125,14 +127,17 @@ function SearchResults({ guildId, query, response }: { guildId: string; query: s
 }
 
 export function SearchPage() {
-  const { guildId, raw, queryError, response } = useLoaderData<typeof loadSearch>()
+  const { guilds, guildId, raw, queryError, response } = useLoaderData<typeof loadSearch>()
   const { state } = useNavigation()
+  const [, setSearchParams] = useSearchParams()
   const loading = state === "loading"
   const query = response?.query ?? raw.trim()
 
   let body
   if (!guildId) {
-    body = <p className="panel message" role="status">検索する Guild を選択してください。</p>
+    body = <p className="panel message" role="status">閲覧できる Guild がありません。</p>
+  } else if (!query) {
+    body = <p className="panel message" role="status">検索語を入力してください。</p>
   } else if (queryError) {
     body = <p className="panel message error" role="alert">{queryErrorMessages[queryError]}</p>
   } else if (loading) {
@@ -154,8 +159,23 @@ export function SearchPage() {
         <span aria-current="page">検索</span>
       </nav>
       <PageHeading title="検索" description="文字起こしから発言を検索します。">
-        {guildId && <SearchBox guildId={guildId} initialValue={query} />}
+        {guilds.length > 0 && (
+          <label className="guild-picker">
+            Guild
+            <select
+              value={guildId}
+              onChange={(event) => {
+                const params: Record<string, string> = { guildId: event.target.value }
+                if (query) params.q = query
+                setSearchParams(params)
+              }}
+            >
+              {guilds.map((guild) => <option key={guild.id} value={guild.id}>{guild.name || guild.discordId}</option>)}
+            </select>
+          </label>
+        )}
       </PageHeading>
+      {guildId && <SearchBox guildId={guildId} initialValue={query} />}
       {body}
     </>
   )

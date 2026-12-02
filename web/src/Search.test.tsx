@@ -108,6 +108,15 @@ describe("Search", () => {
     expect(row.querySelector(".search-excerpt")?.textContent).toBe("a.*b ab")
   })
 
+  it("defaults to the first guild and shows the search box on the search page", async () => {
+    open("/search")
+    const box = await screen.findByRole("search", { name: "録音の全文検索" })
+    expect(within(box).getByRole("searchbox", { name: "検索語" })).toBeTruthy()
+    expect(screen.getByRole("combobox", { name: "Guild" })).toBeTruthy()
+    expect(screen.getByText("検索語を入力してください。")).toBeTruthy()
+    expect(api.search).not.toHaveBeenCalled()
+  })
+
   it("shows the empty state when no segments match", async () => {
     vi.mocked(api.search).mockResolvedValueOnce({ query: "無", results: [] })
     open(searchPath("無"))

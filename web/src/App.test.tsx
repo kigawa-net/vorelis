@@ -132,6 +132,13 @@ describe("Recordings", () => {
     expect(api.recordings).toHaveBeenLastCalledWith(guilds[1].id, 21, 0, expect.any(AbortSignal))
   })
 
+  it("keeps the selected guild in the main navigation", async () => {
+    open("/recordings?guildId=guild-two")
+    await screen.findByRole("row", { name: /音声会議/ })
+    expect(screen.getByRole("link", { name: "Live sessions" }).getAttribute("href")).toBe("/live?guildId=guild-two")
+    expect(screen.getByRole("link", { name: "Search" }).getAttribute("href")).toBe("/search?guildId=guild-two")
+  })
+
   it("announces loading and the empty recording state", async () => {
     let finishLoading!: (recordings: RecordingSummary[]) => void
     vi.mocked(api.recordings).mockImplementation(() => new Promise((resolve) => { finishLoading = resolve }))
