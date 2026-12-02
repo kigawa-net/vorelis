@@ -186,4 +186,17 @@ class FfmpegMixerTest {
         assertEquals(heap, spilled)
         assertEquals("OggS", Files.readAllBytes(spillOutput).decodeToString(0, 4))
     }
+
+    @Test
+    fun `tolerates a max end that is shorter than the last packet`() {
+        assumeTrue(isAvailable("ffmpeg") && isAvailable("ffprobe"), "ffmpeg and ffprobe are required")
+        val pack = writeTonePack(1, 440, 0, "margin")
+
+        // 50 packets end at 1000 ms; the segment metadata can round that down by one packet.
+        val result = FfmpegMixer.mix(
+            listOf(listOf(pack)), directory.resolve("margin.ogg"), maxEndMillis = 980,
+        )
+
+        assertEquals(FfmpegMixer.Result(1, 50, SAMPLE_RATE.toLong(), 0, false), result)
+    }
 }

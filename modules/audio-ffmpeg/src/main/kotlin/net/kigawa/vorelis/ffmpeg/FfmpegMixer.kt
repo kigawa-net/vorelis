@@ -28,6 +28,13 @@ object FfmpegMixer {
     /** これより大きいミックスはヒープではなくディスク（mmap）に置く。 */
     private const val SPILL_THRESHOLD_BYTES = 256L * 1024 * 1024
 
+    /**
+     * `maxEndMillis` はセグメントの終了時刻から求めるが、パケットの並び替えや重複で
+     * 実際のデコード結果が数十ミリ秒だけ後ろに伸びることがある。バッファ上限のぎりぎりで
+     * 失敗しないよう余裕を持たせる。
+     */
+    private const val MAX_END_MARGIN_MILLIS = 60_000L
+
     /** samples counts stereo frames; clipped counts individual channel samples. */
     data class Result(val users: Int, val packets: Long, val samples: Long, val clipped: Long, val silent: Boolean)
 
@@ -58,7 +65,11 @@ object FfmpegMixer {
             val ogg = temp.resolve("user.ogg")
             val raw = temp.resolve("user.pcm")
             val stderr = temp.resolve("ffmpeg.stderr")
-            val maxFrames = if (maxEndMillis > 0) maxEndMillis * SAMPLE_RATE / 1000L else 0L
+            val maxFrames = if (maxEndMillis > 0) {
+                (maxEndMillis + MAX_END_MARGIN_MILLIS) * SAMPLE_RATE / 1000L
+            } else {
+                0L
+            }
             val requiredBytes = if (maxFrames > 0) Math.multiplyExact(maxFrames, FRAME_BYTES.toLong()) else 0L
             // 長い録音はヒープに載せずディスクへ。OOM でワーカーごと落ちると他のジョブも巻き添えになる。
             val spillFile = if (requiredBytes > spillThresholdBytes) {
