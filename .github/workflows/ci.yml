@@ -38,6 +38,12 @@ jobs:
           helm template vorelis deploy/helm/vorelis --set bot.enabled=true --set secrets.s3=vorelis-s3 > /dev/null
           helm template vorelis deploy/helm/vorelis --set bot.enabled=true \
             --set spool.accessMode=ReadWriteOnce --set spool.nodeHostname=ci-node > /dev/null
+          helm lint deploy/helm/vorelis --set bot.enabled=true \
+            --set bot.additional[0].name=bot-2 --set bot.additional[0].channelId=2 \
+            --set bot.additional[0].secretName=vorelis-bot-2
+          helm template vorelis deploy/helm/vorelis --set bot.enabled=true \
+            --set bot.additional[0].name=bot-2 --set bot.additional[0].channelId=2 \
+            --set bot.additional[0].secretName=vorelis-bot-2 > /dev/null
           helm lint deploy/helm/vorelis --set web.enabled=true
           helm template vorelis deploy/helm/vorelis --set web.enabled=true \
             --set web.ingress.enabled=true --set web.ingress.host=vorelis.example.com > /dev/null

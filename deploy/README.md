@@ -93,7 +93,9 @@ bot は既定では録音を始めず、Discord の `/record start`（サーバ�
 録音中に VC が切断されると指数バックオフで再接続する（Helm `bot.reconnectAttempts` / `bot.reconnectInitialMs`、[ADR 0022](../docs/adr/0022-reconnect-and-gaps.md)）。切断中の音声は復元できず、欠損区間として記録される。
 複数 VC を同時に録音するには Bot アカウントごとに別プロセスを起動する（compose は `--profile bot --profile bot2`、`VORELIS_TOKEN_2` / `VORELIS_CHANNEL_ID_2` を設定）。
 VC 単位の録音リースで二重録音を防ぐ（環境変数 `VORELIS_INSTANCE_ID`、`VORELIS_LEASE_TTL_SECONDS`。Helm `bot.leaseTtlSeconds`。[ADR 0035](../docs/adr/0035-multi-vc-leases.md)）。
-Helm の bot は 1 Deployment 1 Bot アカウント。2 つ目の Bot は別リリース（別の `secrets.bot`、`bot.channelId`）で起動する。
+Helm では `bot.additional` に 2 つ目以降の Bot アカウントを並べると、1 アカウント 1 Deployment で複数 VC を同時に録音できる。
+各要素に `name`（Deployment 名の接尾辞。`bot-` で始まる必要がある）、`channelId`、`secretName`（キー `VORELIS_TOKEN` を持つ Secret）を指定する。
+`guildId`、`autoStart`、`image`、`segmentSeconds` などは省略すると `bot` の値を継承する。1 アカウント 1 VC の制約は変わらない。
 同意したユーザーの音声だけが保存される（[ADR 0017](../docs/adr/0017-consent-and-commands.md)）。
 `down --volumes` は MariaDB とスプールのデータを削除する。
 
@@ -132,6 +134,25 @@ docker build -f deploy/docker/web.Dockerfile -t vorelis-web:local .
    YAML の文字列で指定する。API を外部公開する場合は ClusterIP Service の前段に
    HTTPS の Ingress または Gateway を用意し、Discord OAuth2 のリダイレクト URI に
    `<api.publicBaseUrl>/api/v1/auth/discord/callback` を登録する。
+   同じ Guild の複数 VC を同時に録音する場合は、2 つ目以降の Bot アカウントを `bot.additional` に並べる。
+
+   ```yaml
+   bot:
+     enabled: true
+     guildId: "123456789012345678"
+     channelId: "111111111111111111"
+     additional:
+       - name: bot-2
+         channelId: "222222222222222222"
+         secretName: vorelis-bot-2   # キー VORELIS_TOKEN
+       - name: bot-3
+         channelId: "333333333333333333"
+         secretName: vorelis-bot-3
+   ```
+
+   追加の Bot はそれぞれ `vorelis-bot-2`、`vorelis-bot-3` という Deployment になる。Pod の
+   `app.kubernetes.io/component` は `bot-2` などになるため、メトリクスのスクレイプは
+   `vorelis.kigawa.net/role: bot` で全 Bot をまとめて選択できる。
 4. レンダリングで設定を確認してから、配備先のコンテキストを `KUBE_CONTEXT` に設定し、namespace を指定して Helm を実行する。
 
 ```sh
@@ -145,7 +166,7 @@ helm upgrade --install vorelis deploy/helm/vorelis --kube-context "$KUBE_CONTEXT
 | --- | --- | --- |
 | `secrets.database` | `VORELIS_DB_PASSWORD` | bot、worker、API |
 | `secrets.api` | `VORELIS_SESSION_SECRET`、`VORELIS_DISCORD_CLIENT_ID`、`VORELIS_DISCORD_CLIENT_SECRET` | API |
-| `secrets.bot` | `VORELIS_TOKEN` | bot |
+| `secrets.bot` | `VORELIS_TOKEN` | bot（`bot.additional[].secretName` は各追加 Bot 用） |
 | `secrets.metrics` | `VORELIS_METRICS_TOKEN`（`metrics.enabled` のとき必須） | bot、worker、API |
 | `secrets.s3` | `AWS_ACCESS_KEY_ID`、`AWS_SECRET_ACCESS_KEY`、任意の `AWS_SESSION_TOKEN` | worker、API |
 

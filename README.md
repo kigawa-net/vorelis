@@ -252,6 +252,21 @@ VORELIS_TOKEN_2=<Bot B のトークン>    VORELIS_CHANNEL_ID_2=<VC 2 の ID>
 docker compose --profile bot --profile bot2 up -d
 ```
 
+Helm では `bot.additional` に 2 つ目以降を並べる。各要素は `name`、`channelId`、`secretName`
+（キー `VORELIS_TOKEN` を持つ Secret）を指定する。1 アカウント 1 Deployment で起動し、
+`guildId` や録音パラメータは省略すると `bot` の値を継承する。
+
+```yaml
+bot:
+  enabled: true
+  guildId: "<サーバー ID>"
+  channelId: "<VC 1 の ID>"
+  additional:
+    - name: bot-2
+      channelId: "<VC 2 の ID>"
+      secretName: vorelis-bot-2
+```
+
 両方の Bot を対象サーバーに招待し、それぞれの VC の閲覧と接続を許可する。`/record start` は押したコマンドを受けた
 Bot が自分で録音する。所有インスタンスが異常終了すると、そのリースは最大 `VORELIS_LEASE_TTL_SECONDS` 秒残り、
 その間その VC は別インスタンスからも録音できない。
@@ -367,7 +382,7 @@ PCM の加算結果が ±1.0 を超えたサンプルはクリップする。
   メモリ、それを超えるとディスク（`mmap`）に置く。長時間セッションでは一時ディスクの消費が大きい
   （PCM と ffmpeg 入力で録音時間あたり約 2 倍）。RIFF WAV の 4 GiB 上限はなくした。
 - 欠損・重複・順序逆転はカウントのみで、OpusPack には欠損レコードを書いていない。
-- 録音は 1 プロセス 1 VC。複数 VC は Bot アカウントごとに別プロセスで運用する（[複数 VC](#複数-vc)、[ADR 0035](docs/adr/0035-multi-vc-leases.md)）。Bot アカウントのシャーディングは未対応。
+- 録音は 1 プロセス 1 VC。複数 VC は Bot アカウントごとに別プロセスで運用する（[複数 VC](#複数-vc)、[ADR 0035](docs/adr/0035-multi-vc-leases.md)）。Helm では `bot.additional` で複数 Deployment をまとめて配備できる。Bot アカウントのシャーディングは未対応。
 - DAVE 実装は libdave-jvm 0.2.0。JDAVE は受信パケットの復号が失敗する不具合があるため採用していない。
 
 ## 管理 API（Phase 04）

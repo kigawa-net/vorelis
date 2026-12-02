@@ -13,8 +13,22 @@ bot:
   reconnectAttempts: 10
   reconnectInitialMs: 2000
   # Recording lease TTL (seconds, 3-3600). Renewed every TTL/3; an instance that dies leaves its channel unrecorded for up to this long.
-  # VORELIS_INSTANCE_ID defaults to host name + PID + random suffix; set it per Deployment only if you need stable names.
   leaseTtlSeconds: 30
+  # Recording lease owner. Empty defaults to "<namespace>-<release>-bot" (or "<namespace>-<release>-<name>" for
+  # additional bots), which lets a restarted bot reacquire its own channel immediately.
+  instanceId: ""
+  # Additional Discord bot accounts for recording other voice channels of the same guild at the same time.
+  # Each entry creates one more Deployment and needs its own Secret with key VORELIS_TOKEN. One bot account
+  # can be connected to only one voice channel per guild, so simultaneous channels need separate accounts (ADR 0035).
+  # Per-bot values default to the fields above; the required fields are name (must start with "bot-"),
+  # channelId and secretName.
+  additional: []
+  #  - name: bot-2
+  #    channelId: "123456789012345678"
+  #    secretName: vorelis-bot-2
+  #    # Optional overrides: guildId, autoStart, image, segmentSeconds, reconnectAttempts,
+  #    #                     reconnectInitialMs, leaseTtlSeconds, instanceId
+
 worker:
   enabled: true
   image: vorelis-worker:local

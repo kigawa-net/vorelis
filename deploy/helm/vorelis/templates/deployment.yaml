@@ -1,4 +1,4 @@
-{{- range $name := list "api" "bot" "worker" }}
+{{- range $name := list "api" "worker" }}
 {{- $app := index $.Values $name }}
 {{- if $app.enabled }}
 {{- $labels := dict "release" $.Release.Name "component" $name }}
@@ -11,13 +11,7 @@ metadata:
   labels:
     {{- include "vorelis.selectorLabels" $labels | nindent 4 }}
 spec:
-  {{- if eq $name "bot" }}
-  replicas: 1
-  strategy:
-    type: Recreate
-  {{- else }}
   replicas: {{ $app.replicas }}
-  {{- end }}
   selector:
     matchLabels:
       {{- include "vorelis.selectorLabels" $labels | nindent 6 }}
@@ -75,9 +69,7 @@ spec:
                 name: {{ $.Release.Name }}-config
           env:
             {{- include "vorelis.secretEnv" (dict "name" (required "secrets.database is required" $.Values.secrets.database) "keys" (list "VORELIS_DB_PASSWORD")) | nindent 12 }}
-            {{- if eq $name "bot" }}
-            {{- include "vorelis.secretEnv" (dict "name" (required "secrets.bot is required" $.Values.secrets.bot) "keys" (list "VORELIS_TOKEN")) | nindent 12 }}
-            {{- else if eq $name "api" }}
+            {{- if eq $name "api" }}
             {{- include "vorelis.secretEnv" (dict "name" (required "secrets.api is required" $.Values.secrets.api) "keys" (list "VORELIS_SESSION_SECRET" "VORELIS_DISCORD_CLIENT_ID" "VORELIS_DISCORD_CLIENT_SECRET")) | nindent 12 }}
             {{- end }}
             {{- if $.Values.otel.endpoint }}
@@ -89,7 +81,7 @@ spec:
             {{- if $.Values.metrics.enabled }}
             {{- include "vorelis.secretEnv" (dict "name" (required "secrets.metrics is required when metrics.enabled" $.Values.secrets.metrics) "keys" (list "VORELIS_METRICS_TOKEN")) | nindent 12 }}
             {{- end }}
-            {{- if and (ne $name "bot") $.Values.secrets.s3 }}
+            {{- if $.Values.secrets.s3 }}
             {{- include "vorelis.secretEnv" (dict "name" $.Values.secrets.s3 "keys" (list "AWS_ACCESS_KEY_ID" "AWS_SECRET_ACCESS_KEY")) | nindent 12 }}
             - name: AWS_SESSION_TOKEN
               valueFrom:
@@ -135,5 +127,39 @@ spec:
           persistentVolumeClaim:
             claimName: {{ $.Release.Name }}-spool
       {{- end }}
+{{- end }}
+{{- end }}
+
+{{- if and .Values.bot.additional (not .Values.bot.enabled) }}
+{{- fail "bot.additional requires bot.enabled=true" }}
+{{- end }}
+{{- if .Values.bot.enabled }}
+{{- $bot := deepCopy .Values.bot }}
+{{- $_ := set $bot "secretName" (required "secrets.bot is required when bot.enabled" .Values.secrets.bot) }}
+{{- $_ := set $bot "instanceId" (default (printf "%s-%s-bot" .Release.Namespace .Release.Name) $bot.instanceId) }}
+---
+{{ include "vorelis.botDeployment" (dict "root" $ "name" "bot" "component" "bot" "bot" $bot) }}
+{{- $names := list }}
+{{- range $index, $extra := .Values.bot.additional }}
+{{- $name := required (printf "bot.additional[%d].name is required" $index) $extra.name | toString }}
+{{- if not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $name) }}
+{{- fail (printf "bot.additional[%d].name must be a DNS label (lowercase alphanumerics and '-')" $index) }}
+{{- end }}
+{{- if not (hasPrefix "bot-" $name) }}
+{{- fail (printf "bot.additional[%d].name must start with \"bot-\" (for example bot-2)" $index) }}
+{{- end }}
+{{- if has $name $names }}
+{{- fail (printf "bot.additional[].name %q is duplicated" $name) }}
+{{- end }}
+{{- $names = append $names $name }}
+{{- if gt (len (printf "%s-%s" $.Release.Name $name)) 63 }}
+{{- fail (printf "Deployment name %s-%s exceeds 63 characters" $.Release.Name $name) }}
+{{- end }}
+{{- $bot := merge (deepCopy $extra) (omit $.Values.bot "additional" "enabled") }}
+{{- $_ := set $bot "secretName" (required (printf "bot.additional[%d].secretName is required" $index) $extra.secretName) }}
+{{- $_ := set $bot "channelId" (required (printf "bot.additional[%d].channelId is required" $index) $extra.channelId) }}
+{{- $_ := set $bot "instanceId" (default (printf "%s-%s-%s" $.Release.Namespace $.Release.Name $name) $extra.instanceId) }}
+---
+{{ include "vorelis.botDeployment" (dict "root" $ "name" $name "component" $name "bot" $bot) }}
 {{- end }}
 {{- end }}
