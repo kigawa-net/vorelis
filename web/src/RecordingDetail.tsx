@@ -18,8 +18,10 @@ export function RecordingDetailPage() {
   const { search } = useLocation()
   // Prefer the Discord display name captured at recording time; fall back to the raw ID.
   const displayNames = new Map<string, string>()
+  const trackNames = new Map<string, string>()
   for (const track of recording.tracks) {
     if (track.displayName) displayNames.set(track.userId, track.displayName)
+    trackNames.set(track.id, track.displayName || `ユーザー ${track.userId}`)
   }
 
   return (
@@ -65,8 +67,8 @@ export function RecordingDetailPage() {
             <ul className="detail-list">
               {recording.tracks.map(({ id, userId, ssrc, lastSeqNo, displayName }) => (
                 <li key={id}>
-                  <strong>{id}</strong>
-                  <span>{displayName ? `${displayName} (${userId})` : `ユーザー ${userId}`} · SSRC {ssrc} · 最終シーケンス番号 {lastSeqNo ?? "—"}</span>
+                  <strong>{displayName || `ユーザー ${userId}`}</strong>
+                  <span>ID {userId} · トラック {id} · SSRC {ssrc} · 最終シーケンス番号 {lastSeqNo ?? "—"}</span>
                 </li>
               ))}
             </ul>
@@ -79,7 +81,8 @@ export function RecordingDetailPage() {
         {recording.exports.length ? (
           <ul className="detail-list">
             {recording.exports.map((item) => (
-              <ExportItem key={`${recording.id}/${item.id}`} recordingId={recording.id} item={item} />
+              <ExportItem key={`${recording.id}/${item.id}`} recordingId={recording.id} item={item}
+                trackName={item.trackId ? trackNames.get(item.trackId) : undefined} />
             ))}
           </ul>
         ) : <p>エクスポートはありません。</p>}
@@ -89,7 +92,11 @@ export function RecordingDetailPage() {
   )
 }
 
-function ExportItem({ recordingId, item }: { recordingId: string; item: RecordingExport }) {
+function ExportItem({ recordingId, item, trackName }: {
+  recordingId: string
+  item: RecordingExport
+  trackName?: string
+}) {
   const [message, setMessage] = useState("")
   const [audioUrl, setAudioUrl] = useState<string>()
   const pending = false
@@ -107,7 +114,7 @@ function ExportItem({ recordingId, item }: { recordingId: string; item: Recordin
     <li>
       <div className="export-header">
         <div>
-          <strong>{item.format.toUpperCase()} · {item.trackId ? `トラック ${item.trackId}` : "ミックス"}</strong>
+          <strong>{item.format.toUpperCase()} · {item.trackId ? trackName ?? `トラック ${item.trackId}` : "ミックス"}</strong>
           <span>{formatNumber(item.bytes)} バイト · {formatTime(item.createdAt)}</span>
         </div>
         <div className="export-actions">

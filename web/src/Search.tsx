@@ -52,11 +52,23 @@ export async function loadSearch({ request }: LoaderFunctionArgs) {
   const guildId = guilds.find((guild) => guild.id === requestedGuild)?.id ?? guilds[0]?.id ?? ""
   const raw = searchParams.get("q") ?? ""
   const parsed = parseSearchQuery(raw)
-  if (!guildId) return { guilds, guildId, raw, queryError: null, response: null }
-  if ("error" in parsed) return { guilds, guildId, raw, queryError: parsed.error, response: null }
+  const requestedOffset = Number(searchParams.get("offset"))
+  const offset = Number.isSafeInteger(requestedOffset) && requestedOffset > 0 &&
+    requestedOffset <= Number.MAX_SAFE_INTEGER - searchLimit && requestedOffset % searchLimit === 0
+    ? requestedOffset
+    : 0
+  if (!guildId) return { guilds, guildId, raw, offset, queryError: null, response: null }
+  if ("error" in parsed) return { guilds, guildId, raw, offset, queryError: parsed.error, response: null }
 
-  const response = await api.search(guildId, parsed.query, searchLimit, 0, request.signal)
-  return { guilds, guildId, raw, queryError: null, response }
+  const response = await api.search(guildId, parsed.query, searchLimit, offset, request.signal)
+  return { guilds, guildId, raw, offset, queryError: null, response }
+}
+
+function searchParamsFor(guildId: string, query: string, offset: number) {
+  const params: Record<string, string> = { guildId }
+  if (query) params.q = query
+  if (offset) params.offset = String(offset)
+  return params
 }
 
 export function SearchBox({ guildId, initialValue = "" }: { guildId: string; initialValue?: string }) {
@@ -127,7 +139,7 @@ function SearchResults({ guildId, query, response }: { guildId: string; query: s
 }
 
 export function SearchPage() {
-  const { guilds, guildId, raw, queryError, response } = useLoaderData<typeof loadSearch>()
+  const { guilds, guildId, raw, offset, queryError, response } = useLoaderData<typeof loadSearch>()
   const { state } = useNavigation()
   const [, setSearchParams] = useSearchParams()
   const loading = state === "loading"
@@ -146,12 +158,16 @@ export function SearchPage() {
     body = (
       <section className="panel" aria-label="検索結果">
         <p className="message" role="status">{formatNumber(response.results.length)} 件</p>
-        {response.results.length >= searchLimit && (
-          <p className="search-limit" role="status">
-            最大 {searchLimit} 件まで表示しています。検索語を絞り込むと結果を限定できます。
-          </p>
-        )}
         <SearchResults guildId={guildId} query={query} response={response} />
+        {(response.results.length > 0 || offset > 0) && (
+          <nav className="pagination" aria-label="検索結果のページ">
+            <button type="button" disabled={!offset || loading}
+              onClick={() => setSearchParams(searchParamsFor(guildId, query, offset - searchLimit))}>前へ</button>
+            <span>ページ {formatNumber(offset / searchLimit + 1)}</span>
+            <button type="button" disabled={response.results.length < searchLimit || loading}
+              onClick={() => setSearchParams(searchParamsFor(guildId, query, offset + searchLimit))}>次へ</button>
+          </nav>
+        )}
       </section>
     )
   }
@@ -169,11 +185,7 @@ export function SearchPage() {
             Guild
             <select
               value={guildId}
-              onChange={(event) => {
-                const params: Record<string, string> = { guildId: event.target.value }
-                if (query) params.q = query
-                setSearchParams(params)
-              }}
+              onChange={(event) => setSearchParams(searchParamsFor(event.target.value, query, 0))}
             >
               {guilds.map((guild) => <option key={guild.id} value={guild.id}>{guild.name || guild.discordId}</option>)}
             </select>

@@ -106,7 +106,7 @@ describe("Recordings", () => {
     expect(await screen.findByRole("heading", { name: channel.name })).toBeTruthy()
     expect(screen.getByRole("heading", { name: "参加者" })).toBeTruthy()
     expect(screen.getByText("400")).toBeTruthy()
-    expect(screen.getByText("track-1")).toBeTruthy()
+    expect(screen.getByText(/track-1/)).toBeTruthy()
     expect(router?.state.location.pathname).toBe("/recordings/recording-1")
 
     fireEvent.click(within(screen.getByRole("navigation", { name: "パンくず" })).getByRole("link"))

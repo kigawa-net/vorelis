@@ -117,13 +117,20 @@ describe("Search", () => {
     expect(api.search).not.toHaveBeenCalled()
   })
 
-  it("notes when the result list reaches the display limit", async () => {
-    vi.mocked(api.search).mockResolvedValueOnce({
+  it("pages through search results and keeps the query", async () => {
+    vi.mocked(api.search).mockResolvedValue({
       query: "議題",
       results: Array.from({ length: 50 }, (_, index) => ({ ...response.results[0], segmentId: `segment-${index}` })),
     })
     open(searchPath("議題"))
-    expect(await screen.findByText(/最大 50 件/)).toBeTruthy()
+    const next = await screen.findByRole("button", { name: "次へ" })
+    fireEvent.click(next)
+
+    await waitFor(() => expect(api.search).toHaveBeenLastCalledWith(
+      "guild-one", "議題", 50, 50, expect.any(AbortSignal),
+    ))
+    expect(router?.state.location.search).toContain("offset=50")
+    expect(await screen.findByText("ページ 2")).toBeTruthy()
   })
 
   it("shows the empty state when no segments match", async () => {
