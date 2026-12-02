@@ -18,6 +18,10 @@ import net.kigawa.vorelis.audio.OpusPackToOgg
 class FfmpegUnavailableException(cause: IOException) :
     IOException("FFmpeg was not found. Install ffmpeg and make it available on PATH to use --mux.", cause)
 
+/** The recording is too long to mix in memory. Retrying will not help, so the job must fail permanently. */
+class RecordingTooLongException(maxEndMillis: Long, requiredBytes: Long, budgetBytes: Long) :
+    Exception("Recording is too long to mix in memory (${maxEndMillis / 60_000} min, needs ${requiredBytes shr 20} MiB, budget ${budgetBytes shr 20} MiB)")
+
 object FfmpegMixer {
     /** samples counts stereo frames; clipped counts individual channel samples. */
     data class Result(val users: Int, val packets: Long, val samples: Long, val clipped: Long, val silent: Boolean)
@@ -45,6 +49,12 @@ object FfmpegMixer {
             val raw = temp.resolve("user.pcm")
             val stderr = temp.resolve("ffmpeg.stderr")
             val maxFrames = if (maxEndMillis > 0) maxEndMillis * SAMPLE_RATE / 1000L else 0L
+            // OOM でワーカーごと落ちると他のジョブも巻き添えになる。先に見積もって恒久失敗にする。
+            if (maxFrames > 0) {
+                val required = Math.multiplyExact(maxFrames, FRAME_BYTES.toLong())
+                val budget = (Runtime.getRuntime().maxMemory() * 0.8).toLong()
+                if (required > budget) throw RecordingTooLongException(maxEndMillis, required, budget)
+            }
             val mixer = PcmMixer(maxFrames)
             var packets = 0L
             for (packs in users) {

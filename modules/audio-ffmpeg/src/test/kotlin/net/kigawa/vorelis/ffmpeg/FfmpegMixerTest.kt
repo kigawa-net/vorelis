@@ -12,6 +12,7 @@ import kotlin.math.cos
 import net.kigawa.vorelis.audio.OpusPackWriter
 import net.kigawa.vorelis.audio.RecordedPacket
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
@@ -131,6 +132,14 @@ class FfmpegMixerTest {
         } finally {
             if (process.isAlive) process.destroyForcibly().onExit().join()
             process.outputStream.close()
+        }
+    }
+
+    @Test
+    fun `rejects a recording that cannot fit in the heap instead of crashing`() {
+        // 10^10 ms ≒ 115 日。実際にデコードする前に見積もりで弾く。
+        assertThrows(RecordingTooLongException::class.java) {
+            FfmpegMixer.mix(emptyList(), directory.resolve("too-long.ogg"), maxEndMillis = 10_000_000_000L)
         }
     }
 }
