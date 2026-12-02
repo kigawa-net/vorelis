@@ -341,14 +341,19 @@ class WorkerIntegrationTest {
     }
 
     @Test
-    fun `enabled STT transcribes the S3 mix and replaces its transcript when redelivered`() = runBlocking {
+    fun `enabled STT transcribes the S3 mix and replaces its transcript when redelivered`(@TempDir root: Path) = runBlocking {
         assumeTrue(commandAvailable("ffmpeg"), "ffmpeg is required")
+        val spool = LocalSpool(root.resolve("spool"))
         val key = recordingKey()
         val sessionId = key.sessionId
-        assertTrue(persistence.sessions.transition(sessionId, RecordingStatus.IDLE, RecordingStatus.FINALIZING))
-        val finalize = enqueueFinalize(key)
+        assertTrue(persistence.sessions.transition(sessionId, RecordingStatus.IDLE, RecordingStatus.RECORDING))
+        // 無音のミックスには文字起こしを投入しない仕様（382afd5）なので、実音声を用意する。
+        writeTone(spool, key, root, user = 3u, frequency = 440, delayMillis = 0)
 
         S3SegmentStorage.open(s3Config, credentials).use { storage ->
+            runOneClaim(UploadSegmentHandler(spool, storage, persistence))
+            assertTrue(persistence.sessions.transition(sessionId, RecordingStatus.RECORDING, RecordingStatus.FINALIZING))
+            val finalize = enqueueFinalize(key)
             val mixer = MixAudioHandler(persistence, storage, sttEnabled = true)
             runOneClaim(FinalizeRecordingHandler(persistence.sessions, persistence.jobs))
             val mix = runOneClaim(mixer).single()

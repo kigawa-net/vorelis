@@ -13,8 +13,16 @@ internal const val FRAME_BYTES = CHANNELS * Float.SIZE_BYTES
 private const val WAVE_HEADER_BYTES = 56
 private const val MAX_WAVE_FRAMES = (0xffffffffL - (WAVE_HEADER_BYTES - 8)) / FRAME_BYTES
 
-internal class PcmMixer {
-    private var samples = FloatArray(0)
+internal class PcmMixer(maxFrames: Long = 0) {
+    // 長い録音では倍々コピーのたびに一時的に 1.5 倍のメモリを使う。セッションの
+    // 長さが分かっている場合は最初から確保して、ピークを抑える（ADR 0002 追記）。
+    private var samples = FloatArray(
+        if (maxFrames > 0) {
+            (maxFrames.coerceAtMost(MAX_WAVE_FRAMES) * CHANNELS).toInt()
+        } else {
+            0
+        },
+    )
     private var sampleCount = 0
 
     fun add(startFrame: Long, pcm: FloatBuffer) {

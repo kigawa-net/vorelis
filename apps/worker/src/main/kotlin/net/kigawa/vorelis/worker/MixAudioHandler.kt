@@ -89,7 +89,10 @@ class MixAudioHandler internal constructor(
             val guild = checkNotNull(persistence.guilds.find(session.guildId))
             val channel = checkNotNull(persistence.channels.find(session.channelId))
             val key = ExportKey(guild.discordId, channel.discordId, session.id, "mixed.ogg")
-            val users = persistence.segments.listBySession(session.id).groupBy { it.userId }
+            val segments = persistence.segments.listBySession(session.id)
+            val users = segments.groupBy { it.userId }
+            // バッファを一度だけ確保するために、最後のパケットの位置を渡す。
+            val maxEndMillis = segments.maxOfOrNull { it.endMillis } ?: 0L
 
             val temp = Files.createTempDirectory("vorelis-mix-job-")
             AutoCloseable { temp.deleteRecursively() }.use {
@@ -101,7 +104,7 @@ class MixAudioHandler internal constructor(
                     }
                 }
                 val output = temp.resolve("mixed.ogg")
-                val result = runInterruptible { FfmpegMixer.mix(packs, output) }
+                val result = runInterruptible { FfmpegMixer.mix(packs, output, maxEndMillis) }
                 val bytes = Files.readAllBytes(output)
                 coroutineContext.ensureActive()
                 val storedBytes = storage.putIfAbsent(key, bytes, "audio/ogg")

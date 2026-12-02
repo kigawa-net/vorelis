@@ -22,9 +22,13 @@ object FfmpegMixer {
     /** samples counts stereo frames; clipped counts individual channel samples. */
     data class Result(val users: Int, val packets: Long, val samples: Long, val clipped: Long, val silent: Boolean)
 
-    /** Each entry in userPacks is one user's ordered list of OpusPack files. */
+    /**
+     * Each entry in userPacks is one user's ordered list of OpusPack files.
+     * [maxEndMillis] is the session-relative end of the last packet. When given, the PCM buffer is
+     * allocated once; without it the buffer grows by doubling (peak ~1.5x and more GC churn).
+     */
     @OptIn(ExperimentalPathApi::class)
-    fun mix(userPacks: Iterable<Iterable<Path>>, output: Path): Result {
+    fun mix(userPacks: Iterable<Iterable<Path>>, output: Path, maxEndMillis: Long = 0): Result {
         val users = userPacks.map { it.toList() }
         val destination = output.toAbsolutePath()
         if (Files.exists(destination)) {
@@ -40,7 +44,8 @@ object FfmpegMixer {
             val ogg = temp.resolve("user.ogg")
             val raw = temp.resolve("user.pcm")
             val stderr = temp.resolve("ffmpeg.stderr")
-            val mixer = PcmMixer()
+            val maxFrames = if (maxEndMillis > 0) maxEndMillis * SAMPLE_RATE / 1000L else 0L
+            val mixer = PcmMixer(maxFrames)
             var packets = 0L
             for (packs in users) {
                 val track = OpusPackToOgg.convert(packs, ogg)

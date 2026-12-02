@@ -37,4 +37,18 @@ class PcmMixerTest {
         assertEquals(0L, result.clipped)
         assertTrue(result.silent)
     }
+
+    @Test
+    fun `preallocated frame count produces the same samples as dynamic growth`() {
+        fun mix(mixer: PcmMixer): FloatArray {
+            mixer.add(0, FloatBuffer.wrap(floatArrayOf(0.5f, -0.5f)))
+            mixer.add(2, FloatBuffer.wrap(floatArrayOf(0.25f, -0.25f, 0.75f, -0.75f)))
+            val result = mixer.finish()
+            val samples = FloatArray(result.pcm.remaining())
+            result.pcm.get(samples)
+            return samples
+        }
+
+        assertArrayEquals(mix(PcmMixer()), mix(PcmMixer(maxFrames = 3)), 0f)
+    }
 }
