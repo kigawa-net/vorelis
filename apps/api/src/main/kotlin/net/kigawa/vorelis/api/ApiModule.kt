@@ -237,11 +237,14 @@ internal fun Application.apiModule(
             }
             authenticatedGet("/recordings/{id}/transcript", tokens, cookies, audit) { session ->
                 val id = parseUuid(call.parameters["id"])
-                val transcript = withContext(Dispatchers.IO) {
+                val (transcript, userNames) = withContext(Dispatchers.IO) {
                     reads.authorizedRecording(id, session)
-                    reads.transcript(id) ?: throw notFound()
+                    val transcript = reads.transcript(id) ?: throw notFound()
+                    transcript to reads.tracks(id)
+                        .mapNotNull { track -> track.displayName?.let { track.userId.toString() to it } }
+                        .toMap()
                 }
-                call.respond(TranscriptResponse(transcript))
+                call.respond(TranscriptResponse(transcript, userNames))
             }
             authenticatedGet("/recordings/{id}/summary", tokens, cookies, audit) { session ->
                 val id = parseUuid(call.parameters["id"])

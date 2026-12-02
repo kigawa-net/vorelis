@@ -501,6 +501,7 @@ VORELIS_STT_PER_TRACK=false
 `VORELIS_STT_API_KEY` をワーカーに渡してください。言語指定を省略すると自動判定を接続先に委ねます。
 `VORELIS_STT_PER_TRACK=true`（既定 `false`）にすると、ミックス音声ではなく話者ごとのトラックを個別に
 文字起こしし、セグメントに話者（Discord ユーザー ID）を付けます。STT の呼び出しは話者数倍になります（ADR 0034）。
+話者名は録音時点の Discord 表示名をトラックに保存し、Web では名前で表示します（取得できない場合は ID の下 4 桁）。
 タイムアウトの既定は 120 秒です。設計と制約は [ADR 0012](docs/adr/0012-transcription.md) を参照してください。
 
 ## AI 議事録（Phase 05）

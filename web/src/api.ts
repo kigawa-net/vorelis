@@ -57,7 +57,7 @@ export interface GapSummary {
 export interface RecordingDetail extends Omit<RecordingSummary, "channelId" | "participantCount"> {
   channel: { id: string; discordId: string; name: string }
   participants: { id: string; userId: string; joinedAt: string; leftAt: string | null }[]
-  tracks: { id: string; userId: string; ssrc: number; lastSeqNo: number | null }[]
+  tracks: { id: string; userId: string; ssrc: number; lastSeqNo: number | null; displayName?: string | null }[]
   segmentCount: number
   exports: RecordingExport[]
   gaps: RecordingGap[]
@@ -70,6 +70,7 @@ export interface Transcript {
   text: string | null
   durationSeconds: number | null
   segments: { startMillis: number; endMillis: number; text: string; userId?: string | null }[]
+  userNames?: Record<string, string>
 }
 
 export interface MeetingSummary {

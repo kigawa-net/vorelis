@@ -216,6 +216,8 @@ private suspend fun startGuild(
             persistence, spool, guildId, guild.name, channelId, channel.name, config.segmentMillis, consent, metrics,
             ReconnectPolicy(config.reconnectAttempts, config.reconnectInitialMillis),
             config.gapMinMillis, config.sinkCapacity, tracer,
+            // 話者名は録音時点のスナップショット。VOICE キャッシュに載っている VC 参加者から引く。
+            displayNameFor = { userId -> guild.getMemberById(userId.toString())?.effectiveName },
         )
         return PreparedRecording(
             recording.sessionId, channelId,

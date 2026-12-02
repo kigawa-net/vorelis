@@ -31,6 +31,8 @@ internal fun prepareRecording(
     gapMinMillis: Long = DEFAULT_GAP_MIN_MILLIS,
     sinkCapacity: Int = AsyncSegmentSink.DEFAULT_CAPACITY,
     tracer: Tracer = OpenTelemetry.noop().getTracer("vorelis-bot"),
+    /** Resolves the speaker's Discord display name when their track is first seen. */
+    displayNameFor: (ULong) -> String? = { null },
 ): RecordingRun {
     val guild = persistence.guilds.upsert(guildId, guildName)
     val channel = persistence.channels.upsert(guild.id, channelId, channelName)
@@ -38,7 +40,9 @@ internal fun prepareRecording(
     // One upsert per speaker stream, shared by packet-gap recording and segment publishing.
     val tracks = ConcurrentHashMap<Pair<ULong, UInt>, UUID>()
     fun trackFor(userId: ULong, ssrc: UInt): UUID =
-        tracks.getOrPut(userId to ssrc) { persistence.tracks.upsert(session.id, userId, ssrc).id }
+        tracks.getOrPut(userId to ssrc) {
+            persistence.tracks.upsert(session.id, userId, ssrc, displayNameFor(userId)).id
+        }
     val gapSink = object : PacketGapSink {
         override fun trackFor(userId: ULong, ssrc: UInt) = trackFor(userId, ssrc)
         override fun record(trackId: UUID, startMillis: Long, endMillis: Long) {

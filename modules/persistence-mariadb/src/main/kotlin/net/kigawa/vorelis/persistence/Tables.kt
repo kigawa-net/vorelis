@@ -44,6 +44,9 @@ internal object Tracks : UuidTable("recording_tracks") {
     val userId = ulong("user_id")
     val ssrc = uinteger("ssrc")
     val lastSeqNo = long("last_seq_no").nullable()
+
+    /** Discord の表示名（録音時点のスナップショット）。名前を取得できなかった録音では NULL。 */
+    val displayName = varchar("display_name", 255).nullable()
 }
 
 internal object Segments : UuidTable("recording_segments") {
