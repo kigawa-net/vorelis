@@ -112,8 +112,11 @@ class TranscriptRepository internal constructor(private val database: Database) 
         TranscriptTracks.selectAll().where { TranscriptTracks.transcriptId eq transcriptId }.count()
     }
 
-    /** Rebuilds the full text (time-ordered segments joined by newlines) and the duration from all segments. */
-    fun rebuildText(transcriptId: UUID): Unit = transaction(database) {
+    /**
+     * Rebuilds the full text (time-ordered segments joined by newlines) and the duration from all segments.
+     * Returns the rebuilt text so callers can skip work that would only see an empty transcript.
+     */
+    fun rebuildText(transcriptId: UUID): String = transaction(database) {
         requireNotNull(Transcripts.select(Transcripts.id).where { Transcripts.id eq transcriptId }.forUpdate().singleOrNull()) {
             "Transcript does not exist"
         }
@@ -129,6 +132,7 @@ class TranscriptRepository internal constructor(private val database: Database) 
             it[Transcripts.fullText] = text
             it[Transcripts.durationSeconds] = duration
         }
+        text
     }
 
     fun findBySession(sessionId: UUID): Transcript? =

@@ -146,7 +146,8 @@ class MariaDbPersistence private constructor(
         summaryEnabled: Boolean,
     ): Unit = transaction(database) {
         transcripts.save(sessionId, language, model, text, durationSeconds, segments)
-        if (summaryEnabled) {
+        // 無音や空の文字起こしに議事録を書かせると、LLM が内容のない文章を作るだけになる。
+        if (summaryEnabled && text.isNotBlank()) {
             jobs.enqueue(
                 JobTypes.GENERATE_SUMMARY,
                 buildJsonObject { put("sessionId", sessionId.toString()) },
@@ -173,8 +174,8 @@ class MariaDbPersistence private constructor(
         val id = transcripts.ensure(sessionId, language, model)
         transcripts.replaceSegments(id, userId, segments)
         if (transcripts.completedTrackCount(id) < totalSpeakers) return@transaction false
-        transcripts.rebuildText(id)
-        if (summaryEnabled) {
+        val text = transcripts.rebuildText(id)
+        if (summaryEnabled && text.isNotBlank()) {
             jobs.enqueue(
                 JobTypes.GENERATE_SUMMARY,
                 buildJsonObject { put("sessionId", sessionId.toString()) },

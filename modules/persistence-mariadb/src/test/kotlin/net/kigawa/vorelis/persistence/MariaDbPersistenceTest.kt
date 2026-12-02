@@ -557,10 +557,48 @@ class MariaDbPersistenceTest {
         assertTrue(queue.claim("worker", lease).isEmpty())
     }
 
+    @Test
+    fun `empty transcription does not enqueue a summary job`() {
+        val sessionId = session(240u).id
+        persistence.saveTranscript(sessionId, "ja", "model", "  \n ", 0.1, emptyList(), summaryEnabled = true)
+        assertFalse(queue.hasOutstanding(sessionId, JobTypes.GENERATE_SUMMARY))
+        deleteTranscripts(sessionId)
+    }
+
+    @Test
+    fun `speech transcription enqueues one summary job`() {
+        val sessionId = session(241u).id
+        persistence.saveTranscript(
+            sessionId, "ja", "model", "こんにちは", 1.0,
+            listOf(TranscriptSegment(0, 1000, "こんにちは")), summaryEnabled = true,
+        )
+        assertTrue(queue.hasOutstanding(sessionId, JobTypes.GENERATE_SUMMARY))
+        deleteTranscripts(sessionId)
+    }
+
+    @Test
+    fun `silent per-speaker tracks do not enqueue a summary job`() {
+        val sessionId = session(242u).id
+        val completed = persistence.saveTrackTranscript(
+            sessionId, 1uL, "ja", "model", emptyList(), 1, summaryEnabled = true,
+        )
+        assertTrue(completed)
+        assertFalse(queue.hasOutstanding(sessionId, JobTypes.GENERATE_SUMMARY))
+        deleteTranscripts(sessionId)
+    }
+
     private fun session(discordId: ULong): RecordingSession {
         val guild = persistence.guilds.upsert(discordId, "Guild")
         val channel = persistence.channels.upsert(guild.id, discordId + 1000u, "Channel")
         return persistence.sessions.create(guild.id, channel.id)
+    }
+
+    private fun deleteTranscripts(sessionId: UUID) {
+        val hex = "UNHEX(REPLACE('$sessionId', '-', ''))"
+        execute("DELETE FROM transcript_segments WHERE transcript_id IN (SELECT id FROM transcripts WHERE session_id = $hex)")
+        execute("DELETE FROM transcript_tracks WHERE transcript_id IN (SELECT id FROM transcripts WHERE session_id = $hex)")
+        execute("DELETE FROM transcripts WHERE session_id = $hex")
+        execute("DELETE FROM processing_jobs WHERE session_id = $hex")
     }
 
     private fun enqueue(key: String, runAt: Instant? = null, maxAttempts: Int = 5) =
