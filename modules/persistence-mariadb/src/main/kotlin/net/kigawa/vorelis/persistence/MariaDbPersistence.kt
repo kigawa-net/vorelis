@@ -17,6 +17,10 @@ class DatabaseConfig(
     val databaseName: String,
     val user: String,
     private val password: String,
+    /** Hikari pool ceiling per process. The DB user cap is shared by all pods, so keep this small. */
+    val maxPoolSize: Int = 5,
+    /** Steady-state floor per process. Idle extras above this are released. */
+    val minIdle: Int = 2,
 ) {
     init {
         require(host.matches(Regex("[A-Za-z0-9.-]+|\\[[0-9A-Fa-f:]+\\]"))) { "Invalid VORELIS_DB_HOST" }
@@ -31,6 +35,10 @@ class DatabaseConfig(
         password = this@DatabaseConfig.password
         connectionInitSql = "SET SESSION time_zone = '+00:00'"
         transactionIsolation = "TRANSACTION_READ_COMMITTED"
+        // Hikari defaults to 10/10 per process; api x2 + worker + bot would hold 40 against a
+        // shared per-user cap. Cap each pool so the four pods stay well under it together.
+        maximumPoolSize = this@DatabaseConfig.maxPoolSize
+        minimumIdle = this@DatabaseConfig.minIdle.coerceAtMost(this@DatabaseConfig.maxPoolSize)
     }
 
     companion object {
@@ -48,6 +56,10 @@ class DatabaseConfig(
                 databaseName = required("VORELIS_DB_NAME"),
                 user = required("VORELIS_DB_USER"),
                 password = required("VORELIS_DB_PASSWORD"),
+                maxPoolSize = environment["VORELIS_DB_MAX_POOL_SIZE"]?.toIntOrNull()
+                    ?.takeIf { it in 1..32 } ?: 5,
+                minIdle = environment["VORELIS_DB_MIN_IDLE"]?.toIntOrNull()
+                    ?.takeIf { it in 1..32 } ?: 2,
             )
         }
     }
