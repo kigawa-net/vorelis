@@ -365,6 +365,7 @@ td { font-variant-numeric: tabular-nums; }
 .live-track-status { font-weight: 700; }
 .live-track-status.receiving { color: var(--success); }
 .live-track-status.stopped { color: var(--danger); }
+.live-row-warning > *:first-child { box-shadow: inset 3px 0 0 var(--danger); }
 
 .pagination {
   display: flex;

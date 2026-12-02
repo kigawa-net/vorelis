@@ -91,6 +91,18 @@ describe("Live sessions", () => {
     expect(screen.getByText("パケットロス")).toBeTruthy()
   })
 
+  it("marks a session when a track stops receiving", async () => {
+    await open("/live")
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000) })
+    const row = screen.getByRole("row", { name: /voice-a/ })
+    expect(row.className).toBe("live-row-warning")
+    await act(async () => {
+      screen.getByRole("button", { name: "内訳" }).click()
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    expect(screen.getByText("停止")).toBeTruthy()
+  })
+
   it("polls every 10 seconds, refreshes manually, and stops polling after unmount", async () => {
     await open("/live")
     await act(async () => { await vi.advanceTimersByTimeAsync(10_000) })

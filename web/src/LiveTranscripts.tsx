@@ -12,6 +12,8 @@ const gapReasonLabels: Record<string, string> = {
   "packet.loss": "パケットロス",
   "voice.disconnected": "接続断",
 }
+
+type TrackProgress = { advanced: boolean | null; lastAdvancedAt: number | null }
 const liveLimit = 100
 export const transcriptPageSize = 20
 
@@ -85,7 +87,8 @@ export function LivePage() {
   const detailById = new Map(details.flatMap((detail) => detail ? [[detail.id, detail] as const] : []))
   // Track lastSeqNo between refreshes to tell "受信中" from "停止".
   const previousSequences = useRef(new Map<string, number | null>())
-  const [trackProgress, setTrackProgress] = useState(new Map<string, boolean | null>())
+  const lastAdvancedAt = useRef(new Map<string, number>())
+  const [trackProgress, setTrackProgress] = useState(new Map<string, TrackProgress>())
   const [openId, setOpenId] = useState<string | null>(null)
 
   useEffect(() => {
@@ -95,7 +98,7 @@ export function LivePage() {
   useEffect(() => {
     const previous = previousSequences.current
     const nextSequences = new Map<string, number | null>()
-    const nextProgress = new Map<string, boolean | null>()
+    const nextProgress = new Map<string, TrackProgress>()
     for (const detail of details) {
       if (!detail) continue
       for (const track of detail.tracks) {
@@ -103,8 +106,9 @@ export function LivePage() {
         const before = previous.get(key)
         const advanced = before === undefined ? null
           : track.lastSeqNo != null && before != null && track.lastSeqNo > before
+        if (advanced) lastAdvancedAt.current.set(key, Date.now())
         nextSequences.set(key, track.lastSeqNo)
-        nextProgress.set(key, advanced)
+        nextProgress.set(key, { advanced, lastAdvancedAt: lastAdvancedAt.current.get(key) ?? null })
       }
     }
     previousSequences.current = nextSequences
@@ -142,9 +146,12 @@ export function LivePage() {
               <tbody>
                 {recordings.map((recording) => {
                   const detail = detailById.get(recording.id)
+                  const stalled = detail?.tracks.some(
+                    (track) => trackProgress.get(`${recording.id}:${track.id}`)?.advanced === false,
+                  )
                   return (
                     <Fragment key={recording.id}>
-                      <tr>
+                      <tr className={stalled ? "live-row-warning" : undefined}>
                         <th scope="row">
                           <Link to={{
                             pathname: `/recordings/${encodeURIComponent(recording.id)}`,
@@ -180,11 +187,13 @@ export function LivePage() {
                                   <ul className="detail-list">
                                     {detail.tracks.map((track) => {
                                       const progress = trackProgress.get(`${recording.id}:${track.id}`)
-                                      const status = progress == null ? "計測中"
+                                      const status = progress == null || progress.advanced === null ? "計測中"
                                         : track.lastSeqNo == null ? "未受信"
-                                          : progress ? "受信中" : "停止"
+                                          : progress.advanced ? "受信中"
+                                            : progress.lastAdvancedAt == null ? "停止"
+                                              : `停止（最終受信 ${formatNumber(Math.max(0, Math.floor((now - progress.lastAdvancedAt) / 1000)))} 秒前）`
                                       const className = track.lastSeqNo == null ? ""
-                                        : progress === false ? "stopped" : progress ? "receiving" : ""
+                                        : progress?.advanced === false ? "stopped" : progress?.advanced ? "receiving" : ""
                                       return (
                                         <li key={track.id}>
                                           <strong>{track.displayName || `ユーザー ${track.userId}`}</strong>
