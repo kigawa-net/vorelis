@@ -53,6 +53,14 @@ fun main() {
                                 override suspend fun read(key: ExportKey, firstByte: Long, lastByte: Long): ByteArray =
                                     storage.getRange(key, firstByte, lastByte)
                             },
+                            exportStreamer = object : ExportStreamer {
+                                override suspend fun stream(
+                                    key: ExportKey,
+                                    firstByte: Long,
+                                    lastByte: Long,
+                                    sink: suspend (ByteArray) -> Unit,
+                                ) = storage.stream(key, firstByte, lastByte, sink = sink)
+                            },
                         )
                     }.start(wait = true)
                 }

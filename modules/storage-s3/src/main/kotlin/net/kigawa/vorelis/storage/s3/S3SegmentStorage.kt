@@ -11,6 +11,7 @@ import aws.sdk.kotlin.services.s3.presigners.presignGetObject
 import aws.smithy.kotlin.runtime.auth.awscredentials.CredentialsProvider
 import aws.smithy.kotlin.runtime.content.ByteStream
 import aws.smithy.kotlin.runtime.content.toByteArray
+import aws.smithy.kotlin.runtime.content.toInputStream
 import aws.smithy.kotlin.runtime.http.HttpStatusCode
 import aws.smithy.kotlin.runtime.http.response.HttpResponse
 import aws.smithy.kotlin.runtime.net.url.Url
@@ -83,6 +84,37 @@ class S3SegmentStorage internal constructor(
             }
             checkNotNull(client.headObject(request).contentLength) { "Missing content length for $key" }
         }
+
+    /**
+     * Streams the inclusive byte range of a stored export to [sink] in chunks instead of buffering it in memory.
+     * Used for long recordings, where a whole-object byte array can approach the process memory limit.
+     */
+    suspend fun stream(
+        key: ExportKey,
+        firstByte: Long,
+        lastByte: Long,
+        chunkSize: Int = 64 * 1024,
+        sink: suspend (ByteArray) -> Unit,
+    ) = perform({ S3ExportStorageException("stream", key, it) }) {
+        require(firstByte >= 0 && lastByte >= firstByte && chunkSize > 0) {
+            "Invalid stream range $firstByte-$lastByte (chunk $chunkSize)"
+        }
+        val request = GetObjectRequest {
+            bucket = this@S3SegmentStorage.bucket
+            this.key = key.toString()
+            range = "bytes=$firstByte-$lastByte"
+        }
+        client.getObject(request) { response ->
+            checkNotNull(response.body) { "Missing S3 response body" }.toInputStream().use { input ->
+                val buffer = ByteArray(chunkSize)
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    if (read > 0) sink(buffer.copyOf(read))
+                }
+            }
+        }
+    }
 
     /** Reads the inclusive byte range of a stored export. */
     suspend fun getRange(key: ExportKey, firstByte: Long, lastByte: Long): ByteArray =

@@ -149,6 +149,23 @@ class ApiRoutesTest {
                         return exportBytes.copyOfRange(firstByte.toInt(), lastByte.toInt() + 1)
                     }
                 },
+                exportStreamer = object : ExportStreamer {
+                    override suspend fun stream(
+                        key: ExportKey,
+                        firstByte: Long,
+                        lastByte: Long,
+                        sink: suspend (ByteArray) -> Unit,
+                    ) {
+                        assertEquals(reads.keyA, key)
+                        // 2 バイトずつ渡し、チャンク分割でも本文が壊れないことを確かめる。
+                        var index = firstByte.toInt()
+                        while (index <= lastByte.toInt()) {
+                            val end = minOf(index + 2, lastByte.toInt() + 1)
+                            sink(exportBytes.copyOfRange(index, end))
+                            index = end
+                        }
+                    }
+                },
             )
         }
         val url = "/api/v1/recordings/${reads.recordingA.id}/exports/${reads.exportA.id}/content"

@@ -22,6 +22,7 @@ import io.ktor.server.request.path
 import io.ktor.server.response.header
 import io.ktor.server.response.respond
 import io.ktor.server.response.respondBytes
+import io.ktor.server.response.respondOutputStream
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.RoutingContext
@@ -59,6 +60,11 @@ internal interface ExportRangeReader {
     suspend fun read(key: ExportKey, firstByte: Long, lastByte: Long): ByteArray
 }
 
+/** Streams a byte range of a stored export without buffering the whole object in memory. */
+internal interface ExportStreamer {
+    suspend fun stream(key: ExportKey, firstByte: Long, lastByte: Long, sink: suspend (ByteArray) -> Unit)
+}
+
 internal fun Application.apiModule(
     web: WebConfig,
     authorization: DiscordAuthorization,
@@ -67,10 +73,11 @@ internal fun Application.apiModule(
     reads: RecordingReads,
     loadExport: suspend (ExportKey) -> ByteArray = { throw notFound() },
     exportRange: ExportRangeReader? = null,
+    exportStreamer: ExportStreamer? = null,
     signDownload: suspend (ExportKey, Duration, Boolean) -> String,
 ) = apiModule(
     web, authorization, tokens, oauth, reads, ApiMetrics(),
-    loadExport = loadExport, exportRange = exportRange, signDownload = signDownload,
+    loadExport = loadExport, exportRange = exportRange, exportStreamer = exportStreamer, signDownload = signDownload,
 )
 
 internal fun Application.apiModule(
@@ -89,6 +96,7 @@ internal fun Application.apiModule(
     tracer: io.opentelemetry.api.trace.Tracer? = null,
     loadExport: suspend (ExportKey) -> ByteArray = { throw notFound() },
     exportRange: ExportRangeReader? = null,
+    exportStreamer: ExportStreamer? = null,
     signDownload: suspend (ExportKey, Duration, Boolean) -> String,
 ) {
     val logger = environment.log
@@ -273,23 +281,32 @@ internal fun Application.apiModule(
                 if (attachment) {
                     call.response.header(HttpHeaders.ContentDisposition, "attachment; filename=\"${key.path}\"")
                 }
+                val total = if (exportRange != null) withContext(Dispatchers.IO) { exportRange.size(key) } else null
+                if (total != null) call.response.header(HttpHeaders.AcceptRanges, "bytes")
                 val requestedRange = call.request.headers[HttpHeaders.Range]
-                if (exportRange == null || requestedRange == null) {
-                    if (exportRange != null) call.response.header(HttpHeaders.AcceptRanges, "bytes")
-                    val bytes = withContext(Dispatchers.IO) { loadExport(key) }
-                    call.respondBytes(bytes, ContentType("audio", "ogg"))
+                val range = if (requestedRange != null && total != null) {
+                    parseByteRange(requestedRange, total) ?: run {
+                        call.response.header(HttpHeaders.ContentRange, "bytes */$total")
+                        throw rangeNotSatisfiable()
+                    }
+                } else {
+                    null
+                }
+                val firstByte = range?.firstByte ?: 0L
+                val lastByte = range?.lastByte ?: total?.minus(1) ?: 0L
+                val status = if (range != null) HttpStatusCode.PartialContent else HttpStatusCode.OK
+                if (range != null) {
+                    call.response.header(HttpHeaders.ContentRange, "bytes ${range.firstByte}-${range.lastByte}/$total")
+                }
+                if (exportStreamer != null && total != null && total > 0) {
+                    // 長い録音を丸ごとメモリに載せない（API のメモリ上限は 512Mi）。
+                    call.respondOutputStream(ContentType("audio", "ogg"), status, lastByte - firstByte + 1) {
+                        exportStreamer.stream(key, firstByte, lastByte) { chunk -> write(chunk) }
+                    }
                     return@authenticatedGet
                 }
-                call.response.header(HttpHeaders.AcceptRanges, "bytes")
-                val total = withContext(Dispatchers.IO) { exportRange.size(key) }
-                val range = parseByteRange(requestedRange, total)
-                if (range == null) {
-                    call.response.header(HttpHeaders.ContentRange, "bytes */$total")
-                    throw rangeNotSatisfiable()
-                }
-                val bytes = withContext(Dispatchers.IO) { exportRange.read(key, range.firstByte, range.lastByte) }
-                call.response.header(HttpHeaders.ContentRange, "bytes ${range.firstByte}-${range.lastByte}/$total")
-                call.respondBytes(bytes, ContentType("audio", "ogg"), HttpStatusCode.PartialContent)
+                val bytes = withContext(Dispatchers.IO) { loadExport(key) }
+                call.respondBytes(bytes, ContentType("audio", "ogg"), status)
             }
             authenticatedGet("/recordings/{id}/exports/{exportId}/download", tokens, cookies, audit) { session ->
                 val id = parseUuid(call.parameters["id"])
