@@ -3,6 +3,7 @@ import { Link, useLoaderData, useNavigation, useRevalidator, useSearchParams } f
 import type { LoaderFunctionArgs } from "react-router"
 import { api } from "./api"
 import { formatDuration, formatElapsed, formatNumber, formatTime } from "./format"
+import { PageHeading } from "./PageHeading"
 import { StatusBadge } from "./Recordings"
 
 export const liveStatuses = ["RECORDING", "RECONNECTING", "CONNECTING"]
@@ -55,15 +56,14 @@ export function LivePage() {
 
   return (
     <>
-      <header className="page-heading">
-        <h1>Live sessions</h1>
+      <PageHeading title="Live sessions" description="現在録音中・接続中のセッションです。10 秒ごとに自動更新します。">
         {guildId && <GuildPicker guilds={guilds} guildId={guildId} />}
         <button type="button" onClick={() => { setNow(Date.now()); void revalidator.revalidate() }}
           disabled={revalidator.state === "loading"}>更新</button>
-      </header>
+      </PageHeading>
       <section className="panel" aria-label="録音中のセッション" aria-busy={revalidator.state === "loading"}>
         {guildId && recordings.length ? (
-          <div className="table-scroll">
+          <div className="table-scroll" role="region" aria-label="録音中のセッション" tabIndex={0}>
             <table>
               <thead>
                 <tr><th>チャンネル</th><th>状態</th><th>開始時刻</th><th>経過時間</th><th>参加者数</th></tr>
@@ -100,13 +100,12 @@ export function TranscriptsPage() {
 
   return (
     <>
-      <header className="page-heading">
-        <h1>Transcripts</h1>
+      <PageHeading title="Transcripts" description="文字起こしが作成された録音の一覧です。">
         {guildId && <GuildPicker guilds={guilds} guildId={guildId} />}
-      </header>
+      </PageHeading>
       <section className="panel" aria-label="文字起こし一覧" aria-busy={state === "loading"}>
         {guildId && recordings.length ? (
-          <div className="table-scroll">
+          <div className="table-scroll" role="region" aria-label="文字起こし一覧" tabIndex={0}>
             <table>
               <thead>
                 <tr><th>録音</th><th>チャンネル</th><th>開始時刻</th><th>長さ</th></tr>

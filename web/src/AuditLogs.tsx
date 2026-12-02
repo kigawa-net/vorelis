@@ -4,6 +4,7 @@ import { useState } from "react"
 import { api, ApiError } from "./api"
 import { detailEntries, detailSummary } from "./auditDetails"
 import { formatNumber, formatTime } from "./format"
+import { PageHeading } from "./PageHeading"
 
 const pageSize = 50
 const actionPattern = /^[a-z0-9_.]{1,64}$/
@@ -100,8 +101,7 @@ export function AuditLogs() {
 
   return (
     <>
-      <header className="page-heading">
-        <h1>Audit Logs</h1>
+      <PageHeading title="Audit Logs" description="録音・権限・ポリシー操作の履歴を新しい順に表示します。">
         {guildId && (
           <label className="guild-picker">
             Guild
@@ -110,7 +110,7 @@ export function AuditLogs() {
             </select>
           </label>
         )}
-      </header>
+      </PageHeading>
       {guildId && (
         <form className="panel audit-filters" aria-label="監査ログの絞り込み" onSubmit={submit}
           key={`${guildId}|${filters.action}|${filters.from}|${filters.to}`}>
@@ -133,7 +133,7 @@ export function AuditLogs() {
         ) : denied ? (
           <p className="message error" role="alert">この Guild の監査ログを閲覧する権限がありません。</p>
         ) : page.length ? (
-          <div className="table-scroll">
+          <div className="table-scroll" role="region" aria-label="監査ログ一覧" tabIndex={0}>
             <table>
               <thead>
                 <tr><th>時刻</th><th>action</th><th>実行者</th><th>詳細</th></tr>

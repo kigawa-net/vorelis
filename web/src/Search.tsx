@@ -5,6 +5,7 @@ import type { LoaderFunctionArgs } from "react-router"
 import { api } from "./api"
 import type { SearchResponse } from "./api"
 import { formatClock, formatNumber } from "./format"
+import { PageHeading } from "./PageHeading"
 
 export const searchMaxLength = 100
 const searchLimit = 50
@@ -98,7 +99,7 @@ function SearchResults({ guildId, query, response }: { guildId: string; query: s
     return <p className="message" role="status">検索結果はありません。</p>
   }
   return (
-    <div className="table-scroll">
+    <div className="table-scroll" role="region" aria-label="検索結果" tabIndex={0}>
       <table>
         <thead>
           <tr><th>時刻</th><th>発言</th><th>話者</th><th>録音</th></tr>
@@ -152,10 +153,9 @@ export function SearchPage() {
         <span aria-hidden="true">/</span>
         <span aria-current="page">検索</span>
       </nav>
-      <header className="page-heading">
-        <h1>検索</h1>
+      <PageHeading title="検索" description="文字起こしから発言を検索します。">
         {guildId && <SearchBox guildId={guildId} initialValue={query} />}
-      </header>
+      </PageHeading>
       {body}
     </>
   )

@@ -258,6 +258,18 @@ input[type="datetime-local"]:focus-visible {
   gap: 1rem;
   margin-bottom: 1.4rem;
 }
+.heading-copy { min-width: 0; }
+.page-description { margin-top: .35rem; color: var(--muted); font-size: .92rem; }
+.heading-actions {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: .6rem;
+  min-width: 0;
+}
+.heading-actions .search-box { flex: 1 1 20rem; margin-bottom: 0; }
 .guild-picker {
   display: inline-flex;
   align-items: center;
@@ -550,6 +562,8 @@ mark { padding: 0 .12rem; border-radius: .2rem; background: #fbe7a3; color: inhe
 
   .workspace { padding: 1.25rem 1rem 3rem; }
   .page-heading { align-items: flex-start; }
+  .heading-actions { flex-basis: 100%; justify-content: flex-start; }
+  .page-description { font-size: .86rem; }
   .detail-grid { grid-template-columns: minmax(0, 1fr); }
   .metadata { padding: 1rem; }
   .pagination { justify-content: space-between; }

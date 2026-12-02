@@ -2,6 +2,7 @@ import { Link, useLoaderData, useNavigation, useSearchParams } from "react-route
 import type { LoaderFunctionArgs } from "react-router"
 import { api } from "./api"
 import { formatDuration, formatNumber, formatTime } from "./format"
+import { PageHeading } from "./PageHeading"
 import { SearchBox } from "./Search"
 
 const pageSize = 20
@@ -45,8 +46,7 @@ export function Recordings() {
 
   return (
     <>
-      <header className="page-heading">
-        <h1>Recordings</h1>
+      <PageHeading title="Recordings" description="Guild の録音を新しい順に表示します。">
         {guildId && (
           <label className="guild-picker">
             Guild
@@ -55,11 +55,11 @@ export function Recordings() {
             </select>
           </label>
         )}
-      </header>
+      </PageHeading>
       {guildId && <SearchBox guildId={guildId} />}
       <section className="panel" aria-label="録音一覧" aria-busy={state === "loading"}>
         {guildId && page.length ? (
-          <div className="table-scroll">
+          <div className="table-scroll" role="region" aria-label="録音一覧" tabIndex={0}>
             <table>
               <thead>
                 <tr><th>チャンネル</th><th>開始時刻</th><th>長さ</th><th>状態</th><th>参加者数</th></tr>

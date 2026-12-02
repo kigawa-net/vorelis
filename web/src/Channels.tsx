@@ -3,6 +3,7 @@ import type { LoaderFunctionArgs } from "react-router"
 import { useState } from "react"
 import { api, ApiError } from "./api"
 import type { Policies, PolicySettings } from "./api"
+import { PageHeading } from "./PageHeading"
 
 type Channel = { id: string; discordId: string; name: string }
 
@@ -172,7 +173,7 @@ export function ChannelsPage() {
   if (!guildId || !policies) {
     return (
       <>
-        <header className="page-heading"><h1>Channels</h1></header>
+        <PageHeading title="Channels" description="自動録音の既定ポリシーとチャンネル別の上書きを設定します。" />
         <section className="panel">
           {denied
             ? <p className="message error" role="alert">この Guild のポリシーを閲覧する権限がありません。</p>
@@ -189,15 +190,14 @@ export function ChannelsPage() {
 
   return (
     <>
-      <header className="page-heading">
-        <h1>Channels</h1>
+      <PageHeading title="Channels" description="自動録音の既定ポリシーとチャンネル別の上書きを設定します。">
         <label className="guild-picker">
           Guild
           <select value={guildId} onChange={(event) => { setEditing(null); setNotice(""); setSearchParams({ guildId: event.target.value }) }}>
             {manageable.map((guild) => <option key={guild.id} value={guild.id}>{guild.name || guild.discordId}</option>)}
           </select>
         </label>
-      </header>
+      </PageHeading>
       <p className="panel policy-note" role="note">
         変更はボットが次にポリシーを読み込んだときに反映されます（ボットの起動時、または Discord の /record auto コマンド実行時）。
         録音中のセッションには影響しません。
@@ -209,7 +209,7 @@ export function ChannelsPage() {
         {channels.length === 0 ? (
           <p className="message" role="status">チャンネルがまだ登録されていません。</p>
         ) : (
-          <div className="table-scroll">
+          <div className="table-scroll" role="region" aria-label="チャンネル別の上書き" tabIndex={0}>
             <table>
               <thead><tr><th>チャンネル</th><th>状態</th><th></th></tr></thead>
               <tbody>

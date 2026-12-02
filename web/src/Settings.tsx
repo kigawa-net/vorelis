@@ -1,6 +1,7 @@
-import { useLoaderData } from "react-router"
+import { Link, useLoaderData } from "react-router"
 import type { LoaderFunctionArgs } from "react-router"
 import { api } from "./api"
+import { PageHeading } from "./PageHeading"
 
 export const runbookUrl = "https://github.com/kigawa-net/vorelis/blob/main/docs/operations/first-connection.md"
 
@@ -18,11 +19,11 @@ export function SettingsPage() {
   const s = useLoaderData<typeof loadSettings>() as Awaited<ReturnType<typeof loadSettings>>
   return (
     <section>
-      <header className="page-heading"><h1>Settings</h1></header>
+      <PageHeading title="Settings" description="API プロセスの設定を表示します（読み取り専用）。" />
       <p className="panel policy-note" role="note">
         これらの値は環境変数で設定され、この画面からは変更できません。
         表示は API プロセスの環境変数に基づきます。bot / worker の環境変数が異なる場合、実際の動作とは一致しないことがあります。
-        録音ポリシーは <a href="/channels">Channels</a> 画面で編集できます。
+        録音ポリシーは <Link to="/channels">Channels</Link> 画面で編集できます。
         設定方法は <a href={runbookUrl} target="_blank" rel="noreferrer">運用手順書（docs/operations/first-connection.md）</a> を参照してください。
       </p>
       <div className="settings-grid">
