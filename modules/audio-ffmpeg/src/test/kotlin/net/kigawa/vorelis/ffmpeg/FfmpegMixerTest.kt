@@ -168,4 +168,22 @@ class FfmpegMixerTest {
             FfmpegMixer.mix(emptyList(), directory.resolve("too-long.ogg"), maxEndMillis = 10_000_000_000L)
         }
     }
+
+    @Test
+    fun `forced disk spill produces the same mix as the heap`() {
+        assumeTrue(isAvailable("ffmpeg") && isAvailable("ffprobe"), "ffmpeg and ffprobe are required")
+        val pack = writeTonePack(1, 440, 0, "spill")
+        val heapOutput = directory.resolve("heap.ogg")
+        val spillOutput = directory.resolve("spill.ogg")
+
+        val heap = FfmpegMixer.mix(
+            listOf(listOf(pack)), heapOutput, maxEndMillis = 1_000, spillThresholdBytes = Long.MAX_VALUE,
+        )
+        val spilled = FfmpegMixer.mix(
+            listOf(listOf(pack)), spillOutput, maxEndMillis = 1_000, spillThresholdBytes = 1,
+        )
+
+        assertEquals(heap, spilled)
+        assertEquals("OggS", Files.readAllBytes(spillOutput).decodeToString(0, 4))
+    }
 }

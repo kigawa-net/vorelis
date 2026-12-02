@@ -1,11 +1,14 @@
 package net.kigawa.vorelis.ffmpeg
 
 import java.nio.FloatBuffer
+import java.nio.file.Files
+import java.nio.file.Path
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 
 class PcmMixerTest {
     @Test
@@ -20,9 +23,7 @@ class PcmMixerTest {
         assertEquals(4L, result.frames)
         assertEquals(2L, result.clipped)
         assertFalse(result.silent)
-        val samples = FloatArray(result.pcm.remaining())
-        result.pcm.get(samples)
-        assertArrayEquals(floatArrayOf(0f, 0f, 1f, -1f, 0.75f, -0.75f, 0.25f, -0.25f), samples, 0f)
+        assertArrayEquals(floatArrayOf(0f, 0f, 1f, -1f, 0.75f, -0.75f, 0.25f, -0.25f), result.toFloatArray(), 0f)
     }
 
     @Test
@@ -43,12 +44,42 @@ class PcmMixerTest {
         fun mix(mixer: PcmMixer): FloatArray {
             mixer.add(0, FloatBuffer.wrap(floatArrayOf(0.5f, -0.5f)))
             mixer.add(2, FloatBuffer.wrap(floatArrayOf(0.25f, -0.25f, 0.75f, -0.75f)))
-            val result = mixer.finish()
-            val samples = FloatArray(result.pcm.remaining())
-            result.pcm.get(samples)
-            return samples
+            return mixer.finish().toFloatArray()
         }
 
         assertArrayEquals(mix(PcmMixer()), mix(PcmMixer(maxFrames = 3)), 0f)
+    }
+
+    @Test
+    fun `disk backed buffer matches the heap buffer across segment boundaries`(@TempDir directory: Path) {
+        fun run(buffer: PcmBuffer): Pair<PcmStats, List<Float>> {
+            buffer.add(0, FloatBuffer.wrap(floatArrayOf(0.5f, -0.5f, 0.25f, -0.25f)))
+            buffer.add(2, FloatBuffer.wrap(floatArrayOf(0.75f, -0.75f, 1.5f, -1.5f)))
+            val stats = buffer.clamp()
+            val samples = List((stats.frames * CHANNELS).toInt()) { buffer.get(it.toLong()) }
+            return stats to samples
+        }
+
+        val heap = run(HeapPcmBuffer(4))
+        // segmentFrames = 1 にして、毎フレームでマッピングをまたがせる。
+        val spilled = run(FilePcmBuffer(directory.resolve("mix.pcm"), capacityFrames = 4, segmentFrames = 1))
+
+        assertEquals(heap.first, spilled.first)
+        assertEquals(heap.second, spilled.second)
+        assertEquals((4 * CHANNELS).toInt(), spilled.second.size)
+    }
+
+    @Test
+    fun `wave output is identical whether the samples are on the heap or on disk`(@TempDir directory: Path) {
+        fun render(spill: Path?): ByteArray {
+            val mixer = PcmMixer(maxFrames = 3, spillFile = spill)
+            mixer.add(0, FloatBuffer.wrap(floatArrayOf(0.1f, 0.2f)))
+            mixer.add(1, FloatBuffer.wrap(floatArrayOf(0.3f, -0.4f, 0.5f, -0.6f)))
+            val output = directory.resolve(if (spill == null) "heap.wav" else "spilled.wav")
+            mixer.finish().writeWave(output)
+            return Files.readAllBytes(output)
+        }
+
+        assertArrayEquals(render(null), render(directory.resolve("mix.pcm")))
     }
 }
