@@ -4,6 +4,7 @@ import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.runBlocking
 import net.kigawa.vorelis.transcription.TranscriptionResult
 import net.kigawa.vorelis.transcription.TranscriptionSegment
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -47,6 +48,39 @@ class AudioChunkerTest {
 
         assertTrue(!coversChunk(chunk, truncated))
         assertTrue(coversChunk(chunk, complete))
+    }
+
+    @Test
+    fun `retried chunks keep timestamps relative to the parent chunk`() = runBlocking {
+        assumeTrue(isAvailable("ffmpeg") && isAvailable("ffprobe"), "ffmpeg and ffprobe are required")
+        val input = directory.resolve("retry.ogg")
+        runCommand(
+            "ffmpeg", "-v", "error", "-f", "lavfi",
+            "-i", "sine=frequency=440:sample_rate=48000:duration=120",
+            "-c:a", "libopus", "-frame_duration", "20", input.toString(),
+        )
+        val parent = AudioChunk(120_000, 120_000, input)
+        var calls = 0
+
+        val merged = transcribeChunkWithRetry(parent, directory.resolve("retries")) { target ->
+            calls++
+            if (calls == 1) {
+                // 最初の 120 秒チャンクは 20 秒でループして打ち切られた、という想定。
+                TranscriptionResult("loop", "ja", 120.0, listOf(TranscriptionSegment(0, 20_000, "loop")))
+            } else {
+                TranscriptionResult("ok", "ja", 30.0, listOf(TranscriptionSegment(0, target.durationMillis, "ok")))
+            }
+        }
+
+        assertTrue(calls > 1, "the chunk should be split again")
+        // opus のパケット境界で末尾に数ミリ秒の端数チャンクができることがある。
+        assertTrue(merged.segments.all { it.endMillis <= parent.durationMillis + 1_000 })
+
+        val outer = mergeChunkResults(listOf(parent), listOf(merged))
+        assertTrue(
+            outer.segments.all { it.endMillis <= parent.startMillis + parent.durationMillis + 1_000 },
+            "the parent offset must be added exactly once: ${outer.segments.map { it.endMillis }}",
+        )
     }
 
     @Test

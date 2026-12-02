@@ -92,52 +92,19 @@ class TranscribeAudioHandler(
             if (chunks.size <= 1) return transcriber.transcribe(audio, filename, language)
 
             logger.info("Transcribing {} in {} chunks", filename, chunks.size)
-            val results = chunks.map { chunk -> transcribeChunk(temp, chunk) }
+            val results = chunks.map { chunk ->
+                coroutineContext.ensureActive()
+                transcribeChunkWithRetry(chunk, temp) { target ->
+                    coroutineContext.ensureActive()
+                    transcriber.transcribe(
+                        Files.readAllBytes(target.file), target.file.fileName.toString(), language,
+                    )
+                }
+            }
             return mergeChunkResults(chunks, results)
         } finally {
             temp.deleteRecursively()
         }
-    }
-
-    /**
-     * 1 チャンクを転写する。結果がチャンクの後半まで届いていなければ、Whisper が途中で
-     * ループして打ち切られたとみなし、30 秒単位に分割し直して取りこぼしを減らす。
-     */
-    private suspend fun transcribeChunk(workspace: Path, chunk: AudioChunk): TranscriptionResult {
-        coroutineContext.ensureActive()
-        val result = transcriber.transcribe(
-            Files.readAllBytes(chunk.file), chunk.file.fileName.toString(), language,
-        )
-        val lastEndMillis = result.segments.maxOfOrNull { it.endMillis } ?: 0L
-        if (coversChunk(chunk, result) || chunk.durationMillis <= RETRY_MIN_CHUNK_MILLIS) return result
-
-        logger.warn(
-            "Transcription of {} stopped at {} of {} ms; retrying in {}-second chunks",
-            chunk.file.fileName, lastEndMillis, chunk.durationMillis, RETRY_CHUNK_SECONDS,
-        )
-        val subChunks = try {
-            runInterruptible {
-                AudioChunker.split(chunk.file, workspace.resolve("retry-${chunk.file.fileName}"), RETRY_CHUNK_SECONDS)
-            }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (failure: Exception) {
-            logger.warn(
-                "Could not split {} again; keeping the partial result ({})",
-                chunk.file.fileName, failure.javaClass.simpleName,
-            )
-            return result
-        }
-        if (subChunks.size <= 1) return result
-
-        val absolute = subChunks.map {
-            AudioChunk(chunk.startMillis + it.startMillis, it.durationMillis, it.file)
-        }
-        val subResults = subChunks.map { sub ->
-            coroutineContext.ensureActive()
-            transcriber.transcribe(Files.readAllBytes(sub.file), sub.file.fileName.toString(), language)
-        }
-        return mergeChunkResults(absolute, subResults)
     }
 
     private suspend fun transcribeTrack(sessionId: UUID, trackId: UUID) {
@@ -186,12 +153,6 @@ class TranscribeAudioHandler(
 
     private companion object {
         val logger = LoggerFactory.getLogger(TranscribeAudioHandler::class.java)
-
-        /** 取りこぼしを再分割するときのチャンク長。Whisper の 30 秒ウィンドウに合わせる。 */
-        const val RETRY_CHUNK_SECONDS = 30L
-
-        /** これ以下の長さのチャンクは再分割しても改善しないので、そのまま採用する。 */
-        const val RETRY_MIN_CHUNK_MILLIS = 60_000L
     }
 }
 
