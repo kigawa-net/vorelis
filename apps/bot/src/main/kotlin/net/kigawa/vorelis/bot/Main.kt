@@ -42,12 +42,31 @@ import org.slf4j.LoggerFactory
 import java.time.Duration
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.system.exitProcess
 
 private val log = LoggerFactory.getLogger("net.kigawa.vorelis.bot")
 
+/** Native DAVE warnings are per packet; keep one per source line every 30 seconds. */
+private fun installDaveLogSink() {
+    val lastLogged = ConcurrentHashMap<String, AtomicLong>()
+    val intervalNanos = 30_000_000_000L
+    NativeDaveFactory.setLogSink { severity, file, line, message ->
+        if (severity < 2) return@setLogSink
+        val key = "$file:$line"
+        val now = System.nanoTime()
+        val stamp = lastLogged.computeIfAbsent(key) { AtomicLong(0) }
+        if (now - stamp.get() < intervalNanos) return@setLogSink
+        stamp.set(now)
+        val text = message.take(200)
+        if (severity >= 3) log.error("DAVE native {}:{}: {}", file, line, text)
+        else log.warn("DAVE native {}:{}: {}", file, line, text)
+    }
+}
+
 fun main(args: Array<String>) {
     if ("--check" in args) exitProcess(runDoctor())
+    installDaveLogSink()
     val stop = CompletableDeferred<Unit>()
     val finished = CountDownLatch(1)
     val hook = Thread({
