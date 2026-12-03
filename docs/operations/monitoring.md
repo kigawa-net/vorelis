@@ -77,6 +77,7 @@ Pod・エンドポイント・外形など、アプリのメトリクスでは�
 | `VorelisSttHealthCheckFailed` | STT `/health` が 5 分失敗 | 文字起こしが失敗し続ける。OOMKilled とモデルのロードを確認 |
 | `VorelisContainerRestarted` | 15 分以内に再起動 | `kubectl describe pod` の Last State が OOMKilled か liveness かを確認 |
 | `VorelisWorkerMemoryHigh` | worker が limit の 85% 超（10 分） | 長い録音のミックス中。OOM 前に処理状況を確認 |
+| `VorelisSttMemoryHigh` | STT が limit の 85% 超（10 分） | チャンクサイズ・同時リクエスト・OOMKilled を確認 |
 | `VorelisDbBackupStale` | 36 時間バックアップ成功なし | CronJob `vorelis-db-backup`、S3 バケット、認証情報を確認 |
 
 STT は `/metrics` を持たないため、blackbox-exporter で `/health` を直接見ている
