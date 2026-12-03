@@ -132,6 +132,23 @@ describe("Live sessions", () => {
     expect(screen.queryByText("受信が止まっているセッションはありません")).toBeNull()
   })
 
+  it("surfaces stalls in the tab title and clears them when tracks resume", async () => {
+    let call = 0
+    vi.mocked(api.recording).mockImplementation(async () => {
+      call++
+      const lastSeqNo = call === 1 ? 120 : call === 2 ? 130 : call === 3 ? 130 : 140
+      return { ...liveDetail, tracks: [{ ...liveDetail.tracks[0], lastSeqNo }] }
+    })
+    await open("/live")
+    expect(document.title).toBe("Live sessions · Vorelis")
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000) })
+    expect(document.title).toBe("Live sessions · Vorelis")
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000) })
+    expect(document.title).toContain("1 停止")
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000) })
+    expect(document.title).toBe("Live sessions · Vorelis")
+  })
+
   it("polls every 10 seconds, refreshes manually, and stops polling after unmount", async () => {
     await open("/live")
     await act(async () => { await vi.advanceTimersByTimeAsync(10_000) })

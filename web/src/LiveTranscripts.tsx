@@ -161,6 +161,13 @@ export function LivePage() {
   const stalledCount = recordings.filter(isStalled).length
   const visibleRecordings = stalledOnly ? recordings.filter(isStalled) : recordings
 
+  // Surface stalls in the tab title so they are visible while another tab is in front.
+  useEffect(() => {
+    document.title = stalledCount > 0
+      ? `⚠ ${formatNumber(stalledCount)} 停止 · Live sessions · Vorelis`
+      : "Live sessions · Vorelis"
+  }, [stalledCount])
+
   return (
     <>
       <PageHeading title="Live sessions" description="現在録音中・接続中のセッションです。10 秒ごとに自動更新します。">
