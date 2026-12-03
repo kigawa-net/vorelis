@@ -82,6 +82,23 @@ class RecordingSessionRepository internal constructor(private val database: Data
         }
     }
 
+    /**
+     * PROCESSING のまま、そのセッションを処理する PENDING/RUNNING ジョブが無い件数。
+     * ワーカーの停止や lease 喪失でセッションだけ残った状態を検知する。
+     */
+    fun countStuckProcessing(): Long = transaction(database) {
+        Sessions.selectAll().where {
+            (Sessions.status eq RecordingStatus.PROCESSING) and not(
+                exists(
+                    Jobs.selectAll().where {
+                        (Jobs.sessionId eq Sessions.id) and
+                            (Jobs.status inList listOf(JobStatus.PENDING, JobStatus.RUNNING))
+                    },
+                ),
+            )
+        }.count()
+    }
+
     fun transition(id: UUID, expected: RecordingStatus, next: RecordingStatus): Boolean = transaction(database) {
         Sessions.update({ (Sessions.id eq id) and (Sessions.status eq expected) }) {
             it[status] = next

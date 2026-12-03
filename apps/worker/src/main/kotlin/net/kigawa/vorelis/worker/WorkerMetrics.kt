@@ -42,6 +42,16 @@ class WorkerMetrics(private val registry: MeterRegistry = SimpleMeterRegistry())
             .tag("type", tag(type)).register(registry).increment()
     }
 
+    /** PROCESSING のまま処理ジョブが無いセッション数。クラッシュや lease 喪失の取りこぼしを検知する。 */
+    fun registerStuckProcessing(ttl: Duration = Duration.ofSeconds(30), count: () -> Long) {
+        registry.cachedGauge(
+            MetricNames.SESSIONS_STUCK_PROCESSING,
+            "Sessions left in PROCESSING without a queued job",
+            ttl,
+            count,
+        )
+    }
+
     fun jobFinished(type: String, success: Boolean, durationNanos: Long) {
         val type = tag(type)
         Timer.builder(MetricNames.JOB_DURATION).description("Job handler duration").tag("type", type)

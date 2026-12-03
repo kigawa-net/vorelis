@@ -33,6 +33,7 @@ fun main() {
         Tracing.fromEnvironment("vorelis-worker").use { tracing ->
         MariaDbPersistence.open(config.database).use { persistence ->
             metrics.registerPendingJobs { persistence.jobs.countPending() }
+            metrics.registerStuckProcessing { persistence.sessions.countStuckProcessing() }
             S3SegmentStorage.open(config.storage).use { storage ->
                 val stt = config.transcription
                 stt?.let(::OpenAiCompatibleTranscriber).use { transcriber ->

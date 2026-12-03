@@ -621,6 +621,25 @@ class MariaDbPersistenceTest {
     }
 
     @Test
+    fun `counts only processing sessions that have no queued job`() {
+        val before = persistence.sessions.countStuckProcessing()
+        val session = session(245u)
+        assertTrue(persistence.sessions.transition(session.id, RecordingStatus.IDLE, RecordingStatus.PROCESSING))
+        assertEquals(before + 1, persistence.sessions.countStuckProcessing())
+
+        val job = queue.enqueue(
+            JobTypes.MIX_AUDIO, JsonPrimitive(session.id.toString()), "MIX_AUDIO:${session.id}", sessionId = session.id,
+        )
+        assertEquals(before, persistence.sessions.countStuckProcessing())
+
+        val claimed = queue.claim("owner", lease).single { it.id == job.id }
+        assertEquals(before, persistence.sessions.countStuckProcessing())
+
+        assertTrue(queue.failPermanently(claimed, "boom"))
+        assertEquals(before + 1, persistence.sessions.countStuckProcessing())
+    }
+
+    @Test
     fun `live segment is skipped once the session is completed`() {
         val sessionId = session(244u).id
         assertTrue(persistence.sessions.transition(sessionId, RecordingStatus.IDLE, RecordingStatus.COMPLETED))

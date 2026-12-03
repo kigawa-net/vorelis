@@ -100,6 +100,16 @@ class WorkerMetricsTest {
     }
 
     @Test
+    fun `stuck processing gauge is cached between reads`() {
+        var calls = 0
+        WorkerMetrics(registry).registerStuckProcessing(Duration.ofMinutes(1)) { ++calls * 2L }
+        val gauge = registry.get("vorelis.sessions.stuck.processing").gauge()
+        assertEquals(2.0, gauge.value())
+        assertEquals(2.0, gauge.value())
+        assertEquals(1, calls)
+    }
+
+    @Test
     fun `pending jobs gauge is cached between reads`() {
         var calls = 0
         WorkerMetrics(registry).registerPendingJobs(Duration.ofMinutes(1)) { ++calls * 5L }

@@ -52,6 +52,15 @@ groups:
           summary: 処理待ちジョブが 50 件を超えている
           description: ワーカーが足りないか、失敗で再試行が滞留している。ジョブ種別と直近の失敗を確認する。
 
+      - alert: VorelisSessionsStuckProcessing
+        expr: max(vorelis_sessions_stuck_processing) > 0
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: 処理中のまま止まった録音がある
+          description: PROCESSING なのに PENDING/RUNNING のジョブが無いセッションがある。recording_sessions と processing_jobs を確認し、必要なら MIX_AUDIO を再投入する。
+
       - alert: VorelisJobFailures
         expr: sum by (type) (rate(vorelis_jobs_total{result="failure"}[10m])) > 0.1
         for: 10m
