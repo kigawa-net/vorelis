@@ -19,6 +19,16 @@ class BotConfigTest {
     }
 
     @Test
+    fun `message content intent is off by default and only true enables it`() {
+        assertEquals(false, BotConfig.fromEnvironment(base).messageContentIntent)
+        assertEquals(false, BotConfig.fromEnvironment(base + ("VORELIS_MESSAGE_CONTENT_INTENT" to "false")).messageContentIntent)
+        assertEquals(true, BotConfig.fromEnvironment(base + ("VORELIS_MESSAGE_CONTENT_INTENT" to "true")).messageContentIntent)
+        assertThrows<IllegalArgumentException> {
+            BotConfig.fromEnvironment(base + ("VORELIS_MESSAGE_CONTENT_INTENT" to "yes"))
+        }
+    }
+
+    @Test
     fun `consent is required by default and can default to granted`() {
         assertEquals(false, BotConfig.fromEnvironment(base).consentDefaultGranted)
         assertEquals(false, BotConfig.fromEnvironment(base + ("VORELIS_CONSENT_DEFAULT" to "required")).consentDefaultGranted)

@@ -27,8 +27,9 @@
 
 ## 前提
 
-- bot の Gateway Intent に `GUILD_MESSAGES` と `MESSAGE_CONTENT` を追加した。
-  Developer Portal で Message Content Intent（Privileged）を有効にしないと本文が空になる。
+- bot は `VORELIS_MESSAGE_CONTENT_INTENT=true` のときだけ `GUILD_MESSAGES` と `MESSAGE_CONTENT` を要求する（既定 false）。
+  Developer Portal で Message Content Intent（Privileged）を有効にしないと接続が 4014 で失敗するため、既定では要求しない。
+  有効化しない場合、チャットは保存・閲覧されない（他の録音機能は動く）。
 - STT が無効だと文字起こしも議事録も生成されないため、チャットは保存・閲覧のみになる。
   チャットを含めた議事録には文字起こしと AI 議事録の有効化が必要。
 

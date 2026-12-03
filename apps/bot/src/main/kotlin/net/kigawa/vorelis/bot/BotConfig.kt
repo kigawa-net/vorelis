@@ -21,6 +21,8 @@ internal class BotConfig(
     val sinkCapacity: Int = AsyncSegmentSink.DEFAULT_CAPACITY,
     val instanceId: String = defaultInstanceId(),
     val leaseTtlSeconds: Long = DEFAULT_LEASE_TTL_SECONDS,
+    /** true なら VC のテキストチャットを読むため GUILD_MESSAGES / MESSAGE_CONTENT を要求する。 */
+    val messageContentIntent: Boolean = false,
 ) {
     companion object {
         const val DEFAULT_LEASE_TTL_SECONDS = 30L
@@ -36,6 +38,12 @@ internal class BotConfig(
             null, "", "false" -> false
             "true" -> true
             else -> throw IllegalArgumentException("VORELIS_AUTO_START must be true or false")
+        }
+
+        internal fun parseMessageContentIntent(value: String?): Boolean = when (value?.trim()?.lowercase()) {
+            null, "", "false" -> false
+            "true" -> true
+            else -> throw IllegalArgumentException("VORELIS_MESSAGE_CONTENT_INTENT must be true or false")
         }
 
         fun fromEnvironment(environment: Map<String, String> = System.getenv()): BotConfig {
@@ -100,6 +108,7 @@ internal class BotConfig(
                 sinkCapacity,
                 instanceId,
                 leaseTtl,
+                parseMessageContentIntent(environment["VORELIS_MESSAGE_CONTENT_INTENT"]),
             )
         }
     }

@@ -548,8 +548,9 @@ VORELIS_LLM_MAX_INPUT_CHARS=60000
 `VORELIS_LLM_API_KEY` を worker に渡してください。タイムアウトの既定は 120 秒で、文字起こし本文の
 入力上限は 60,000 文字です。文字起こし完了後に worker が議事録生成をキューへ登録します。
 録音中の VC のテキストチャット（同じ VC への投稿）も保存し、議事録の材料に含めます。
-bot の Developer Portal で Message Content Intent を有効にしてください。同意のない投稿者の
-メッセージは保存しません。空の文字起こしでもチャットがあれば議事録を生成します。
+この機能は既定で無効です。bot の Developer Portal で Message Content Intent を有効にし、
+bot に `VORELIS_MESSAGE_CONTENT_INTENT=true` を設定してください（未設定だと Intent を要求せず起動する）。
+同意のない投稿者のメッセージは保存しません。空の文字起こしでもチャットがあれば議事録を生成します。
 `GET /api/v1/recordings/{id}/chat` で投稿一覧を取得できます。
 設計と制約は [ADR 0013](docs/adr/0013-summarization.md) と [ADR 0044](docs/adr/0044-chat-in-minutes.md) を参照してください。
 録音中は暫定の文字起こしから最大 1 件の `GENERATE_SUMMARY` が同時実行され、Web の録音詳細は 10 秒ごとに更新されます。

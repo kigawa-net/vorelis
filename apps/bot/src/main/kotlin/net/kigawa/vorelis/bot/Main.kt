@@ -121,13 +121,15 @@ private suspend fun runBot(
             disconnected.complete(Unit)
         }
     }
-    val jda = JDABuilder.createLight(
-        config.token,
-        GatewayIntent.GUILD_VOICE_STATES,
-        // 録音中の VC チャットの投稿を議事録に含めるため。Developer Portal で Message Content Intent も有効にすること。
-        GatewayIntent.GUILD_MESSAGES,
-        GatewayIntent.MESSAGE_CONTENT,
-    )
+    val intents = buildList {
+        add(GatewayIntent.GUILD_VOICE_STATES)
+        if (config.messageContentIntent) {
+            // 録音中の VC チャットの投稿を議事録に含めるため。Developer Portal で Message Content Intent も有効にすること。
+            add(GatewayIntent.GUILD_MESSAGES)
+            add(GatewayIntent.MESSAGE_CONTENT)
+        }
+    }
+    val jda = JDABuilder.createLight(config.token, intents)
         .enableCache(CacheFlag.VOICE_STATE)
         .setMemberCachePolicy(MemberCachePolicy.VOICE)
         .setAudioModuleConfig(AudioModuleConfig().withDaveSessionFactory(LDJDADaveSessionFactory(NativeDaveFactory())))
@@ -324,7 +326,7 @@ private suspend fun startGuild(
         RecordCommandListener(guild.idLong, RecordCommandHandler(control, consent, policyService), controlScope),
     )
     online.addEventListener(AutoRecordVoiceListener(guild.idLong, driver))
-    online.addEventListener(ChatMessageListener(control, consent, persistence))
+    if (config.messageContentIntent) online.addEventListener(ChatMessageListener(control, consent, persistence))
     guild.updateCommands().addCommands(recordCommandData()).complete()
     driver.snapshot(
         guild.voiceChannels.associate { it.idLong.toULong() to it.members.map { member -> member.idLong.toULong() } },
