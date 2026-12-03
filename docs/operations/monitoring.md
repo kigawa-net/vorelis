@@ -62,3 +62,20 @@ scrape_configs:
 | `VorelisMetricsMissing` | `vorelis_jobs_pending` が 10 分無い | スクレイプ設定・トークン・ポート |
 
 ルールは `promtool check rules deploy/prometheus/alerts.yaml` で検証する（CI でも実行）。
+
+### Kubernetes 側のアラート（`kigawa-net/k8s` の `vorelis/`）
+
+Pod・エンドポイント・外形など、アプリのメトリクスでは拾えない異常はマニフェスト側で管理する
+（`vorelis-prometheusrule.yaml`）。重症度はすべて warning で Alertmanager の `discord` に届く。
+
+| アラート | 条件 | 意味 / 一次対応 |
+|---|---|---|
+| `VorelisHealthCheckFailed` | 外形 `/healthz` が 3 分失敗 | Cloudflare〜Ingress〜web〜api の経路、TLS、Pod を確認 |
+| `VorelisEndpointsEmpty` | api/web の Ready が 1 分 0 | 502/503 の直接原因。Pod の状態とイメージ取得を確認 |
+| `VorelisSttHealthCheckFailed` | STT `/health` が 5 分失敗 | 文字起こしが失敗し続ける。OOMKilled とモデルのロードを確認 |
+| `VorelisContainerRestarted` | 15 分以内に再起動 | `kubectl describe pod` の Last State が OOMKilled か liveness かを確認 |
+| `VorelisWorkerMemoryHigh` | worker が limit の 85% 超（10 分） | 長い録音のミックス中。OOM 前に処理状況を確認 |
+| `VorelisDbBackupStale` | 36 時間バックアップ成功なし | CronJob `vorelis-db-backup`、S3 バケット、認証情報を確認 |
+
+STT は `/metrics` を持たないため、blackbox-exporter で `/health` を直接見ている
+（Probe `vorelis-stt-health`）。
