@@ -125,16 +125,31 @@ describe("Live sessions", () => {
     expect(screen.getByRole("alert").textContent).toMatch(/秒前から/)
   })
 
-  it("filters the list down to sessions with stopped tracks", async () => {
+  it("filters the list down to sessions with stopped tracks and keeps the filter in the URL", async () => {
     await open("/live")
     await act(async () => {
       screen.getByRole("button", { name: /受信停止のみ/ }).click()
       await vi.advanceTimersByTimeAsync(0)
     })
+    expect(router?.state.location.search).toBe("?guildId=g1&stalled=1")
     expect(screen.getByText("受信が止まっているセッションはありません")).toBeTruthy()
     await act(async () => { await vi.advanceTimersByTimeAsync(10_000) })
-    expect(screen.getByRole("row", { name: /voice-a/ })).toBeTruthy()
+    const row = screen.getByRole("row", { name: /voice-a/ })
+    expect(within(row).getByRole("link", { name: "voice-a" }).getAttribute("href"))
+      .toBe("/recordings/r1?guildId=g1&from=live&stalled=1")
     expect(screen.queryByText("受信が止まっているセッションはありません")).toBeNull()
+  })
+
+  it("ignores unchanged sequences from an immediate manual refresh", async () => {
+    await open("/live")
+    await act(async () => {
+      screen.getByRole("button", { name: "更新" }).click()
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    expect(api.recording).toHaveBeenCalledTimes(2)
+    expect(screen.queryByRole("alert")).toBeNull()
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000) })
+    expect(screen.getByRole("alert")).toBeTruthy()
   })
 
   it("surfaces stalls in the tab title and clears them when tracks resume", async () => {

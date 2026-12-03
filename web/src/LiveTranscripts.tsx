@@ -44,12 +44,13 @@ async function loadList(
 
 export const loadLive = async ({ request }: LoaderFunctionArgs) => {
   const list = await loadList(request, { status: liveStatuses }, liveLimit, 0)
+  const stalledOnly = new URL(request.url).searchParams.get("stalled") === "1"
   // The list endpoint is summary-only; fetch details for the (few) active sessions so the page can
   // show live progress (segments, tracks, gaps). A session may finish between the two calls.
   const details = await Promise.all(
     list.recordings.map((recording) => api.recording(recording.id, request.signal).catch(() => null)),
   )
-  return { ...list, details }
+  return { ...list, details, stalledOnly }
 }
 export const loadTranscripts = ({ request }: LoaderFunctionArgs) =>
   loadList(request, { hasTranscript: true }, transcriptPageSize + 1, transcriptPageSize)
@@ -60,18 +61,35 @@ function transcriptSearch(guildId: string, offset: number) {
   return params
 }
 
+function liveSearch(guildId: string, stalledOnly: boolean) {
+  const params = new URLSearchParams({ guildId })
+  if (stalledOnly) params.set("stalled", "1")
+  return params
+}
+
 function transcriptRecordingSearch(guildId: string, offset: number) {
   const params = transcriptSearch(guildId, offset)
   params.set("from", "transcripts")
   return params
 }
 
-function GuildPicker({ guilds, guildId }: { guilds: { id: string; name: string; discordId: string }[]; guildId: string }) {
-  const [, setSearchParams] = useSearchParams()
+function GuildPicker({ guilds, guildId, keep = [] }: {
+  guilds: { id: string; name: string; discordId: string }[]
+  guildId: string
+  keep?: string[]
+}) {
+  const [params, setSearchParams] = useSearchParams()
   return (
     <label className="guild-picker">
       Guild
-      <select value={guildId} onChange={(event) => setSearchParams({ guildId: event.target.value })}>
+      <select value={guildId} onChange={(event) => {
+        const next = new URLSearchParams({ guildId: event.target.value })
+        for (const key of keep) {
+          const value = params.get(key)
+          if (value != null) next.set(key, value)
+        }
+        setSearchParams(next)
+      }}>
         {guilds.map((guild) => <option key={guild.id} value={guild.id}>{guild.name || guild.discordId}</option>)}
       </select>
     </label>
@@ -79,7 +97,8 @@ function GuildPicker({ guilds, guildId }: { guilds: { id: string; name: string; 
 }
 
 export function LivePage() {
-  const { guilds, guildId, recordings, channels, details } = useLoaderData<typeof loadLive>()
+  const { guilds, guildId, recordings, channels, details, stalledOnly } = useLoaderData<typeof loadLive>()
+  const [, setSearchParams] = useSearchParams()
   const revalidator = useRevalidator()
   const [now, setNow] = useState(() => Date.now())
   const [updatedAt, setUpdatedAt] = useState(() => Date.now())
@@ -88,9 +107,10 @@ export function LivePage() {
   // Track lastSeqNo between refreshes to tell "受信中" from "停止".
   const previousSequences = useRef(new Map<string, number | null>())
   const lastAdvancedAt = useRef(new Map<string, number>())
+  const lastCheckedAt = useRef(0)
+  const trackProgressRef = useRef(new Map<string, TrackProgress>())
   const [trackProgress, setTrackProgress] = useState(new Map<string, TrackProgress>())
   const [openId, setOpenId] = useState<string | null>(null)
-  const [stalledOnly, setStalledOnly] = useState(false)
 
   useEffect(() => {
     setUpdatedAt(Date.now())
@@ -98,6 +118,10 @@ export function LivePage() {
 
   useEffect(() => {
     const previous = previousSequences.current
+    const priorProgress = trackProgressRef.current
+    const checkedAt = Date.now()
+    // Extra fetches from a filter change or manual refresh must not count as a missed interval.
+    const due = checkedAt - lastCheckedAt.current >= liveRefreshMillis * 0.8
     const nextSequences = new Map<string, number | null>()
     const nextProgress = new Map<string, TrackProgress>()
     for (const detail of details) {
@@ -107,12 +131,21 @@ export function LivePage() {
         const before = previous.get(key)
         const advanced = before === undefined ? null
           : track.lastSeqNo != null && before != null && track.lastSeqNo > before
-        if (advanced) lastAdvancedAt.current.set(key, Date.now())
+        if (advanced) lastAdvancedAt.current.set(key, checkedAt)
         nextSequences.set(key, track.lastSeqNo)
-        nextProgress.set(key, { advanced, lastAdvancedAt: lastAdvancedAt.current.get(key) ?? null })
+        if (!due && before !== undefined && advanced !== true) {
+          nextProgress.set(key, priorProgress.get(key) ?? {
+            advanced: null,
+            lastAdvancedAt: lastAdvancedAt.current.get(key) ?? null,
+          })
+        } else {
+          nextProgress.set(key, { advanced, lastAdvancedAt: lastAdvancedAt.current.get(key) ?? null })
+        }
       }
     }
+    lastCheckedAt.current = checkedAt
     previousSequences.current = nextSequences
+    trackProgressRef.current = nextProgress
     setTrackProgress(nextProgress)
   }, [details])
 
@@ -161,6 +194,11 @@ export function LivePage() {
   const stalledRecordings = recordings.filter(isStalled)
   const stalledCount = stalledRecordings.length
   const visibleRecordings = stalledOnly ? stalledRecordings : recordings
+  const liveRecordingSearch = (id: string) => new URLSearchParams({
+    guildId: id,
+    from: "live",
+    ...(stalledOnly ? { stalled: "1" } : {}),
+  }).toString()
 
   // Surface stalls in the tab title so they are visible while another tab is in front.
   useEffect(() => {
@@ -172,7 +210,7 @@ export function LivePage() {
   return (
     <>
       <PageHeading title="Live sessions" description="現在録音中・接続中のセッションです。10 秒ごとに自動更新します。">
-        {guildId && <GuildPicker guilds={guilds} guildId={guildId} />}
+        {guildId && <GuildPicker guilds={guilds} guildId={guildId} keep={["stalled"]} />}
         <span className="live-updated">最終更新 {new Date(updatedAt).toLocaleTimeString()}</span>
         <button type="button" onClick={() => { setNow(Date.now()); void revalidator.revalidate() }}
           disabled={revalidator.state === "loading"}>更新</button>
@@ -191,7 +229,7 @@ export function LivePage() {
                 <li key={recording.id}>
                   <Link to={{
                     pathname: `/recordings/${encodeURIComponent(recording.id)}`,
-                    search: new URLSearchParams({ guildId, from: "live" }).toString(),
+                    search: liveRecordingSearch(guildId).toString(),
                   }}>
                     {channelNames.get(recording.channelId) || "不明なチャンネル"}
                   </Link>
@@ -209,8 +247,8 @@ export function LivePage() {
       )}
       {guildId && recordings.length > 0 && (
         <nav className="filter-chips" aria-label="セッションの受信状態で絞り込む">
-          <button type="button" aria-pressed={!stalledOnly} onClick={() => setStalledOnly(false)}>すべて</button>
-          <button type="button" aria-pressed={stalledOnly} onClick={() => setStalledOnly(true)}>
+          <button type="button" aria-pressed={!stalledOnly} onClick={() => setSearchParams(liveSearch(guildId, false))}>すべて</button>
+          <button type="button" aria-pressed={stalledOnly} onClick={() => setSearchParams(liveSearch(guildId, true))}>
             受信停止のみ{stalledCount > 0 ? `（${formatNumber(stalledCount)}）` : ""}
           </button>
         </nav>
@@ -238,7 +276,7 @@ export function LivePage() {
                         <th scope="row">
                           <Link to={{
                             pathname: `/recordings/${encodeURIComponent(recording.id)}`,
-                            search: new URLSearchParams({ guildId, from: "live" }).toString(),
+                            search: liveRecordingSearch(guildId).toString(),
                           }}>
                             {channelNames.get(recording.channelId) || "不明なチャンネル"}
                           </Link>
