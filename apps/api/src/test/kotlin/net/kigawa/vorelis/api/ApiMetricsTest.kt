@@ -8,7 +8,6 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
-import io.micrometer.core.instrument.simple.SimpleMeterRegistry
 import net.kigawa.vorelis.auth.DiscordAuthorization
 import net.kigawa.vorelis.auth.SessionTokens
 import net.kigawa.vorelis.metrics.newPrometheusRegistry
@@ -70,7 +69,8 @@ class ApiMetricsTest {
 
     @Test
     fun `http metrics use route templates and never raw ids`() {
-        val registry = SimpleMeterRegistry()
+        // 本番と同じく、メーター登録前に address タグを落とすレジストリを使う。
+        val registry = newPrometheusRegistry()
         withApi(ApiMetrics(registry)) {
             val id = UUID.randomUUID()
             client.get("/api/v1/recordings/$id") { bearerAuth(session) }

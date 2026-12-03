@@ -1,7 +1,6 @@
 package net.kigawa.vorelis.api
 
 import io.ktor.http.ContentType
-import io.micrometer.core.instrument.config.MeterFilter
 import io.micrometer.prometheusmetrics.PrometheusMeterRegistry
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
@@ -103,8 +102,7 @@ internal fun Application.apiModule(
     val audit = SafeAuditSink(auditSink, logger)
     install(ContentNegotiation) { json() }
     install(MicrometerMetrics) {
-        // The default "address" tag comes from the client-controlled Host header, so drop it.
-        metrics.registry.config().meterFilter(MeterFilter.ignoreTags("address"))
+        // "address" の除去は newPrometheusRegistry() でメーター登録前に設定済み。
         registry = metrics.registry
         // JVM binders are added by newPrometheusRegistry(); avoid registering them twice.
         meterBinders = emptyList()

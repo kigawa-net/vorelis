@@ -1,6 +1,7 @@
 package net.kigawa.vorelis.metrics
 
 import io.micrometer.core.instrument.Gauge
+import io.micrometer.core.instrument.config.MeterFilter
 import io.micrometer.core.instrument.MeterRegistry
 import io.micrometer.core.instrument.binder.jvm.ClassLoaderMetrics
 import io.micrometer.core.instrument.binder.jvm.JvmMemoryMetrics
@@ -32,6 +33,9 @@ object MetricNames {
 /** A Prometheus registry that also exports basic JVM and process metrics. */
 fun newPrometheusRegistry(): PrometheusMeterRegistry {
     val registry = PrometheusMeterRegistry(PrometheusConfig.DEFAULT)
+    // The default "address" tag comes from the client-controlled Host header, so drop it.
+    // Filters must be configured before the first meter is registered (the JVM binders below).
+    registry.config().meterFilter(MeterFilter.ignoreTags("address"))
     JvmMemoryMetrics().bindTo(registry)
     JvmThreadMetrics().bindTo(registry)
     ClassLoaderMetrics().bindTo(registry)
