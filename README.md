@@ -528,7 +528,7 @@ VORELIS_STT_PER_TRACK=false
 
 録音中のリアルタイム転写は STT 有効時に既定で入ります。セグメントの S3 登録直後に
 `TRANSCRIBE_SEGMENT` を投入し、話者別の暫定セグメントを蓄積します。完了後の全体転写が最終結果で上書きします。
-無音セグメントは STT に送りません。止める場合は `VORELIS_STT_LIVE_ENABLED=false` を設定します（ADR 0042）。
+無音セグメントは STT に送りません。止める場合は `VORELIS_STT_LIVE_ENABLED=false` を設定します（ADR 0043）。
 
 ## AI 議事録（Phase 05）
 
@@ -551,9 +551,9 @@ VORELIS_LLM_MAX_INPUT_CHARS=60000
 bot の Developer Portal で Message Content Intent を有効にしてください。同意のない投稿者の
 メッセージは保存しません。空の文字起こしでもチャットがあれば議事録を生成します。
 `GET /api/v1/recordings/{id}/chat` で投稿一覧を取得できます。
-設計と制約は [ADR 0013](docs/adr/0013-summarization.md) と [ADR 0043](docs/adr/0043-chat-in-minutes.md) を参照してください。
+設計と制約は [ADR 0013](docs/adr/0013-summarization.md) と [ADR 0044](docs/adr/0044-chat-in-minutes.md) を参照してください。
 録音中は暫定の文字起こしから最大 1 件の `GENERATE_SUMMARY` が同時実行され、Web の録音詳細は 10 秒ごとに更新されます。
-止める場合は `VORELIS_SUMMARY_LIVE_ENABLED=false` を設定します（ADR 0042）。
+止める場合は `VORELIS_SUMMARY_LIVE_ENABLED=false` を設定します（ADR 0043）。
 
 対象 Guild のセッションで、次の API から保存済みの結果を取得できます。
 
