@@ -18,6 +18,16 @@ class WorkerMetrics(private val registry: MeterRegistry = SimpleMeterRegistry())
     private val uploadFailures = Counter.builder(MetricNames.UPLOAD_FAILURES)
         .description("Segment upload jobs that failed").register(registry)
 
+    init {
+        // 0 で先に登録しておく。初回の恒久失敗を increase() で検知するため
+        // （初回サンプルしか無いと rate/increase は 0 になる）。
+        (knownTypes + "unknown").forEach { type ->
+            Counter.builder(MetricNames.PERMANENT_JOB_FAILURES)
+                .description("Jobs that failed permanently and will not be retried")
+                .tag("type", type).register(registry)
+        }
+    }
+
     private fun tag(type: String) = if (type in knownTypes) type else "unknown"
 
     /** Counts pending jobs in the database at most once per [ttl]. */

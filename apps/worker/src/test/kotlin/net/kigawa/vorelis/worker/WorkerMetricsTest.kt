@@ -76,6 +76,16 @@ class WorkerMetricsTest {
     }
 
     @Test
+    fun `permanent failure counters exist at zero so the first failure is detectable`() {
+        // increase() は 2 サンプル必要なので、0 の系列を先に作っておく。
+        WorkerMetrics(registry)
+        assertEquals(
+            0.0,
+            registry.get("vorelis.jobs.permanent.failures").tag("type", JobTypes.MIX_AUDIO).counter().count(),
+        )
+    }
+
+    @Test
     fun `permanent failures are counted by type`() {
         // ハンドラが無い = 恒久失敗。再試行では直らないので別カウンタで数える。
         run(JobTypes.MIX_AUDIO, JobTypes.TRANSCRIBE_AUDIO) { }
