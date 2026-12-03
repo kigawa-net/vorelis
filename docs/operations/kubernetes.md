@@ -14,7 +14,8 @@
 | `vorelis/vorelis-secrets-bws.yaml` | Bitwarden SM → Secret（DB / アプリ / S3） |
 | `vorelis/vorelis-api.yaml` | API（2 レプリカ、`/healthz` プローブ） |
 | `vorelis/vorelis-worker.yaml` | ジョブ実行（1 レプリカ、ffmpeg 同梱） |
-| `vorelis/vorelis-bot.yaml` | 録音 bot（全 Guild を処理。1 レプリカ） |
+| `vorelis/vorelis-bot.yaml` | 録音 bot 1（全 Guild を処理。1 レプリカ） |
+| `vorelis/vorelis-bot-2.yaml` | 2 つ目の録音 bot（複数 VC 用、初期 0 レプリカ） |
 | `vorelis/vorelis-stt.yaml` | 自前の文字起こし（Speaches / faster-whisper、CPU）とモデル用 PVC |
 | `vorelis/vorelis-web.yaml` | Web（nginx、`/api` を api へプロキシ） |
 | `vorelis/vorelis-ingress.yaml` | `vorelis.kigawa.net` → web |
@@ -54,6 +55,10 @@
 ## 注意
 
 - **1 Bot = 1 VC**。複数 VC は Bot アカウントごとに Deployment を分ける（[ADR 0035](../adr/0035-multi-vc-leases.md)）。
+  `vorelis-bot-2.yaml` は 2 つ目用で、既定は `replicas: 0`。有効化するには Bitwarden の
+  `vorelis-app` に `bot-token-2` を追加し、`VORELIS_CHANNEL_ID` を必要に応じて設定してから
+  `kubectl -n kigawa-net-vorelis scale deploy/vorelis-bot-2 --replicas=1` を実行する。
+  bot の Service は `vorelis.kigawa.net/role: bot` で全 Bot のメトリクスをまとめて拾う。
 - bot と worker は同じスプール（RWX）を見る。RWO のみの場合は同一ノードに固定する。
 - `/metrics` は Ingress に載せない（トークン必須、クラスタ内スクレイプ専用）。
 - 保持期間は既定 0（無効）。有効化すると録音が自動削除される（[ADR 0018](../adr/0018-retention-and-deletion.md)）。
