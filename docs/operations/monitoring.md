@@ -79,6 +79,27 @@ Pod・エンドポイント・外形など、アプリのメトリクスでは�
 | `VorelisWorkerMemoryHigh` | worker が limit の 85% 超（10 分） | 長い録音のミックス中。OOM 前に処理状況を確認 |
 | `VorelisSttMemoryHigh` | STT が limit の 85% 超（10 分） | チャンクサイズ・同時リクエスト・OOMKilled を確認 |
 | `VorelisDbBackupStale` | 36 時間バックアップ成功なし | CronJob `vorelis-db-backup`、S3 バケット、認証情報を確認 |
+| `VorelisDbMetricsDown` | exporter の `up` が 0（10 分） | exporter Pod、Secret `vorelis-db-metrics`、DB ユーザーを確認 |
+| `VorelisDbReplicationLag` | レプリカ遅延 > 120 秒（10 分） | I/O/SQL スレッド、primary の書き込み量を確認。遅延中のフェイルオーバーはデータ欠損につながる |
+| `VorelisDbReplicaNotRunning` | I/O または SQL スレッド停止（5 分） | `SHOW SLAVE STATUS` の `Last_Error` / `Last_IO_Error` を確認 |
+| `VorelisDbConnectionsHigh` | 接続数が上限の 80% 超（10 分） | プール枯渇・接続リークを疑い、`max_connections` と HikariCP を確認 |
 
 STT は `/metrics` を持たないため、blackbox-exporter で `/health` を直接見ている
 （Probe `vorelis-stt-health`）。
+
+### DB メトリクス（mysqld-exporter）
+
+MariaDB のレプリケーション遅延と接続数は、`vorelis-db-metrics` Deployment の
+mysqld-exporter が各 DB Pod（`vorelis-db-repl-0/1/2`）から取得する。
+MariaDB CR の `spec.metrics` は exporter 追加のために DB Pod をローリング再起動するため、
+独立した Deployment にしている。
+
+- `replica` ラベルが Pod の番号（`0` / `1` / `2`）を表す。遅延とスレッド状態は
+  レプリカにだけ存在する（primary では `mysql_slave_status_*` が出ない）。
+- exporter 用の Secret `vorelis-db-metrics`（`username` / `password`）と DB ユーザー
+  `vorelis_metrics` は Git 管理外。クラスタ再構築時は
+  `GRANT SELECT, PROCESS, BINLOG MONITOR, SLAVE MONITOR ON *.*` で作り直す。
+- mysqld-exporter v0.16 は `DATA_SOURCE_NAME` を廃止し、`--mysqld.username` と
+  `MYSQLD_EXPORTER_PASSWORD` を使う。`SLAVE MONITOR` が無いと `SHOW SLAVE STATUS` が
+  拒否される（2026-12-03 実測）。
+
