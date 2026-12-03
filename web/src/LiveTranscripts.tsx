@@ -132,6 +132,32 @@ export function LivePage() {
       (track) => trackProgress.get(`${recording.id}:${track.id}`)?.advanced === false,
     ) ?? false
   }
+  const trackSummary = (recordingId: string) => {
+    const detail = detailById.get(recordingId)
+    if (!detail || detail.tracks.length === 0) return null
+    let receiving = 0
+    let stopped = 0
+    let measuring = 0
+    let oldestStall: number | null = null
+    for (const track of detail.tracks) {
+      const progress = trackProgress.get(`${recordingId}:${track.id}`)
+      if (progress == null || progress.advanced === null) {
+        measuring++
+        continue
+      }
+      if (progress.advanced) {
+        receiving++
+        continue
+      }
+      stopped++
+      if (progress.lastAdvancedAt != null) {
+        oldestStall = oldestStall === null
+          ? progress.lastAdvancedAt
+          : Math.min(oldestStall, progress.lastAdvancedAt)
+      }
+    }
+    return { total: detail.tracks.length, receiving, stopped, measuring, oldestStall }
+  }
   const stalledCount = recordings.filter(isStalled).length
   const visibleRecordings = stalledOnly ? recordings.filter(isStalled) : recordings
 
@@ -164,7 +190,7 @@ export function LivePage() {
               <thead>
                 <tr>
                   <th>チャンネル</th><th>状態</th><th>開始時刻</th><th>経過時間</th><th>参加者数</th>
-                  <th>セグメント</th><th>トラック</th><th>欠損</th><th>内訳</th>
+                  <th>セグメント</th><th>トラック</th><th>受信状況</th><th>欠損</th><th>内訳</th>
                 </tr>
               </thead>
               <tbody>
@@ -173,6 +199,7 @@ export function LivePage() {
                   const stalled = detail?.tracks.some(
                     (track) => trackProgress.get(`${recording.id}:${track.id}`)?.advanced === false,
                   )
+                  const summary = trackSummary(recording.id)
                   return (
                     <Fragment key={recording.id}>
                       <tr className={stalled ? "live-row-warning" : undefined}>
@@ -190,6 +217,23 @@ export function LivePage() {
                         <td data-label="参加者数">{formatNumber(recording.participantCount)}</td>
                         <td data-label="セグメント">{detail ? formatNumber(detail.segmentCount) : "—"}</td>
                         <td data-label="トラック">{detail ? formatNumber(detail.tracks.length) : "—"}</td>
+                        <td data-label="受信状況">
+                          {summary == null ? "—"
+                            : summary.measuring === summary.total ? "計測中"
+                              : (
+                                <>
+                                  <span className={summary.stopped ? "live-track-status stopped" : "live-track-status receiving"}>
+                                    {summary.stopped ? "停止" : "受信"}{" "}
+                                    {formatNumber(summary.stopped || summary.receiving)}/{formatNumber(summary.total)}
+                                  </span>
+                                  {summary.oldestStall != null && (
+                                    <span className="live-stall-age">
+                                      （{formatNumber(Math.max(0, Math.floor((now - summary.oldestStall) / 1000)))} 秒前から）
+                                    </span>
+                                  )}
+                                </>
+                              )}
+                        </td>
                         <td data-label="欠損">{detail ? `${formatNumber(detail.gapSummary.count)} 件` : "—"}</td>
                         <td data-label="内訳">
                           {detail ? (
@@ -203,7 +247,7 @@ export function LivePage() {
                       </tr>
                       {openId === recording.id && detail && (
                         <tr className="live-detail-row">
-                          <td colSpan={9}>
+                          <td colSpan={10}>
                             <div className="live-detail-grid">
                               <section>
                                 <h3>トラック</h3>
