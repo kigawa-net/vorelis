@@ -73,6 +73,21 @@ test -s db.sql && head -c 4096 db.sql | grep -q "MariaDB dump"
 
 - `db/2026/12/02/` には修正前の 0 バイトオブジェクトが残っている。復元に使わないこと。
 
+### 復元ドリル（2026-12-03 実施）
+
+`s3://vorelis-backups/db/2026/12/03/vorelis-20261203T051416Z.sql`（750,062 バイト）を
+スクラッチのスキーマ `vorelis_restore_test` に流し込み、本番と行数を突き合わせた。
+
+| 項目 | 結果 |
+|---|---|
+| テーブル数 | 20 / 20 |
+| 合計行数 | 4,022 / 4,022（不一致 0） |
+| 主要テーブル | sessions 14、tracks 42、segments 555、transcript_segments 2,687、processing_jobs 594 |
+
+ダンプは `CREATE DATABASE` / `USE` の 2 箇所だけスキーマ名を置換すれば別スキーマへ復元できる。
+検証後は `DROP DATABASE vorelis_restore_test` で削除した。本番データには触れていない。
+
+
 ## 検証
 
 `scripts/backup-restore-test.sh` が compose 上で「データ投入 → バックアップ → 破壊 → リストア → 一致確認」を行う。
