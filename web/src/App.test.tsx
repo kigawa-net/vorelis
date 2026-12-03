@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { createMemoryRouter, RouterProvider } from "react-router"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { api, ApiError } from "./api"
@@ -81,6 +81,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  vi.useRealTimers()
   router?.dispose()
   router = undefined
   if (clipboardDescriptor) Object.defineProperty(navigator, "clipboard", clipboardDescriptor)
@@ -231,6 +232,23 @@ describe("Recording detail", () => {
     open("/recordings/recording-1")
     expect(await screen.findByText("録音中")).toBeTruthy()
     expect(screen.getByText(/最終更新/)).toBeTruthy()
+  })
+
+  it("shows per-track reception state and warns when a live track stops", async () => {
+    vi.useFakeTimers()
+    vi.mocked(api.recording).mockImplementation(async () => ({
+      ...detail,
+      status: "RECORDING",
+      endedAt: null,
+    }))
+    open("/recordings/recording-1")
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    expect(screen.getByText("録音中")).toBeTruthy()
+    expect(screen.getByText("計測中")).toBeTruthy()
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000) })
+    expect(api.recording).toHaveBeenCalledTimes(2)
+    expect(screen.getByText("停止")).toBeTruthy()
+    expect(screen.getByRole("alert").textContent).toContain("1 トラック")
   })
 
   it("links back to the source list from the breadcrumb", async () => {

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { Link, useLoaderData, useLocation, useRevalidator } from "react-router"
 import type { LoaderFunctionArgs } from "react-router"
 import { api } from "./api"
@@ -19,6 +19,8 @@ const activeStatusLabels: Record<string, string> = {
   RECONNECTING: "再接続中",
   CONNECTING: "接続中",
 }
+
+type TrackProgress = { advanced: boolean | null; lastAdvancedAt: number | null }
 
 /** Returns to the list the user came from, falling back to Recordings. */
 function sourceBreadcrumb(search: string) {
@@ -43,10 +45,39 @@ export function RecordingDetailPage() {
   const activeLabel = activeStatusLabels[recording.status]
   const [now, setNow] = useState(() => Date.now())
   const [updatedAt, setUpdatedAt] = useState(() => Date.now())
+  // Compare lastSeqNo between refreshes so a live recording shows which tracks still arrive.
+  const previousSequences = useRef(new Map<string, number | null>())
+  const lastAdvancedAt = useRef(new Map<string, number>())
+  const [trackProgress, setTrackProgress] = useState<Map<string, TrackProgress>>(() => new Map())
 
   useEffect(() => {
     setUpdatedAt(Date.now())
   }, [recording])
+
+  useEffect(() => {
+    if (!activeLabel) {
+      previousSequences.current = new Map()
+      lastAdvancedAt.current = new Map()
+      setTrackProgress(new Map())
+      return
+    }
+    const previous = previousSequences.current
+    const nextSequences = new Map<string, number | null>()
+    const nextProgress = new Map<string, TrackProgress>()
+    for (const track of recording.tracks) {
+      const before = previous.get(track.id)
+      const advanced = before === undefined ? null
+        : track.lastSeqNo != null && before != null && track.lastSeqNo > before
+      if (advanced) lastAdvancedAt.current.set(track.id, Date.now())
+      nextSequences.set(track.id, track.lastSeqNo ?? null)
+      nextProgress.set(track.id, {
+        advanced,
+        lastAdvancedAt: lastAdvancedAt.current.get(track.id) ?? null,
+      })
+    }
+    previousSequences.current = nextSequences
+    setTrackProgress(nextProgress)
+  }, [recording, activeLabel])
 
   useEffect(() => {
     if (!activeLabel) return
@@ -69,6 +100,10 @@ export function RecordingDetailPage() {
     trackNames.set(track.id, track.displayName || `ユーザー ${track.userId}`)
   }
 
+  const stalledTrackCount = activeLabel
+    ? recording.tracks.filter((track) => trackProgress.get(track.id)?.advanced === false).length
+    : 0
+
   return (
     <>
       <nav className="breadcrumbs" aria-label="パンくず">
@@ -82,6 +117,12 @@ export function RecordingDetailPage() {
           <strong>{activeLabel}</strong>
           <span>経過 {formatElapsed(recording.startedAt, now)}</span>
           <span className="live-updated">最終更新 {new Date(updatedAt).toLocaleTimeString()}</span>
+        </div>
+      )}
+      {activeLabel && stalledTrackCount > 0 && (
+        <div className="live-banner warning" role="alert">
+          <span className="live-dot" aria-hidden="true" />
+          <strong>{formatNumber(stalledTrackCount)} トラック</strong>で音声の受信が止まっています
         </div>
       )}
       <header className="page-heading">
@@ -118,12 +159,28 @@ export function RecordingDetailPage() {
           <h2>トラック</h2>
           {recording.tracks.length ? (
             <ul className="detail-list">
-              {recording.tracks.map(({ id, userId, ssrc, lastSeqNo, displayName }) => (
-                <li key={id}>
-                  <strong>{displayName || `ユーザー ${userId}`}</strong>
-                  <span>ID {userId} · トラック {id} · SSRC {ssrc} · 最終シーケンス番号 {lastSeqNo ?? "—"}</span>
-                </li>
-              ))}
+              {recording.tracks.map(({ id, userId, ssrc, lastSeqNo, displayName }) => {
+                const progress = trackProgress.get(id)
+                const liveStatus = !activeLabel || progress == null ? null
+                  : progress.advanced === null ? "計測中"
+                  : lastSeqNo == null ? "未受信"
+                    : progress.advanced ? "受信中"
+                      : progress.lastAdvancedAt == null ? "停止"
+                        : `停止（最終受信 ${formatNumber(Math.max(0, Math.floor((now - progress.lastAdvancedAt) / 1000)))} 秒前）`
+                const liveClass = lastSeqNo == null ? ""
+                  : progress?.advanced === false ? "stopped" : progress?.advanced ? "receiving" : ""
+                return (
+                  <li key={id}>
+                    <strong>{displayName || `ユーザー ${userId}`}</strong>
+                    <span>
+                      ID {userId} · トラック {id} · SSRC {ssrc} · 最終シーケンス番号 {lastSeqNo ?? "—"}
+                      {liveStatus && (
+                        <> · <span className={`live-track-status ${liveClass}`}>{liveStatus}</span></>
+                      )}
+                    </span>
+                  </li>
+                )
+              })}
             </ul>
           ) : <p>トラックはありません。</p>}
         </section>
