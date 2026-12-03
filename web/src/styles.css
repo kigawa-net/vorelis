@@ -347,6 +347,17 @@ td { font-variant-numeric: tabular-nums; }
 .live-banner strong { font-weight: 750; }
 .live-banner.warning { border-color: #f0c2c2; background: #fdf2f2; color: #8f2c30; }
 .live-banner.warning .live-dot { background: var(--danger); box-shadow: 0 0 0 .25rem rgba(155, 44, 49, .12); }
+.live-banner-sessions {
+  display: flex;
+  flex-wrap: wrap;
+  flex-basis: 100%;
+  gap: .25rem 1rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: .85rem;
+}
+.live-banner-sessions a { color: inherit; }
 .live-note { margin-top: .75rem; color: var(--muted); font-size: .82rem; }
 .live-dot {
   width: .55rem;

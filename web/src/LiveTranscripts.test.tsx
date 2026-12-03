@@ -98,7 +98,11 @@ describe("Live sessions", () => {
     const row = screen.getByRole("row", { name: /voice-a/ })
     expect(row.className).toBe("live-row-warning")
     expect(row.textContent).toContain("停止 1/1")
-    expect(screen.getByRole("alert").textContent).toContain("1 セッション")
+    const alert = screen.getByRole("alert")
+    expect(alert.textContent).toContain("1 セッション")
+    expect(within(alert).getByRole("link", { name: "voice-a" }).getAttribute("href"))
+      .toBe("/recordings/r1?guildId=g1&from=live")
+    expect(alert.textContent).toContain("停止中")
     await act(async () => {
       screen.getByRole("button", { name: "内訳" }).click()
       await vi.advanceTimersByTimeAsync(0)
@@ -118,6 +122,7 @@ describe("Live sessions", () => {
     const row = screen.getByRole("row", { name: /voice-a/ })
     expect(row.textContent).toContain("停止 1/1")
     expect(row.textContent).toMatch(/秒前から/)
+    expect(screen.getByRole("alert").textContent).toMatch(/秒前から/)
   })
 
   it("filters the list down to sessions with stopped tracks", async () => {

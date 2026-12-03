@@ -158,8 +158,9 @@ export function LivePage() {
     }
     return { total: detail.tracks.length, receiving, stopped, measuring, oldestStall }
   }
-  const stalledCount = recordings.filter(isStalled).length
-  const visibleRecordings = stalledOnly ? recordings.filter(isStalled) : recordings
+  const stalledRecordings = recordings.filter(isStalled)
+  const stalledCount = stalledRecordings.length
+  const visibleRecordings = stalledOnly ? stalledRecordings : recordings
 
   // Surface stalls in the tab title so they are visible while another tab is in front.
   useEffect(() => {
@@ -180,6 +181,30 @@ export function LivePage() {
         <div className="live-banner warning" role="alert">
           <span className="live-dot" aria-hidden="true" />
           <strong>{formatNumber(stalledCount)} セッション</strong>で音声の受信が止まっています
+          <ul className="live-banner-sessions">
+            {stalledRecordings.slice(0, 3).map((recording) => {
+              const summary = trackSummary(recording.id)
+              const stoppedSeconds = summary?.oldestStall != null
+                ? Math.max(0, Math.floor((now - summary.oldestStall) / 1000))
+                : null
+              return (
+                <li key={recording.id}>
+                  <Link to={{
+                    pathname: `/recordings/${encodeURIComponent(recording.id)}`,
+                    search: new URLSearchParams({ guildId, from: "live" }).toString(),
+                  }}>
+                    {channelNames.get(recording.channelId) || "不明なチャンネル"}
+                  </Link>
+                  {stoppedSeconds != null
+                    ? `（停止 ${formatNumber(stoppedSeconds)} 秒前から）`
+                    : "（停止中）"}
+                </li>
+              )
+            })}
+            {stalledRecordings.length > 3 && (
+              <li>ほか {formatNumber(stalledRecordings.length - 3)} セッション</li>
+            )}
+          </ul>
         </div>
       )}
       {guildId && recordings.length > 0 && (
