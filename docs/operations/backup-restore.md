@@ -87,6 +87,12 @@ test -s db.sql && head -c 4096 db.sql | grep -q "MariaDB dump"
 ダンプは `CREATE DATABASE` / `USE` の 2 箇所だけスキーマ名を置換すれば別スキーマへ復元できる。
 検証後は `DROP DATABASE vorelis_restore_test` で削除した。本番データには触れていない。
 
+**注意**: この検証は primary で実行したため、`CREATE TABLE` と `DROP DATABASE` が binlog で
+レプリカにも流れ、レプリカ（特に遅いノード上のもの）が一時的に数百秒遅れた。
+次回以降は復元の前後で `SET sql_log_bin=0;` を実行し（root 権限が必要）、
+検証用の書き込みをレプリカへ流さないこと。ストレージが混雑している間は特に避ける。
+
+
 
 ## 検証
 
