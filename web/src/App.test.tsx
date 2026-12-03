@@ -91,6 +91,23 @@ afterEach(() => {
 })
 
 describe("Recordings", () => {
+  it("shows elapsed time for a recording in progress", async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date("2026-11-27T09:01:05Z"))
+    vi.mocked(api.recordings).mockResolvedValue([{
+      ...summary,
+      status: "RECORDING",
+      endedAt: null,
+      startedAt: "2026-11-27T09:00:00Z",
+    }])
+    open("/")
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    const row = screen.getByRole("row", { name: /音声会議/ })
+    expect(row.textContent).toContain("1:05")
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
+    expect(screen.getByRole("row", { name: /音声会議/ }).textContent).toContain("1:06")
+  })
+
   it("renders the list at the root, opens the detail and returns using the breadcrumb", async () => {
     open()
     const row = await screen.findByRole("row", { name: /音声会議/ })

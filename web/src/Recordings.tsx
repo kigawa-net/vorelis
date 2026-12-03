@@ -1,11 +1,13 @@
+import { useEffect, useState } from "react"
 import { Link, useLoaderData, useNavigation, useSearchParams } from "react-router"
 import type { LoaderFunctionArgs } from "react-router"
 import { api } from "./api"
-import { formatDuration, formatNumber, formatTime } from "./format"
+import { formatDuration, formatElapsed, formatNumber, formatTime } from "./format"
 import { PageHeading } from "./PageHeading"
 import { SearchBox } from "./Search"
 
 const pageSize = 20
+const activeStatuses = new Set(["RECORDING", "RECONNECTING", "CONNECTING"])
 
 type RecordingFilter = { label: string; status?: string[] }
 
@@ -66,10 +68,18 @@ export function Recordings() {
   const { state } = useNavigation()
   const channelNames = new Map(channels.map(({ id, name }) => [id, name]))
   const page = recordings.slice(0, pageSize)
+  const hasActive = page.some((recording) => activeStatuses.has(recording.status))
+  const [now, setNow] = useState(() => Date.now())
+
+  useEffect(() => {
+    if (!hasActive) return
+    const tick = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(tick)
+  }, [hasActive])
 
   return (
     <>
-      <PageHeading title="Recordings" description="Guild の録音を新しい順に表示します。">
+      <PageHeading title="Recordings" description="Guild の録音を新しい順に表示します。録音中のものは経過時間を表示します。">
         {guildId && (
           <label className="guild-picker">
             Guild
@@ -107,7 +117,11 @@ export function Recordings() {
                       </Link>
                     </th>
                     <td data-label="開始時刻">{formatTime(recording.startedAt)}</td>
-                    <td data-label="長さ">{formatDuration(recording.startedAt, recording.endedAt)}</td>
+                    <td data-label="長さ">
+                      {activeStatuses.has(recording.status)
+                        ? formatElapsed(recording.startedAt, now)
+                        : formatDuration(recording.startedAt, recording.endedAt)}
+                    </td>
                     <td data-label="状態"><StatusBadge status={recording.status} /></td>
                     <td data-label="参加者数">{formatNumber(recording.participantCount)}</td>
                   </tr>
