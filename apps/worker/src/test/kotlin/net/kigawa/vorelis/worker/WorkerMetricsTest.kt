@@ -76,6 +76,20 @@ class WorkerMetricsTest {
     }
 
     @Test
+    fun `permanent failures are counted by type`() {
+        // ハンドラが無い = 恒久失敗。再試行では直らないので別カウンタで数える。
+        run(JobTypes.MIX_AUDIO, JobTypes.TRANSCRIBE_AUDIO) { }
+        assertEquals(
+            1.0,
+            registry.get("vorelis.jobs.permanent.failures").tag("type", JobTypes.MIX_AUDIO).counter().count(),
+        )
+        assertEquals(
+            0.0,
+            registry.find("vorelis.jobs.permanent.failures").tag("type", JobTypes.TRANSCRIBE_AUDIO).counter()?.count() ?: 0.0,
+        )
+    }
+
+    @Test
     fun `pending jobs gauge is cached between reads`() {
         var calls = 0
         WorkerMetrics(registry).registerPendingJobs(Duration.ofMinutes(1)) { ++calls * 5L }

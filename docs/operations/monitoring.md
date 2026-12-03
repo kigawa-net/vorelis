@@ -55,6 +55,7 @@ scrape_configs:
 | `VorelisVoiceConnectionLost` | セッションあり・VC 接続なし（5 分） | bot の状態を確認。再接続の上限に達した可能性 |
 | `VorelisJobBacklog` | 待機ジョブ > 50（10 分） | ワーカー不足か失敗の滞留。種別ごとの失敗を確認 |
 | `VorelisJobFailures` | 種別ごとの失敗 > 0.1/s（10 分） | `last_error` と依存サービスを確認 |
+| `VorelisJobPermanentlyFailed` | 恒久失敗 > 0（1 時間） | 再試行で直らない失敗。録音の出力が欠けるため `last_error` を確認して原因を直す |
 | `VorelisUploadFailures` | 失敗 > 0.2/s（10 分） | バケット・認証・エンドポイント・ネットワーク。スプールは消えないのでデータは残る |
 | `VorelisJobDurationSlow` | p95 > 300 秒（15 分） | ffmpeg・STT の待ち・DB 遅延 |
 | `VorelisApi5xx` | 5xx 率 > 1%（10 分） | 依存と直近デプロイ。ログの trace_id で追う |

@@ -198,6 +198,7 @@ class WorkerLoop(
     }
 
     private suspend fun recordResult(job: Job, error: String?, permanent: Boolean) {
+        if (permanent) metrics.jobPermanentlyFailed(job.type)
         try {
             withContext(Dispatchers.IO) {
                 ensureActive()

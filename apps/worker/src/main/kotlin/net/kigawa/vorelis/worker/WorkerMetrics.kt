@@ -25,6 +25,13 @@ class WorkerMetrics(private val registry: MeterRegistry = SimpleMeterRegistry())
         registry.cachedGauge(MetricNames.JOBS_PENDING, "Jobs waiting to run", ttl, count)
     }
 
+    /** 再試行されない失敗。録音のミックス・文字起こし・議事録が欠けるため、アラート対象にする。 */
+    fun jobPermanentlyFailed(type: String) {
+        Counter.builder(MetricNames.PERMANENT_JOB_FAILURES)
+            .description("Jobs that failed permanently and will not be retried")
+            .tag("type", tag(type)).register(registry).increment()
+    }
+
     fun jobFinished(type: String, success: Boolean, durationNanos: Long) {
         val type = tag(type)
         Timer.builder(MetricNames.JOB_DURATION).description("Job handler duration").tag("type", type)

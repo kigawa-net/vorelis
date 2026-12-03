@@ -61,6 +61,15 @@ groups:
           summary: ジョブの失敗が継続している ({{ $labels.type }})
           description: 10 分あたり 6 件以上の失敗。last_error と依存サービス（S3/DB/STT/LLM）を確認する。
 
+      - alert: VorelisJobPermanentlyFailed
+        expr: increase(vorelis_jobs_permanent_failures_total[1h]) > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: 再試行されないジョブ失敗がある ({{ $labels.type }})
+          description: ミックス・文字起こし・議事録が欠ける可能性がある。last_error を確認し、恒久失敗の原因（長すぎる録音・設定不備）を直してから再実行する。
+
       - alert: VorelisUploadFailures
         expr: sum(rate(vorelis_upload_failures_total[10m])) > 0.2
         for: 10m
