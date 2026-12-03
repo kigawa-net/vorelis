@@ -89,6 +89,7 @@ describe("Live sessions", () => {
     expect(screen.getByText(/最終シーケンス 130/)).toBeTruthy()
     expect(screen.getByText("受信中")).toBeTruthy()
     expect(screen.getByText("パケットロス")).toBeTruthy()
+    expect(screen.getByRole("row", { name: /voice-a/ }).textContent).toContain("受信 1/1")
   })
 
   it("marks a session when a track stops receiving", async () => {
@@ -96,12 +97,27 @@ describe("Live sessions", () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(10_000) })
     const row = screen.getByRole("row", { name: /voice-a/ })
     expect(row.className).toBe("live-row-warning")
+    expect(row.textContent).toContain("停止 1/1")
     expect(screen.getByRole("alert").textContent).toContain("1 セッション")
     await act(async () => {
       screen.getByRole("button", { name: "内訳" }).click()
       await vi.advanceTimersByTimeAsync(0)
     })
     expect(screen.getByText("停止")).toBeTruthy()
+  })
+
+  it("shows how long the oldest track has been stopped", async () => {
+    vi.mocked(api.recording)
+      .mockResolvedValueOnce(liveDetail)
+      .mockResolvedValueOnce({ ...liveDetail, tracks: [{ ...liveDetail.tracks[0], lastSeqNo: 130 }] })
+      .mockResolvedValue({ ...liveDetail, tracks: [{ ...liveDetail.tracks[0], lastSeqNo: 130 }] })
+    await open("/live")
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000) })
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000) })
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000) })
+    const row = screen.getByRole("row", { name: /voice-a/ })
+    expect(row.textContent).toContain("停止 1/1")
+    expect(row.textContent).toMatch(/秒前から/)
   })
 
   it("filters the list down to sessions with stopped tracks", async () => {

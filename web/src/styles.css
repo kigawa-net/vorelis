@@ -369,6 +369,7 @@ td { font-variant-numeric: tabular-nums; }
 .live-track-status.receiving { color: var(--success); }
 .live-track-status.stopped { color: var(--danger); }
 .live-row-warning > *:first-child { box-shadow: inset 3px 0 0 var(--danger); }
+.live-stall-age { color: var(--muted); font-size: .78rem; }
 
 .pagination {
   display: flex;
