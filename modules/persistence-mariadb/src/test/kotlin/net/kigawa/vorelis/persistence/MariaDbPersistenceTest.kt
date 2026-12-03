@@ -77,14 +77,14 @@ class MariaDbPersistenceTest {
     }
 
     @Test
-    fun `migration creates all eighteen InnoDB tables in an empty database`() {
+    fun `migration creates all nineteen InnoDB tables in an empty database`() {
         val schema = tables()
         assertEquals(
             setOf(
                 "guilds", "channels", "recording_policies", "recording_sessions", "recording_participants",
                 "recording_consents", "recording_tracks", "recording_segments", "recording_gaps", "recording_exports",
                 "processing_jobs", "recording_leases", "transcripts", "transcript_segments", "summaries", "audit_logs",
-                "user_consents", "transcript_tracks",
+                "user_consents", "transcript_tracks", "chat_messages",
             ),
             schema.keys - "flyway_schema_history",
         )
@@ -590,6 +590,45 @@ class MariaDbPersistenceTest {
             sessionId, 1uL, "ja", "model", emptyList(), 1, summaryEnabled = true,
         )
         assertTrue(completed)
+        assertFalse(queue.hasOutstanding(sessionId, JobTypes.GENERATE_SUMMARY))
+        deleteTranscripts(sessionId)
+    }
+
+    @Test
+    fun `live segment accumulates windows and enqueues one provisional summary`() {
+        val sessionId = session(243u).id
+        persistence.saveLiveSegment(
+            sessionId, 1uL, 0, 60_000, "ja", "model",
+            listOf(TranscriptSegment(0, 1_000, "あ", 1uL)), summaryLiveEnabled = true, segmentSeqNo = 1,
+        )
+        assertEquals(listOf("あ"), checkNotNull(persistence.transcripts.findBySession(sessionId)).segments.map { it.text })
+        assertTrue(queue.hasOutstanding(sessionId, JobTypes.GENERATE_SUMMARY))
+        // 同じ窓の再送は収束し、別話者の窓は追加される。要約の実行中は追加投入しない。
+        persistence.saveLiveSegment(
+            sessionId, 1uL, 0, 60_000, "ja", "model",
+            listOf(TranscriptSegment(0, 1_000, "あ'", 1uL)), summaryLiveEnabled = true, segmentSeqNo = 1,
+        )
+        persistence.saveLiveSegment(
+            sessionId, 2uL, 0, 60_000, "ja", "model",
+            listOf(TranscriptSegment(500, 1_500, "い", 2uL)), summaryLiveEnabled = true, segmentSeqNo = 1,
+        )
+        assertEquals(
+            listOf("あ'", "い"),
+            checkNotNull(persistence.transcripts.findBySession(sessionId)).segments.map { it.text },
+        )
+        assertEquals(1L, count("SELECT COUNT(*) FROM processing_jobs WHERE type = 'GENERATE_SUMMARY'"))
+        deleteTranscripts(sessionId)
+    }
+
+    @Test
+    fun `live segment is skipped once the session is completed`() {
+        val sessionId = session(244u).id
+        assertTrue(persistence.sessions.transition(sessionId, RecordingStatus.IDLE, RecordingStatus.COMPLETED))
+        persistence.saveLiveSegment(
+            sessionId, 1uL, 0, 60_000, "ja", "model",
+            listOf(TranscriptSegment(0, 1_000, "あ", 1uL)), summaryLiveEnabled = true, segmentSeqNo = 1,
+        )
+        assertNull(persistence.transcripts.findBySession(sessionId))
         assertFalse(queue.hasOutstanding(sessionId, JobTypes.GENERATE_SUMMARY))
         deleteTranscripts(sessionId)
     }

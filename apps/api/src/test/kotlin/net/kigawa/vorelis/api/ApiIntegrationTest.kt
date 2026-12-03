@@ -101,6 +101,21 @@ class ApiIntegrationTest {
                     val summary = client.get("$base/$recordingId/summary") { bearerAuth(session) }
                     assertEquals(HttpStatusCode.OK, summary.status)
                     assertEquals(SummaryResponse("chat-model", "## 決定事項\n- 来週に延期", createdAt), summary.json<SummaryResponse>())
+                    db.chatMessages.save(recordingId, 9001u, 42u, "たなか", 61_000, "資料を貼ります")
+                    val chat = client.get("$base/$recordingId/chat") { bearerAuth(session) }
+                    assertEquals(HttpStatusCode.OK, chat.status)
+                    val messages = chat.json<List<ChatMessageResponse>>()
+                    assertEquals(1, messages.size)
+                    assertEquals("9001", messages.single().messageId)
+                    assertEquals("42", messages.single().userId)
+                    assertEquals("たなか", messages.single().displayName)
+                    assertEquals(61_000L, messages.single().offsetMillis)
+                    assertEquals("資料を貼ります", messages.single().text)
+                    val emptyChat = client.get("$base/$emptyId/chat") { bearerAuth(session) }
+                    assertEquals(HttpStatusCode.OK, emptyChat.status)
+                    assertEquals(emptyList<ChatMessageResponse>(), emptyChat.json<List<ChatMessageResponse>>())
+                    assertError(client.get("$base/$otherId/chat") { bearerAuth(session) },
+                        HttpStatusCode.NotFound, "not_found")
                     for (id in listOf(emptyId, otherId, UUID.randomUUID())) {
                         for (artifact in listOf("transcript", "summary")) {
                             assertError(client.get("$base/$id/$artifact") { bearerAuth(session) },

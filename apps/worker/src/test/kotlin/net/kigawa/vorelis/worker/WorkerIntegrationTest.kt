@@ -348,10 +348,11 @@ class WorkerIntegrationTest {
         val sessionId = key.sessionId
         assertTrue(persistence.sessions.transition(sessionId, RecordingStatus.IDLE, RecordingStatus.RECORDING))
         // 無音のミックスには文字起こしを投入しない仕様（382afd5）なので、実音声を用意する。
-        writeTone(spool, key, root, user = 3u, frequency = 440, delayMillis = 0)
+        val uploads = writeTone(spool, key, root, user = 3u, frequency = 440, delayMillis = 0)
 
         S3SegmentStorage.open(s3Config, credentials).use { storage ->
-            runOneClaim(UploadSegmentHandler(spool, storage, persistence))
+            assertEquals(uploads.map { it.id }.toSet(),
+                runOneClaim(UploadSegmentHandler(spool, storage, persistence)).map { it.id }.toSet())
             assertTrue(persistence.sessions.transition(sessionId, RecordingStatus.RECORDING, RecordingStatus.FINALIZING))
             val finalize = enqueueFinalize(key)
             val mixer = MixAudioHandler(persistence, storage, sttEnabled = true)

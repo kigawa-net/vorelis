@@ -434,6 +434,7 @@ Cookie、または同じセッショントークンを入れた `Authorization: 
 | `/api/v1/me` | Discord の `userId`、サーバー管理権限のある Guild の `manageGuildIds`、登録済み所属 Guild の `guilds`（内部 UUID、Discord ID、名前）、従来の `guildIds`（内部 UUID） |
 | `/api/v1/recordings?guildId=...&limit=...&offset=...&status=...&hasTranscript=...` | 録音一覧。limit は 1–100（既定 100）、offset は 0 以上（既定 0）。任意の `status` はカンマ区切りの録音状態（例 `RECORDING,PROCESSING`、大文字小文字不問）、`hasTranscript=true\|false` は文字起こしの有無で絞り込む。不正値は `400`（[ADR 0028](docs/adr/0028-live-and-transcripts.md)） |
 | `/api/v1/search?guildId=&q=&limit=&offset=` | 文字起こしセグメントの全文検索（部分一致）。**Guild メンバーなら閲覧可**（管理権限は不要）で、非メンバーは `403`。`q` は前後の空白を除いて 1–100 文字（範囲外は `400`）、`limit` は 1–100（既定 50）、`offset` は 0 以上。`offset+limit` は上限 `VORELIS_SEARCH_MAX_RESULTS`（既定 200）で切り詰める。新しい録音順。返り値は `{ query, results: [{ recordingId, transcriptId, segmentId, startMillis, endMillis, text, userId }] }`。索引は効かない（[ADR 0025](docs/adr/0025-full-text-search.md)） |
+| `/api/v1/search/summaries?guildId=&q=&limit=&offset=` | 保存済み議事録（`summaries.text`）の全文検索（部分一致）。権限・ページング・上限は `/search` と同じ。返り値は `{ query, results: [{ recordingId, transcriptId, summaryId, excerpt, model, createdAt }] }` で、`excerpt` は一致箇所の前後を含む抜粋（最大 300 字）。全文は `GET /recordings/{id}/summary` で取得する |
 | `/api/v1/recordings/{id}` | 録音メタデータ、参加者、トラック、セグメント数、エクスポート、欠損（`gaps` / `gapSummary`、下記） |
 | `/api/v1/recordings/{id}/exports/{exportId}/download` | 5 分間有効な署名付き URL（JSON の `url`）。`?disposition=attachment` で添付ファイルとして取得 |
 | `GET /api/v1/settings` | サーバー設定の読み取り専用ビュー（**認証のみ必要**、Guild 権限は不要）。`version` / `retention`（`enabled` `days` `sweepSeconds`）/ `stt` / `summary`（`enabled`）/ `webhook`（`configured`）/ `metrics`（`enabled`）/ `recording`（`segmentSeconds` `reconnectAttempts` `gapMinMillis`、未指定は `null`）。**API プロセスの環境変数**から読み、秘密（Webhook URL / secret、API key、トークン）は返さない。書き込み API は無い。Web は `/settings` で表示する（[ADR 0032](docs/adr/0032-settings-view.md)） |
@@ -466,6 +467,7 @@ MariaDB 11.8、LocalStack 4.9.2 のイメージが必要。
 ### 全文検索
 
 録音一覧の上の検索ボックス（Guild 選択中のみ）から `/search?guildId=&q=` へ移動し、該当セグメントを時刻（mm:ss）・検索語を強調した抜粋・録音詳細へのリンクで表示する。
+検索対象は「文字起こし」と「議事録」を切り替えられる（議事録は `type=summaries` で、抜粋・モデル・作成日・録音詳細へのリンクを表示）。
 MariaDB の `LIKE '%語%'` による部分一致で、索引は使えないため対象件数に上限がある。詳細は [ADR 0025](docs/adr/0025-full-text-search.md)。
 
 ## メトリクス（Prometheus）
@@ -524,6 +526,10 @@ VORELIS_STT_PER_TRACK=false
 話者名は録音時点の Discord 表示名をトラックに保存し、Web では名前で表示します（取得できない場合は ID の下 4 桁）。
 タイムアウトの既定は 120 秒です。設計と制約は [ADR 0012](docs/adr/0012-transcription.md) を参照してください。
 
+録音中のリアルタイム転写は STT 有効時に既定で入ります。セグメントの S3 登録直後に
+`TRANSCRIBE_SEGMENT` を投入し、話者別の暫定セグメントを蓄積します。完了後の全体転写が最終結果で上書きします。
+無音セグメントは STT に送りません。止める場合は `VORELIS_STT_LIVE_ENABLED=false` を設定します（ADR 0042）。
+
 ## AI 議事録（Phase 05）
 
 AI 議事録は既定で無効です。新しい録音から自動生成するには、文字起こしの設定に加えて、
@@ -541,18 +547,25 @@ VORELIS_LLM_MAX_INPUT_CHARS=60000
 `VORELIS_LLM_BASE_URL` は `/chat/completions` を付ける前の URL です。認証が必要な接続先では
 `VORELIS_LLM_API_KEY` を worker に渡してください。タイムアウトの既定は 120 秒で、文字起こし本文の
 入力上限は 60,000 文字です。文字起こし完了後に worker が議事録生成をキューへ登録します。
-設計と制約は [ADR 0013](docs/adr/0013-summarization.md) を参照してください。
+録音中の VC のテキストチャット（同じ VC への投稿）も保存し、議事録の材料に含めます。
+bot の Developer Portal で Message Content Intent を有効にしてください。同意のない投稿者の
+メッセージは保存しません。空の文字起こしでもチャットがあれば議事録を生成します。
+`GET /api/v1/recordings/{id}/chat` で投稿一覧を取得できます。
+設計と制約は [ADR 0013](docs/adr/0013-summarization.md) と [ADR 0043](docs/adr/0043-chat-in-minutes.md) を参照してください。
+録音中は暫定の文字起こしから最大 1 件の `GENERATE_SUMMARY` が同時実行され、Web の録音詳細は 10 秒ごとに更新されます。
+止める場合は `VORELIS_SUMMARY_LIVE_ENABLED=false` を設定します（ADR 0042）。
 
 対象 Guild のセッションで、次の API から保存済みの結果を取得できます。
 
 - `GET /api/v1/recordings/{id}/transcript` は全文、言語、STT モデル、録音の長さ（秒）、時刻付きセグメントを返す。
 - `GET /api/v1/recordings/{id}/summary` はモデル、Markdown の議事録、初回の作成日時を返す。
+- `GET /api/v1/recordings/{id}/chat` は録音中のテキストチャット（投稿時刻のオフセット、表示名、本文）を返す。
 
 結果が未作成の場合や、対象 Guild の録音へのアクセス権がない場合は HTTP 404 が返ります。
 
 ## MCP サーバー（Phase 05）
 
-`vorelis-mcp` は録音一覧・詳細、文字起こし、文字起こしの全文検索（`search_transcripts { guildId, query, limit? }`。許可リスト外の Guild は `forbidden`）、議事録、S3 エクスポートの署名付き GET URL を公開する stdio サーバー。
+`vorelis-mcp` は録音一覧・詳細、文字起こし、文字起こしの全文検索（`search_transcripts { guildId, query, limit? }`。許可リスト外の Guild は `forbidden`）、議事録の全文検索（`search_summaries { guildId, query, limit? }`。抜粋を返し、全文は `get_summary` で取得）、議事録、S3 エクスポートの署名付き GET URL を公開する stdio サーバー。
 事前に既存アプリで MariaDB スキーマを初期化し、MCP 用の SELECT 権限を持つ DB アカウントと
 エクスポートの GetObject 権限を持つ S3 資格情報を用意する。
 
@@ -607,6 +620,8 @@ Claude Desktop の `claude_desktop_config.json` に次のエントリーを追�
   `vorelis://guilds/{discordGuildId}/recordings/{recordingId}` を読むと同じ JSON を取得できる。
 - `get_transcript` と `get_summary` は録音の UUID を `recordingId` で受け取り、保存済みの結果を全文返す。
   許可外の録音と未作成の結果には `not_found` が返る。
+- `search_summaries` は `search_transcripts` と同じ入力・権限で、議事録（`summaries.text`）を部分一致で探し、
+  `{ recordingId, transcriptId, summaryId, excerpt, model, createdAt }` の配列を返す。全文は `get_summary` で取得する。
 - `download_export` は録音とエクスポートの UUID を受け取り、**MCP サーバー自身が S3 から取得して
   ローカルに保存**し、パスとサイズを返す（署名付き URL がクラスタ内 S3 を指し、クライアントから
   到達できない構成のため）。保存先は `VORELIS_MCP_DOWNLOAD_DIR`（既定 `./downloads`）。

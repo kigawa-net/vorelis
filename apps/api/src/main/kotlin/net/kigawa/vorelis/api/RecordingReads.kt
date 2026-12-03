@@ -1,6 +1,7 @@
 package net.kigawa.vorelis.api
 
 import net.kigawa.vorelis.persistence.Channel
+import net.kigawa.vorelis.persistence.ChatMessage
 import net.kigawa.vorelis.persistence.Gap
 import net.kigawa.vorelis.persistence.Guild
 import net.kigawa.vorelis.persistence.MariaDbPersistence
@@ -35,8 +36,12 @@ internal interface RecordingReads {
     fun gaps(sessionId: UUID): List<Gap> = emptyList()
     fun transcript(sessionId: UUID): Transcript?
     fun summary(sessionId: UUID): Summary?
+    fun chatMessages(sessionId: UUID): List<ChatMessage> = emptyList()
     fun export(sessionId: UUID, exportId: UUID): RecordingExport?
     fun search(guildIds: Set<UUID>, query: String, limit: Int, offset: Int): net.kigawa.vorelis.persistence.SearchResult
+    fun searchSummaries(
+        guildIds: Set<UUID>, query: String, limit: Int, offset: Int,
+    ): net.kigawa.vorelis.persistence.SummarySearchResult = net.kigawa.vorelis.persistence.SummarySearchResult(emptyList())
     fun auditLogs(
         guildId: UUID, limit: Int, offset: Long, action: String?, actionPrefix: Boolean, from: java.time.Instant?, to: java.time.Instant?,
     ): List<net.kigawa.vorelis.persistence.AuditLog>
@@ -61,10 +66,13 @@ internal class MariaDbRecordingReads(private val db: MariaDbPersistence) : Recor
     override fun gaps(sessionId: UUID) = db.gaps.listBySession(sessionId)
     override fun transcript(sessionId: UUID) = db.transcripts.findBySession(sessionId)
     override fun summary(sessionId: UUID) = db.summaries.findBySession(sessionId)
+    override fun chatMessages(sessionId: UUID) = db.chatMessages.listBySession(sessionId)
     override fun export(sessionId: UUID, exportId: UUID) = db.exports.findBySession(sessionId, exportId)
     override fun auditLogs(
         guildId: UUID, limit: Int, offset: Long, action: String?, actionPrefix: Boolean, from: java.time.Instant?, to: java.time.Instant?,
     ) = db.auditLogs.search(guildId, limit, offset, action, actionPrefix, from, to)
     override fun search(guildIds: Set<UUID>, query: String, limit: Int, offset: Int) =
         db.search.search(guildIds, query, limit, offset)
+    override fun searchSummaries(guildIds: Set<UUID>, query: String, limit: Int, offset: Int) =
+        db.search.searchSummaries(guildIds, query, limit, offset)
 }

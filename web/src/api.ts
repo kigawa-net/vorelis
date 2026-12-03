@@ -79,6 +79,16 @@ export interface MeetingSummary {
   createdAt: string
 }
 
+export interface ChatMessage {
+  id: string
+  messageId: string
+  userId: string
+  displayName: string | null
+  offsetMillis: number
+  text: string
+  createdAt: string
+}
+
 export interface ServerSettings {
   version: string
   retention: { enabled: boolean; days: number; sweepSeconds: number }
@@ -103,6 +113,20 @@ export interface SearchResult {
 export interface SearchResponse {
   query: string
   results: SearchResult[]
+}
+
+export interface SummarySearchResult {
+  recordingId: string
+  transcriptId: string
+  summaryId: string
+  excerpt: string
+  model: string | null
+  createdAt: string
+}
+
+export interface SummarySearchResponse {
+  query: string
+  results: SummarySearchResult[]
 }
 
 export interface PolicySettings {
@@ -194,12 +218,18 @@ export const api = {
     const query = new URLSearchParams({ guildId, q, limit: String(limit), offset: String(offset) })
     return get<SearchResponse>(`/search?${query}`, signal)
   },
+  searchSummaries: (guildId: string, q: string, limit: number, offset: number, signal: AbortSignal) => {
+    const query = new URLSearchParams({ guildId, q, limit: String(limit), offset: String(offset) })
+    return get<SummarySearchResponse>(`/search/summaries?${query}`, signal)
+  },
   recording: (id: string, signal: AbortSignal) =>
     get<RecordingDetail>(`/recordings/${encodeURIComponent(id)}`, signal),
   transcript: (id: string, signal: AbortSignal) =>
     get<Transcript>(`/recordings/${encodeURIComponent(id)}/transcript`, signal),
   summary: (id: string, signal: AbortSignal) =>
     get<MeetingSummary>(`/recordings/${encodeURIComponent(id)}/summary`, signal),
+  chat: (id: string, signal: AbortSignal) =>
+    get<ChatMessage[]>(`/recordings/${encodeURIComponent(id)}/chat`, signal),
   exportUrl: (recordingId: string, exportId: string, disposition: "inline" | "attachment", signal: AbortSignal) =>
     get<{ url: string; expiresInSeconds: number }>(
       `/recordings/${encodeURIComponent(recordingId)}/exports/${encodeURIComponent(exportId)}/download?disposition=${disposition}`,

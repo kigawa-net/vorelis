@@ -65,4 +65,41 @@ class SummaryGeneratorTest {
         ))
         Unit
     }
+
+    @Test
+    fun `sends text chat with offsets and authors alongside the transcript`() = runBlocking {
+        val generator = SummaryGenerator(ChatClient { _, user ->
+            assertTrue("【テキストチャット" in user)
+            assertTrue("[61000 ms] たなか: 資料を貼ります" in user)
+            assertTrue("[62000 ms] ユーザー 401: 確認しました" in user)
+            SummaryResult("minutes", "llm")
+        })
+        generator.generate(
+            "来週に延期",
+            listOf(TranscriptionSegment(125, 2080, "来週に延期")),
+            listOf(ChatLog(61_000, "たなか", "資料を貼ります"), ChatLog(62_000, "ユーザー 401", "確認しました")),
+        )
+        Unit
+    }
+
+    @Test
+    fun `omits the chat section when no chat was posted`() = runBlocking {
+        val generator = SummaryGenerator(ChatClient { _, user ->
+            assertFalse("テキストチャット" in user)
+            SummaryResult("minutes", "llm")
+        })
+        generator.generate("来週に延期", emptyList(), emptyList())
+        Unit
+    }
+
+    @Test
+    fun `notes omitted chat when the chat budget is exceeded`() = runBlocking {
+        val generator = SummaryGenerator(ChatClient { _, user ->
+            assertTrue("[0 ms] a0:" in user)
+            assertTrue("一部のテキストチャットを省略しました" in user)
+            SummaryResult("minutes", "llm")
+        }, maxInputChars = 200)
+        generator.generate("body", emptyList(), (0L..9L).map { ChatLog(it, "a$it", "x".repeat(10)) })
+        Unit
+    }
 }

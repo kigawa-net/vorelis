@@ -43,10 +43,12 @@ import java.io.OutputStream
 
 private const val LIST_RECORDINGS = "list_recordings"
 private const val SEARCH_TRANSCRIPTS = "search_transcripts"
+private const val SEARCH_SUMMARIES = "search_summaries"
 private const val SEARCH_DEFAULT_LIMIT = 50L
 private const val GET_RECORDING = "get_recording"
 private const val GET_TRANSCRIPT = "get_transcript"
 private const val GET_SUMMARY = "get_summary"
+private const val GET_CHAT = "get_chat"
 private const val CREATE_DOWNLOAD_URL = "create_download_url"
 private const val DOWNLOAD_EXPORT = "download_export"
 private const val JSON_MIME_TYPE = "application/json"
@@ -95,9 +97,31 @@ private val tools = listOf(
         ),
         annotations = ToolAnnotations(readOnlyHint = true),
     ),
+    Tool(
+        name = SEARCH_SUMMARIES,
+        description = "Search saved meeting minutes (summaries) in an allowed Discord guild by substring (no index; 1..100 characters). Returns excerpts with recording IDs; use get_summary for the full Markdown.",
+        inputSchema = ToolSchema(
+            properties = buildJsonObject {
+                put("guildId", buildJsonObject {
+                    put("type", "string")
+                    put("pattern", "^[0-9]+$")
+                    put("description", "Discord Guild ID")
+                })
+                put("query", buildJsonObject {
+                    put("type", "string")
+                    put("minLength", 1)
+                    put("maxLength", 100)
+                })
+                put("limit", integerSchema(1, 100, SEARCH_DEFAULT_LIMIT))
+            },
+            required = listOf("guildId", "query"),
+        ),
+        annotations = ToolAnnotations(readOnlyHint = true),
+    ),
     recordingTool(GET_RECORDING, "Get recording metadata, participants, tracks, segment count, exports and gaps (lost audio ranges with summary)."),
     recordingTool(GET_TRANSCRIPT, "Get the full recording transcript and timestamped segments."),
     recordingTool(GET_SUMMARY, "Get the recording's Markdown meeting summary."),
+    recordingTool(GET_CHAT, "Get text chat posted to the recording voice channel while recording (offset millis from recording start)."),
     Tool(
         name = CREATE_DOWNLOAD_URL,
         description = "Sign a temporary download URL for a recording export (only useful when S3 is reachable from the client).",
@@ -212,13 +236,21 @@ internal suspend fun callTool(access: RecordingAccess, name: String, args: JsonO
                 val limit = args.integer("limit", SEARCH_DEFAULT_LIMIT, 1..100L)
                 access.search(guildId, query, limit.toInt())
             }
-            GET_RECORDING, GET_TRANSCRIPT, GET_SUMMARY, CREATE_DOWNLOAD_URL, DOWNLOAD_EXPORT -> {
+            SEARCH_SUMMARIES -> {
+                val guildId = parseDiscordId(args.requiredString("guildId")) ?: invalidArgument("Invalid guildId")
+                recordGuild(guildId)
+                val query = args.requiredString("query")
+                val limit = args.integer("limit", SEARCH_DEFAULT_LIMIT, 1..100L)
+                access.searchSummaries(guildId, query, limit.toInt())
+            }
+            GET_RECORDING, GET_TRANSCRIPT, GET_SUMMARY, GET_CHAT, CREATE_DOWNLOAD_URL, DOWNLOAD_EXPORT -> {
                 val id = parseRecordingId(args.requiredString("recordingId")) ?: invalidArgument("Invalid recordingId")
                 audit["recordingId"] = JsonPrimitive(id.toString())
                 when (name) {
                     GET_RECORDING -> access.detail(id, onGuild = ::recordGuild)
                     GET_TRANSCRIPT -> access.transcript(id, ::recordGuild)
                     GET_SUMMARY -> access.summary(id, ::recordGuild)
+                    GET_CHAT -> toolResult(access.chat(id, ::recordGuild))
                     DOWNLOAD_EXPORT -> {
                         val exportId = parseRecordingId(args.requiredString("exportId")) ?: invalidArgument("Invalid exportId")
                         access.saveExport(id, exportId, ::recordGuild)
@@ -232,7 +264,11 @@ internal suspend fun callTool(access: RecordingAccess, name: String, args: JsonO
             }
             else -> throw RequestFailure("unknown_tool", "Unknown tool")
         }
-        toolResult(result)
+        when (result) {
+            is CallToolResult -> result
+            is JsonElement -> toolResult(result)
+            else -> throw IllegalStateException("Unexpected tool result type")
+        }
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (failure: RequestFailure) {

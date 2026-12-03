@@ -108,6 +108,16 @@ internal object Summaries : UuidTable("summaries") {
     val updatedAt = datetime("updated_at").databaseGenerated()
 }
 
+internal object ChatMessages : UuidTable("chat_messages") {
+    val sessionId = reference("session_id", Sessions.id)
+    val messageId = ulong("message_id")
+    val userId = ulong("user_id")
+    val displayName = varchar("display_name", 255).nullable()
+    val offsetMillis = long("offset_millis")
+    val messageText = text("message_text")
+    val createdAt = datetime("created_at").databaseGenerated()
+}
+
 internal object Jobs : UuidTable("processing_jobs") {
     val sessionId = javaUUID("session_id").nullable()
     val type = varchar("type", 64)

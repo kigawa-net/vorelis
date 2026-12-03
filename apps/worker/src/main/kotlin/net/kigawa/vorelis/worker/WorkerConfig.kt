@@ -55,6 +55,10 @@ class WorkerConfig(
     val webhook: WebhookConfig? = null,
     /** Transcribe each speaker's track separately instead of the mixed audio (VORELIS_STT_PER_TRACK). */
     val sttPerTrack: Boolean = false,
+    /** Enqueue a live TRANSCRIBE_SEGMENT right after each upload (VORELIS_STT_LIVE_ENABLED). */
+    val sttLiveEnabled: Boolean = false,
+    /** Allow provisional GENERATE_SUMMARY runs while recording (VORELIS_SUMMARY_LIVE_ENABLED). */
+    val summaryLiveEnabled: Boolean = false,
 ) {
     val summaryEnabled: Boolean get() = llm != null
 
@@ -67,6 +71,9 @@ class WorkerConfig(
             val sttEnabled = read("VORELIS_STT_ENABLED", false, String::toBooleanStrictOrNull)
             val sttPerTrack = read("VORELIS_STT_PER_TRACK", false, String::toBooleanStrictOrNull)
             val summaryEnabled = read("VORELIS_SUMMARY_ENABLED", false, String::toBooleanStrictOrNull)
+            // 既定は STT/要約の有効化に追従し、明示的に false で切れる。コスト増の入口なので既定のまま据え置かない。
+            val sttLiveEnabled = read("VORELIS_STT_LIVE_ENABLED", sttEnabled, String::toBooleanStrictOrNull)
+            val summaryLiveEnabled = read("VORELIS_SUMMARY_LIVE_ENABLED", summaryEnabled, String::toBooleanStrictOrNull)
             return WorkerConfig(
                 llm = if (summaryEnabled) LlmConfig.fromEnvironment(environment) else null,
                 transcription = if (sttEnabled) TranscriberConfig.fromEnvironment(environment) else null,
@@ -85,6 +92,8 @@ class WorkerConfig(
                 ),
                 webhook = WebhookConfig.fromEnvironment(environment),
                 sttPerTrack = sttPerTrack,
+                sttLiveEnabled = sttLiveEnabled && sttEnabled,
+                summaryLiveEnabled = summaryLiveEnabled && summaryEnabled,
                 retention = RetentionConfig(
                     days = read("VORELIS_RETENTION_DAYS", 0, String::toIntOrNull),
                     sweepInterval = Duration.ofSeconds(

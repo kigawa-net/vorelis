@@ -116,6 +116,26 @@ class SearchRepositoryTest {
         assertTrue(capped.search(both, "会議", 50, 2).hits.isEmpty())
     }
 
+    @Test
+    fun `summaries are searchable per guild with excerpts`() {
+        val newTranscript = persistence.transcripts.findBySession(newSession)!!.id
+        val oldTranscript = persistence.transcripts.findBySession(oldSession)!!.id
+        val otherTranscript = persistence.transcripts.findBySession(otherSession)!!.id
+        persistence.summaries.upsert(newTranscript, "## 議事録\n決定事項: 会議の日程を確定する", "mock-llm")
+        persistence.summaries.upsert(oldTranscript, "## 雑談\n何も決まっていない", "mock-llm")
+        persistence.summaries.upsert(otherTranscript, "## 秘密\n会議の内容は秘密", "mock-llm")
+        val hits = persistence.search.searchSummaries(setOf(guildA.id), "会議", 50, 0).hits
+        assertEquals(listOf(newSession), hits.map { it.recordingId })
+        val hit = hits.single()
+        assertEquals(newTranscript, hit.transcriptId)
+        assertEquals(persistence.summaries.findBySession(newSession)!!.id, hit.summaryId)
+        assertEquals("mock-llm", hit.model)
+        assertTrue("会議" in hit.excerpt)
+        assertEquals(listOf(otherSession), persistence.search.searchSummaries(setOf(guildB.id), "会議", 50, 0).hits.map { it.recordingId })
+        assertTrue(persistence.search.searchSummaries(emptySet(), "会議", 50, 0).hits.isEmpty())
+        assertThrows(IllegalArgumentException::class.java) { persistence.search.searchSummaries(both, "", 10, 0) }
+    }
+
     private fun session(guild: Guild, discordId: ULong, startedAt: String, segments: List<TranscriptSegment>): UUID {
         val channel = persistence.channels.upsert(guild.id, discordId, "c$discordId")
         val id = persistence.sessions.create(guild.id, channel.id).id

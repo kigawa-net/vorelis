@@ -5,7 +5,9 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.put
 import net.kigawa.vorelis.persistence.Job
 import net.kigawa.vorelis.persistence.JobTypes
 import net.kigawa.vorelis.persistence.MariaDbPersistence
@@ -22,6 +24,8 @@ class UploadSegmentHandler(
     private val spool: LocalSpool,
     private val storage: S3SegmentStorage,
     private val persistence: MariaDbPersistence,
+    /** STT が有効なとき、登録直後にライブ転写ジョブを投入する (VORELIS_STT_LIVE_ENABLED)。 */
+    private val liveTranscribe: Boolean = false,
 ) : JobHandler {
     override val type = JobTypes.UPLOAD_SEGMENT
 
@@ -57,6 +61,21 @@ class UploadSegmentHandler(
         )
         ensureActive()
         spool.delete(key)
+        if (liveTranscribe && payload.packetCount > 0) {
+            persistence.jobs.enqueue(
+                JobTypes.TRANSCRIBE_SEGMENT,
+                buildJsonObject {
+                    put("sessionId", key.sessionId.toString())
+                    put("objectKey", payload.objectKey)
+                    put("trackId", payload.trackId)
+                    put("startMillis", payload.startMillis)
+                    put("endMillis", payload.endMillis)
+                    put("packetCount", payload.packetCount)
+                },
+                "${JobTypes.TRANSCRIBE_SEGMENT}:$key",
+                sessionId = key.sessionId,
+            )
+        }
     }
 
     @Serializable

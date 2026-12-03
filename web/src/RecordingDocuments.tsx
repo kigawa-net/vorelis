@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react"
 import type { ReactNode } from "react"
 import { api, ApiError } from "./api"
-import type { Transcript } from "./api"
+import type { ChatMessage, Transcript } from "./api"
 import { formatNumber } from "./format"
 import { MinutesMarkdown } from "./MinutesMarkdown"
 
@@ -9,13 +9,13 @@ type DocumentState<T> =
   | { status: "loading" | "missing" | "error" }
   | { status: "ready"; data: T }
 
-export function RecordingDocuments({ recordingId }: { recordingId: string }) {
+export function RecordingDocuments({ recordingId, live = false }: { recordingId: string; live?: boolean }) {
   return (
     <>
-      <RecordingDocument title="文字起こし" recordingId={recordingId} load={api.transcript}>
+      <RecordingDocument title="文字起こし" recordingId={recordingId} load={api.transcript} live={live}>
         {(transcript) => <TranscriptContent transcript={transcript} />}
       </RecordingDocument>
-      <RecordingDocument title="議事録" recordingId={recordingId} load={api.summary}>
+      <RecordingDocument title="議事録" recordingId={recordingId} load={api.summary} live={live}>
         {({ markdown }) => (
           <>
             <div className="document-actions">
@@ -27,33 +27,46 @@ export function RecordingDocuments({ recordingId }: { recordingId: string }) {
           </>
         )}
       </RecordingDocument>
+      <RecordingDocument title="テキストチャット" recordingId={recordingId} load={api.chat} live={live}>
+        {(messages) => <ChatContent messages={messages} />}
+      </RecordingDocument>
     </>
   )
 }
 
-function RecordingDocument<T>({ title, recordingId, load, children }: {
+function RecordingDocument<T>({ title, recordingId, load, children, live = false }: {
   title: string
   recordingId: string
   load: (id: string, signal: AbortSignal) => Promise<T>
   children: (data: T) => ReactNode
+  live?: boolean
 }) {
   const [attempt, setAttempt] = useState(0)
   const [state, setState] = useState<DocumentState<T>>({ status: "loading" })
 
   useEffect(() => {
     const controller = new AbortController()
-    async function request() {
+    async function request(signal: AbortSignal) {
       try {
-        const data = await load(recordingId, controller.signal)
-        if (!controller.signal.aborted) setState({ status: "ready", data })
+        const data = await load(recordingId, signal)
+        if (!signal.aborted) setState({ status: "ready", data })
       } catch (error) {
-        if (controller.signal.aborted) return
+        if (signal.aborted) return
         setState({ status: error instanceof ApiError && error.status === 404 ? "missing" : "error" })
       }
     }
-    void request()
-    return () => controller.abort()
-  }, [recordingId, load, attempt])
+    void request(controller.signal)
+    if (!live) return () => controller.abort()
+    // 録音中は 10 秒ごとに再取得し、暫定の文字起こし・議事録を追う。アンマウントで止める。
+    const poll = setInterval(() => {
+      const pollController = new AbortController()
+      void request(pollController.signal)
+    }, 10_000)
+    return () => {
+      controller.abort()
+      clearInterval(poll)
+    }
+  }, [recordingId, load, attempt, live])
 
   function retry() {
     setState({ status: "loading" })
@@ -130,6 +143,42 @@ function TranscriptContent({ transcript }: { transcript: Transcript }) {
           {text}
         </div>
       ) : <p>セグメントはありません。</p>}
+    </>
+  )
+}
+
+function ChatContent({ messages }: { messages: ChatMessage[] }) {
+  const [query, setQuery] = useState("")
+  const keyword = query.trim().toLowerCase()
+  const matching = messages.filter((message) => !keyword || message.text.toLowerCase().includes(keyword))
+  const fullText = messages.map((message) => `[${formatOffset(message.offsetMillis)}] ${message.displayName ?? `ユーザー ${message.userId.slice(-4)}`}: ${message.text}`).join("\n")
+
+  return (
+    <>
+      <div className="document-actions">
+        <CopyButton label="全文をコピー" text={fullText} />
+        {messages.length > 0 && (
+          <label className="segment-search">
+            チャットを検索
+            <input type="search" value={query} onChange={(event) => setQuery(event.target.value)} />
+          </label>
+        )}
+      </div>
+      {matching.length > 0 ? (
+        <div className="document-scroll" role="region" aria-label="テキストチャットの投稿" tabIndex={0}>
+          <ul className="detail-list transcript-list">
+            {matching.map(({ id, offsetMillis, text, userId, displayName }) => (
+              <li key={id}>
+                <span className="segment-time">{formatOffset(offsetMillis)}</span>
+                <span className="segment-speaker">{displayName ?? `ユーザー ${userId.slice(-4)}`}</span>
+                <span className="segment-text">{text}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : messages.length > 0 ? (
+        <p role="status">一致する投稿はありません。</p>
+      ) : <p>投稿はありません。</p>}
     </>
   )
 }

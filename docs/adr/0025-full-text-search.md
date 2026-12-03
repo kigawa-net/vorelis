@@ -1,9 +1,10 @@
-# ADR 0025: 文字起こしの全文検索（LIKE 方式）
+# ADR 0025: 文字起こし・議事録の全文検索（LIKE 方式）
 
 ## 状況
 
 AI-05 として、文字起こしセグメント（`transcript_segments.text`）を Guild 単位で検索したい。
 対象言語は主に日本語で、DB は MariaDB 11.8。
+AI から議事録（`summaries.text`）を探せるようにしたいという要望があり、同じ方式で議事録検索を追加した。
 
 - MariaDB の `FULLTEXT` 既定パーサーは空白区切りで単語を切るため、分かち書きの無い日本語では実質使えない。
 - `ngram` パーサーは MySQL のみで MariaDB には無い。
@@ -25,6 +26,18 @@ AI-05 として、文字起こしセグメント（`transcript_segments.text`）
   API の `limit` は 1〜100（既定 50）、MCP の `limit` も 1〜100（既定 50）。上限により 1 リクエストの走査・転送量を抑える。
   ただし LIKE 自体は一致行を探すため、Guild 内の総セグメント数に比例する負荷は残る（`LIMIT` で一致が揃えば早期終了する）。
 - 返却項目: `recordingId`, `transcriptId`, `segmentId`, `startMillis`, `endMillis`, `text`, `userId`。
+
+### 議事録検索の追加
+
+- `SearchRepository.searchSummaries(guildIds, query, limit, offset)`。実装は同じ `MariaDbSearchRepository`。
+- `summaries → transcripts → recording_sessions` を結合し、`recording_sessions.guild_id IN (...)` で絞る。
+- 並びは セッション開始時刻の新しい順、議事録の作成日時の新しい順（同値は id で安定化）。
+- 検索語の検証・上限・エスケープ・Guild スコープは文字起こし検索と同じ。
+- 返却項目: `recordingId`, `transcriptId`, `summaryId`, `excerpt`, `model`, `createdAt`。
+  `excerpt` は一致箇所の前後 120 文字を含む抜粋（最大 300 字、範囲外は `…` で省略）で、全文転送を避けるためのもの。
+  全文は `GET /recordings/{id}/summary`（API）・`get_summary`（MCP）で取得する。
+- API は `GET /api/v1/search/summaries`、MCP は `search_summaries` ツール、Web は `/search?type=summaries`（文字起こし/議事録の切り替え）で公開する。
+  監査ログ・アプリログに検索語を出力しない点も文字起こし検索と同じ。
 
 ### セキュリティ
 

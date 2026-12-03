@@ -9,6 +9,7 @@ import net.kigawa.vorelis.persistence.RecordingSession
 import net.kigawa.vorelis.persistence.RecordingStatus
 import net.kigawa.vorelis.persistence.RecordingTrack
 import net.kigawa.vorelis.persistence.SearchHit
+import net.kigawa.vorelis.persistence.SummaryHit
 import net.kigawa.vorelis.persistence.Summary
 import net.kigawa.vorelis.persistence.Transcript
 import net.kigawa.vorelis.persistence.TranscriptSegment
@@ -56,6 +57,12 @@ internal class FakeRecordingCatalog : RecordingCatalog {
     override fun search(guildIds: Set<UUID>, query: String, limit: Int): List<SearchHit> {
         searchCalls += SearchCall(guildIds, query, limit)
         return listOf(SearchHit(session.id, transcript.id, UUID.randomUUID(), 0, 1000, "fixture transcript", null))
+    }
+    class SummarySearchCall(val guildIds: Set<UUID>, val query: String, val limit: Int)
+    val summarySearchCalls = mutableListOf<SummarySearchCall>()
+    override fun searchSummaries(guildIds: Set<UUID>, query: String, limit: Int): List<SummaryHit> {
+        summarySearchCalls += SummarySearchCall(guildIds, query, limit)
+        return listOf(SummaryHit(session.id, transcript.id, summary.id, "Fixture minutes excerpt", "mock-llm", Instant.EPOCH))
     }
     override fun transcript(id: UUID) = transcript.takeIf { id == session.id }
     override fun summary(id: UUID) = summary.takeIf { id == session.id }

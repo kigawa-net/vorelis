@@ -93,8 +93,10 @@ INSERT INTO transcript_segments (id, transcript_id, user_id, start_millis, end_m
   VALUES (UNHEX('77777777777777777777777777777777'), UNHEX('66666666666666666666666666666666'), 900000000000000003, 0, 1500, 'こんにちは');
 INSERT INTO summaries (id, transcript_id, text, model)
   VALUES (UNHEX('88888888888888888888888888888888'), UNHEX('66666666666666666666666666666666'), '# 議事録', 'test-model');
+INSERT INTO chat_messages (id, session_id, message_id, user_id, display_name, offset_millis, message_text)
+  VALUES (UNHEX('99999999999999999999999999999999'), UNHEX('33333333333333333333333333333333'), 900000000000000004, 900000000000000003, '投稿者', 61000, '資料を貼ります');
 SQL
-ok "DB に 8 行"
+ok "DB に 9 行"
 
 BUCKET="$(grep -E '^VORELIS_S3_BUCKET=' "$ENV_FILE" | tail -1 | cut -d= -f2-)"
 BUCKET="${BUCKET:-vorelis-recordings}"
@@ -106,7 +108,7 @@ COMPOSE_PROJECT="$PROJECT" COMPOSE_ENV_FILE="$ENV_FILE" "$ROOT/scripts/backup.sh
 [ -s "$BK/db.sql" ] || fail "db.sql が空"
 [ -f "$BK/manifest.json" ] || fail "manifest.json が無い"
 ok "バックアップ取得"
-COUNT_BEFORE="$(mysql_root -N -B "$DB_NAME" -e "SELECT CONCAT((SELECT COUNT(*) FROM guilds),'/',(SELECT COUNT(*) FROM recording_sessions),'/',(SELECT COUNT(*) FROM recording_segments),'/',(SELECT COUNT(*) FROM transcripts),'/',(SELECT COUNT(*) FROM transcript_segments),'/',(SELECT COUNT(*) FROM summaries))")"
+COUNT_BEFORE="$(mysql_root -N -B "$DB_NAME" -e "SELECT CONCAT((SELECT COUNT(*) FROM guilds),'/',(SELECT COUNT(*) FROM recording_sessions),'/',(SELECT COUNT(*) FROM recording_segments),'/',(SELECT COUNT(*) FROM transcripts),'/',(SELECT COUNT(*) FROM transcript_segments),'/',(SELECT COUNT(*) FROM summaries),'/',(SELECT COUNT(*) FROM chat_messages))")"
 OBJ_BEFORE="$(s3 s3 ls --recursive "s3://$BUCKET" | awk '{print $4}' | sort | tr '\n' ' ')"
 ok "before: rows=$COUNT_BEFORE objects=$OBJ_BEFORE"
 
@@ -119,7 +121,7 @@ log "f. リストア"
 COMPOSE_PROJECT="$PROJECT" COMPOSE_ENV_FILE="$ENV_FILE" "$ROOT/scripts/restore.sh" "$BK" --yes || fail "restore.sh が失敗した"
 
 log "g. 一致を確認"
-COUNT_AFTER="$(mysql_root -N -B "$DB_NAME" -e "SELECT CONCAT((SELECT COUNT(*) FROM guilds),'/',(SELECT COUNT(*) FROM recording_sessions),'/',(SELECT COUNT(*) FROM recording_segments),'/',(SELECT COUNT(*) FROM transcripts),'/',(SELECT COUNT(*) FROM transcript_segments),'/',(SELECT COUNT(*) FROM summaries))")"
+COUNT_AFTER="$(mysql_root -N -B "$DB_NAME" -e "SELECT CONCAT((SELECT COUNT(*) FROM guilds),'/',(SELECT COUNT(*) FROM recording_sessions),'/',(SELECT COUNT(*) FROM recording_segments),'/',(SELECT COUNT(*) FROM transcripts),'/',(SELECT COUNT(*) FROM transcript_segments),'/',(SELECT COUNT(*) FROM summaries),'/',(SELECT COUNT(*) FROM chat_messages))")"
 [ "$COUNT_BEFORE" = "$COUNT_AFTER" ] || fail "行数が一致しない: before=$COUNT_BEFORE after=$COUNT_AFTER"
 ok "行数一致: $COUNT_AFTER"
 

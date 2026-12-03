@@ -2,12 +2,12 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { createMemoryRouter, RouterProvider } from "react-router"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { api, ApiError } from "./api"
-import type { SearchResponse } from "./api"
+import type { SearchResponse, SummarySearchResponse } from "./api"
 import { routes } from "./App"
 
 vi.mock("./api", async (importOriginal) => ({
   ...await importOriginal<typeof import("./api")>(),
-  api: { me: vi.fn(), channels: vi.fn(), recordings: vi.fn(), search: vi.fn() },
+  api: { me: vi.fn(), channels: vi.fn(), recordings: vi.fn(), search: vi.fn(), searchSummaries: vi.fn() },
 }))
 
 const guilds = [
@@ -30,6 +30,12 @@ const response: SearchResponse = {
     { recordingId: "recording-1", transcriptId: "transcript-1", segmentId: "segment-2", startMillis: 61000, endMillis: 67000, text: "次の議題は予算です。", userId: null },
   ],
 }
+const summaryResponse: SummarySearchResponse = {
+  query: "議題",
+  results: [
+    { recordingId: "recording-1", transcriptId: "transcript-1", summaryId: "summary-1", excerpt: "決定事項: 議題の日程を確定する", model: "mock-llm", createdAt: "2026-11-27T09:05:00Z" },
+  ],
+}
 let router: ReturnType<typeof createMemoryRouter> | undefined
 
 function open(path: string) {
@@ -47,6 +53,7 @@ beforeEach(() => {
   vi.mocked(api.channels).mockResolvedValue([channel])
   vi.mocked(api.recordings).mockResolvedValue([summary])
   vi.mocked(api.search).mockResolvedValue(response)
+  vi.mocked(api.searchSummaries).mockResolvedValue(summaryResponse)
 })
 
 afterEach(() => {
@@ -211,5 +218,34 @@ describe("Search", () => {
     await waitFor(() => expect(api.search).toHaveBeenCalledWith(
       "guild-one", "x".repeat(100), 50, 0, expect.any(AbortSignal),
     ))
+  })
+
+  it("searches meeting minutes on the summaries tab and links to the recording", async () => {
+    open(`/search?${new URLSearchParams({ guildId: "guild-one", q: "議題", type: "summaries" })}`)
+    const row = await screen.findByRole("row", { name: /議題の日程/ })
+    expect(within(row).getByText("議題", { selector: "mark" })).toBeTruthy()
+    expect(within(row).getByText("mock-llm")).toBeTruthy()
+    expect(within(row).getByRole("link", { name: "録音詳細" }).getAttribute("href"))
+      .toBe("/recordings/recording-1?guildId=guild-one")
+    expect(screen.getByRole("button", { name: "議事録", pressed: true })).toBeTruthy()
+    expect(api.searchSummaries).toHaveBeenCalledWith("guild-one", "議題", 50, 0, expect.any(AbortSignal))
+    expect(api.search).not.toHaveBeenCalled()
+  })
+
+  it("switches to the summaries tab and keeps the query", async () => {
+    open(searchPath("議題"))
+    await screen.findByRole("row", { name: /議題を確認/ })
+    fireEvent.click(screen.getByRole("button", { name: "議事録" }))
+    await waitFor(() => expect(router?.state.location.search).toContain("type=summaries"))
+    await waitFor(() => expect(api.searchSummaries).toHaveBeenCalledWith(
+      "guild-one", "議題", 50, 0, expect.any(AbortSignal),
+    ))
+  })
+
+  it("treats an unknown type as transcripts", async () => {
+    open(`/search?${new URLSearchParams({ guildId: "guild-one", q: "議題", type: "unknown" })}`)
+    await screen.findByRole("row", { name: /議題を確認/ })
+    expect(api.search).toHaveBeenCalled()
+    expect(api.searchSummaries).not.toHaveBeenCalled()
   })
 })

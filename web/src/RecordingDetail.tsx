@@ -198,7 +198,7 @@ export function RecordingDetailPage() {
         ) : <p>エクスポートはありません。</p>}
       </section>
       {/* Remount when the status changes so documents are fetched again once processing completes. */}
-      <RecordingDocuments key={`${recording.id}-${recording.status}`} recordingId={recording.id} />
+      <RecordingDocuments key={`${recording.id}-${recording.status}`} recordingId={recording.id} live={activeLabel != null} />
     </>
   )
 }

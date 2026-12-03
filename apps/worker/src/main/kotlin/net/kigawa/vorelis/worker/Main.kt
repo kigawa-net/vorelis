@@ -41,11 +41,14 @@ fun main() {
                     config.webhook?.let(::WebhookSender).use { webhookSender ->
                         val spool = LocalSpool(config.spoolDir)
                         val handlers = buildList {
-                            add(UploadSegmentHandler(spool, storage, persistence))
+                            add(UploadSegmentHandler(spool, storage, persistence, liveTranscribe = config.sttLiveEnabled))
                             add(FinalizeRecordingHandler(persistence.sessions, persistence.jobs))
                             add(MixAudioHandler(persistence, storage, sttEnabled = transcriber != null, sttPerTrack = config.sttPerTrack, webhookEnabled = webhookSender != null))
                             if (transcriber != null && stt != null) {
                                 add(TranscribeAudioHandler(persistence, storage, transcriber, stt.model, stt.language, config.summaryEnabled))
+                                if (config.sttLiveEnabled) {
+                                    add(TranscribeSegmentHandler(persistence, storage, transcriber, stt.model, stt.language, config.summaryLiveEnabled))
+                                }
                             }
                             if (chat != null && llm != null) {
                                 add(GenerateSummaryHandler(persistence, SummaryGenerator(chat, llm.maxInputChars)))

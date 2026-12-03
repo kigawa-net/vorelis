@@ -60,3 +60,4 @@
 | [0040](adr/0040-first-connection-script.md) | 実環境の検証スクリプト |
 | [0041](adr/0041-mariadb-ha.md) | MariaDB の高可用性（提案・未実施） |
 | [0042](adr/0042-empty-channel-auto-stop.md) | 手動録音も VC が無人になったら自動停止する |
+| [0043](adr/0043-chat-in-minutes.md) | 録音中のテキストチャットを議事録に含める |

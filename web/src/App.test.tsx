@@ -15,6 +15,7 @@ vi.mock("./api", async (importOriginal) => ({
     recording: vi.fn(),
     transcript: vi.fn(),
     summary: vi.fn(),
+    chat: vi.fn(),
     exportContentUrl: (rid: string, eid: string, download = false) =>
       `/api/v1/recordings/${rid}/exports/${eid}/content${download ? "?download=1" : ""}`,
   },
@@ -77,6 +78,7 @@ beforeEach(() => {
   vi.mocked(api.recording).mockResolvedValue(detail)
   vi.mocked(api.transcript).mockResolvedValue(transcript)
   vi.mocked(api.summary).mockResolvedValue({ model: "meeting-model", markdown: "議題を確認した。", createdAt: summary.endedAt! })
+  vi.mocked(api.chat).mockResolvedValue([])
 })
 
 afterEach(() => {
@@ -288,9 +290,11 @@ describe("Recording detail", () => {
     const missing = new ApiError(404, "not_found", "Resource not found")
     vi.mocked(api.transcript).mockRejectedValue(missing)
     vi.mocked(api.summary).mockRejectedValue(missing)
+    vi.mocked(api.chat).mockResolvedValue([])
     open("/recordings/recording-1")
     expect(await screen.findByText("文字起こしはまだありません。")).toBeTruthy()
     expect(await screen.findByText("議事録はまだありません。")).toBeTruthy()
+    expect(await screen.findByText("投稿はありません。")).toBeTruthy()
     expect(screen.queryByRole("button", { name: "再試行" })).toBeNull()
   })
 
@@ -337,9 +341,22 @@ describe("Recording detail", () => {
     open("/recordings/recording-1")
     const search = await screen.findByRole("searchbox", { name: "セグメントを検索" })
     fireEvent.change(search, { target: { value: "Action" } })
-    fireEvent.click(screen.getByRole("button", { name: "全文をコピー" }))
+    const copyButtons = screen.getAllByRole("button", { name: "全文をコピー" })
+    fireEvent.click(copyButtons[0])
     expect((await screen.findByRole("alert")).textContent).toBe("コピーできませんでした。")
     expect(writeText).toHaveBeenCalledWith(transcript.text)
+  })
+
+  it("renders text chat posted during the recording", async () => {
+    vi.mocked(api.chat).mockResolvedValue([
+      { id: "chat-1", messageId: "9001", userId: "400", displayName: "たなか", offsetMillis: 61_000, text: "資料を貼ります", createdAt: summary.endedAt! },
+      { id: "chat-2", messageId: "9002", userId: "401", displayName: null, offsetMillis: 62_000, text: "確認しました", createdAt: summary.endedAt! },
+    ])
+    open("/recordings/recording-1")
+    const region = await screen.findByRole("region", { name: "テキストチャットの投稿" })
+    expect(within(region).getByText("たなか")).toBeTruthy()
+    expect(within(region).getByText("資料を貼ります")).toBeTruthy()
+    expect(within(region).getByText("ユーザー 401")).toBeTruthy()
   })
 
   it("navigates to the API content URL for download", async () => {

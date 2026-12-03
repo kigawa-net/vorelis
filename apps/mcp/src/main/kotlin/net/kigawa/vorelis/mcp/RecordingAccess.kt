@@ -85,6 +85,29 @@ internal class RecordingAccess(
         }
     }
 
+    fun searchSummaries(guildId: ULong, query: String, limit: Int): JsonObject {
+        if (guildId !in allowlist) throw RequestFailure("forbidden", "Guild is not allowed")
+        val term = query.trim()
+        if (term.codePointCount(0, term.length) !in SearchRepository.MIN_QUERY_LENGTH..SearchRepository.MAX_QUERY_LENGTH) {
+            invalidArgument("query must be ${SearchRepository.MIN_QUERY_LENGTH}..${SearchRepository.MAX_QUERY_LENGTH} characters")
+        }
+        val guild = catalog.guilds(setOf(guildId)).singleOrNull()
+        val hits = if (guild == null) emptyList() else catalog.searchSummaries(setOf(guild.id), term, limit)
+        return buildJsonObject {
+            put("query", term)
+            put("results", JsonArray(hits.map { hit ->
+                buildJsonObject {
+                    put("recordingId", hit.recordingId.toString())
+                    put("transcriptId", hit.transcriptId.toString())
+                    put("summaryId", hit.summaryId.toString())
+                    put("excerpt", hit.excerpt)
+                    put("model", hit.model)
+                    put("createdAt", hit.createdAt.toString())
+                }
+            }))
+        }
+    }
+
     fun detail(id: UUID, guildId: ULong? = null, onGuild: (ULong) -> Unit = {}): JsonObject {
         val (recording, _) = authorizedRecording(id, guildId, onGuild)
         val channel = catalog.channel(recording.channelId)?.takeIf { it.guildId == recording.guildId } ?: notFound()
@@ -166,6 +189,22 @@ internal class RecordingAccess(
             put("markdown", summary.markdown)
             put("createdAt", summary.createdAt.toString())
         }
+    }
+
+    fun chat(id: UUID, onGuild: (ULong) -> Unit): JsonArray {
+        authorizedRecording(id, onGuild = onGuild)
+        val messages = catalog.chatMessages(id)
+        return JsonArray(messages.map { message ->
+            buildJsonObject {
+                put("id", message.id.toString())
+                put("messageId", message.messageId.toString())
+                put("userId", message.userId.toString())
+                put("displayName", message.displayName)
+                put("offsetMillis", message.offsetMillis)
+                put("text", message.text)
+                put("createdAt", message.createdAt.toString())
+            }
+        })
     }
 
     suspend fun download(id: UUID, exportId: UUID, expiry: Long, onGuild: (ULong) -> Unit): JsonObject {

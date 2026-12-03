@@ -3,12 +3,18 @@ import type { FormEvent, ReactNode } from "react"
 import { Link, useLoaderData, useNavigate, useNavigation, useSearchParams } from "react-router"
 import type { LoaderFunctionArgs } from "react-router"
 import { api } from "./api"
-import type { SearchResponse } from "./api"
+import type { SearchResponse, SummarySearchResponse } from "./api"
 import { formatClock, formatNumber } from "./format"
 import { PageHeading } from "./PageHeading"
 
 export const searchMaxLength = 100
 const searchLimit = 50
+
+export type SearchScope = "transcripts" | "summaries"
+
+export function parseSearchScope(raw: string | null): SearchScope {
+  return raw === "summaries" ? "summaries" : "transcripts"
+}
 
 export type SearchQueryError = "empty" | "too_long"
 
@@ -50,6 +56,7 @@ export async function loadSearch({ request }: LoaderFunctionArgs) {
   const { guilds } = await api.me(request.signal)
   const requestedGuild = searchParams.get("guildId")
   const guildId = guilds.find((guild) => guild.id === requestedGuild)?.id ?? guilds[0]?.id ?? ""
+  const scope = parseSearchScope(searchParams.get("type"))
   const raw = searchParams.get("q") ?? ""
   const parsed = parseSearchQuery(raw)
   const requestedOffset = Number(searchParams.get("offset"))
@@ -57,21 +64,24 @@ export async function loadSearch({ request }: LoaderFunctionArgs) {
     requestedOffset <= Number.MAX_SAFE_INTEGER - searchLimit && requestedOffset % searchLimit === 0
     ? requestedOffset
     : 0
-  if (!guildId) return { guilds, guildId, raw, offset, queryError: null, response: null }
-  if ("error" in parsed) return { guilds, guildId, raw, offset, queryError: parsed.error, response: null }
+  if (!guildId) return { guilds, guildId, scope, raw, offset, queryError: null, response: null }
+  if ("error" in parsed) return { guilds, guildId, scope, raw, offset, queryError: parsed.error, response: null }
 
-  const response = await api.search(guildId, parsed.query, searchLimit, offset, request.signal)
-  return { guilds, guildId, raw, offset, queryError: null, response }
+  const response = scope === "summaries"
+    ? await api.searchSummaries(guildId, parsed.query, searchLimit, offset, request.signal)
+    : await api.search(guildId, parsed.query, searchLimit, offset, request.signal)
+  return { guilds, guildId, scope, raw, offset, queryError: null, response }
 }
 
-function searchParamsFor(guildId: string, query: string, offset: number) {
+function searchParamsFor(guildId: string, query: string, offset: number, scope: SearchScope) {
   const params: Record<string, string> = { guildId }
   if (query) params.q = query
   if (offset) params.offset = String(offset)
+  if (scope === "summaries") params.type = "summaries"
   return params
 }
 
-export function SearchBox({ guildId, initialValue = "" }: { guildId: string; initialValue?: string }) {
+export function SearchBox({ guildId, scope = "transcripts", initialValue = "" }: { guildId: string; scope?: SearchScope; initialValue?: string }) {
   const navigate = useNavigate()
   const [value, setValue] = useState(initialValue)
   const [queryError, setQueryError] = useState<SearchQueryError | null>(null)
@@ -84,7 +94,7 @@ export function SearchBox({ guildId, initialValue = "" }: { guildId: string; ini
       return
     }
     setQueryError(null)
-    navigate({ pathname: "/search", search: new URLSearchParams({ guildId, q: parsed.query }).toString() })
+    navigate({ pathname: "/search", search: new URLSearchParams(searchParamsFor(guildId, parsed.query, 0, scope)).toString() })
   }
 
   return (
@@ -138,12 +148,43 @@ function SearchResults({ guildId, query, response }: { guildId: string; query: s
   )
 }
 
+function SummarySearchResults({ guildId, query, response }: { guildId: string; query: string; response: SummarySearchResponse }) {
+  if (!response.results.length) {
+    return <p className="message" role="status">検索結果はありません。</p>
+  }
+  return (
+    <div className="table-scroll" role="region" aria-label="議事録の検索結果" tabIndex={0}>
+      <table>
+        <thead>
+          <tr><th>抜粋</th><th>モデル</th><th>作成日</th><th>録音</th></tr>
+        </thead>
+        <tbody>
+          {response.results.map((result) => (
+            <tr key={result.summaryId}>
+              <td className="search-excerpt" data-label="抜粋"><Highlight text={result.excerpt} query={query} /></td>
+              <td data-label="モデル">{result.model ?? "—"}</td>
+              <td data-label="作成日">{result.createdAt}</td>
+              <td data-label="録音">
+                <Link to={{
+                  pathname: `/recordings/${encodeURIComponent(result.recordingId)}`,
+                  search: new URLSearchParams({ guildId }).toString(),
+                }}>録音詳細</Link>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
 export function SearchPage() {
-  const { guilds, guildId, raw, offset, queryError, response } = useLoaderData<typeof loadSearch>()
+  const { guilds, guildId, scope, raw, offset, queryError, response } = useLoaderData<typeof loadSearch>()
   const { state } = useNavigation()
   const [, setSearchParams] = useSearchParams()
   const loading = state === "loading"
   const query = response?.query ?? raw.trim()
+  const isSummaries = scope === "summaries"
 
   let body
   if (!guildId) {
@@ -158,18 +199,24 @@ export function SearchPage() {
     body = (
       <section className="panel" aria-label="検索結果">
         <p className="message" role="status">{formatNumber(response.results.length)} 件</p>
-        <SearchResults guildId={guildId} query={query} response={response} />
+        {isSummaries
+          ? <SummarySearchResults guildId={guildId} query={query} response={response as SummarySearchResponse} />
+          : <SearchResults guildId={guildId} query={query} response={response as SearchResponse} />}
         {(response.results.length > 0 || offset > 0) && (
           <nav className="pagination" aria-label="検索結果のページ">
             <button type="button" disabled={!offset || loading}
-              onClick={() => setSearchParams(searchParamsFor(guildId, query, offset - searchLimit))}>前へ</button>
+              onClick={() => setSearchParams(searchParamsFor(guildId, query, offset - searchLimit, scope))}>前へ</button>
             <span>ページ {formatNumber(offset / searchLimit + 1)}</span>
             <button type="button" disabled={response.results.length < searchLimit || loading}
-              onClick={() => setSearchParams(searchParamsFor(guildId, query, offset + searchLimit))}>次へ</button>
+              onClick={() => setSearchParams(searchParamsFor(guildId, query, offset + searchLimit, scope))}>次へ</button>
           </nav>
         )}
       </section>
     )
+  }
+
+  function switchScope(next: SearchScope) {
+    setSearchParams(searchParamsFor(guildId, query, 0, next))
   }
 
   return (
@@ -179,20 +226,26 @@ export function SearchPage() {
         <span aria-hidden="true">/</span>
         <span aria-current="page">検索</span>
       </nav>
-      <PageHeading title="検索" description="文字起こしから発言を検索します。">
+      <PageHeading title="検索" description="文字起こしと議事録を検索します。">
         {guilds.length > 0 && (
           <label className="guild-picker">
             Guild
             <select
               value={guildId}
-              onChange={(event) => setSearchParams(searchParamsFor(event.target.value, query, 0))}
+              onChange={(event) => setSearchParams(searchParamsFor(event.target.value, query, 0, scope))}
             >
               {guilds.map((guild) => <option key={guild.id} value={guild.id}>{guild.name || guild.discordId}</option>)}
             </select>
           </label>
         )}
       </PageHeading>
-      {guildId && <SearchBox guildId={guildId} initialValue={query} />}
+      <div className="filter-chips" role="group" aria-label="検索対象">
+        <button type="button" aria-pressed={!isSummaries} disabled={loading}
+          onClick={() => switchScope("transcripts")}>文字起こし</button>
+        <button type="button" aria-pressed={isSummaries} disabled={loading}
+          onClick={() => switchScope("summaries")}>議事録</button>
+      </div>
+      {guildId && <SearchBox guildId={guildId} scope={scope} initialValue={query} />}
       {body}
     </>
   )

@@ -79,6 +79,7 @@ class MariaDbPersistence private constructor(
     val exports = ExportRepository(database)
     val transcripts = TranscriptRepository(database)
     val summaries = SummaryRepository(database)
+    val chatMessages = ChatMessageRepository(database)
     val gaps = GapRepository(database)
     val jobs = JobQueue(database)
     val leases = LeaseRepository(database)
@@ -158,8 +159,13 @@ class MariaDbPersistence private constructor(
         summaryEnabled: Boolean,
     ): Unit = transaction(database) {
         transcripts.save(sessionId, language, model, text, durationSeconds, segments)
-        // 無音や空の文字起こしに議事録を書かせると、LLM が内容のない文章を作るだけになる。
-        if (summaryEnabled && text.isNotBlank()) {
+        // 空の文字起こしでもチャットがあれば議事録を作る（無音セッションの定型文生成は避けつつ、チャットの議論は拾う）。
+        val hasChat = try {
+            chatMessages.hasMessages(sessionId)
+        } catch (_: Exception) {
+            false
+        }
+        if (summaryEnabled && (text.isNotBlank() || hasChat)) {
             jobs.enqueue(
                 JobTypes.GENERATE_SUMMARY,
                 buildJsonObject { put("sessionId", sessionId.toString()) },
@@ -187,7 +193,12 @@ class MariaDbPersistence private constructor(
         transcripts.replaceSegments(id, userId, segments)
         if (transcripts.completedTrackCount(id) < totalSpeakers) return@transaction false
         val text = transcripts.rebuildText(id)
-        if (summaryEnabled && text.isNotBlank()) {
+        val hasChat = try {
+            chatMessages.hasMessages(sessionId)
+        } catch (_: Exception) {
+            false
+        }
+        if (summaryEnabled && (text.isNotBlank() || hasChat)) {
             jobs.enqueue(
                 JobTypes.GENERATE_SUMMARY,
                 buildJsonObject { put("sessionId", sessionId.toString()) },
@@ -196,6 +207,42 @@ class MariaDbPersistence private constructor(
             )
         }
         true
+    }
+
+    /**
+     * Stores one uploaded segment's transcript while the session is still recording.
+     * Rows are scoped to the segment window so retries converge without touching other windows.
+     * Queues a provisional summary (unique key per segment) unless one is already outstanding.
+     */
+    fun saveLiveSegment(
+        sessionId: UUID,
+        userId: ULong,
+        windowStart: Long,
+        windowEnd: Long,
+        language: String?,
+        model: String,
+        segments: List<TranscriptSegment>,
+        summaryLiveEnabled: Boolean,
+        segmentSeqNo: Long,
+    ): Unit = transaction(database) {
+        // 完了後の全体転写と競合したら暫定側を捨てる。遅延した暫定ジョブが確定稿を汚さないための二重防御。
+        when (sessions.find(sessionId)?.status) {
+            RecordingStatus.COMPLETED, RecordingStatus.FAILED -> return@transaction
+            else -> Unit
+        }
+        val id = transcripts.ensure(sessionId, language, model)
+        transcripts.replaceWindow(id, userId, windowStart, windowEnd, segments)
+        val text = transcripts.rebuildText(id)
+        if (summaryLiveEnabled && text.isNotBlank() &&
+            !jobs.hasOutstanding(sessionId, JobTypes.GENERATE_SUMMARY)
+        ) {
+            jobs.enqueue(
+                JobTypes.GENERATE_SUMMARY,
+                buildJsonObject { put("sessionId", sessionId.toString()) },
+                "${JobTypes.GENERATE_SUMMARY}:$sessionId:live:$segmentSeqNo",
+                sessionId = sessionId,
+            )
+        }
     }
 
     override fun close() {

@@ -182,6 +182,22 @@ internal data class SummaryResponse(val model: String?, val markdown: String, va
 }
 
 @Serializable
+internal data class ChatMessageResponse(
+    val id: String,
+    val messageId: String,
+    val userId: String,
+    val displayName: String?,
+    val offsetMillis: Long,
+    val text: String,
+    val createdAt: String,
+) {
+    constructor(message: net.kigawa.vorelis.persistence.ChatMessage) : this(
+        message.id.toString(), message.messageId.toString(), message.userId.toString(),
+        message.displayName, message.offsetMillis, message.text, message.createdAt.toString(),
+    )
+}
+
+@Serializable
 internal data class SearchResultResponse(
     val recordingId: String,
     val transcriptId: String,
@@ -199,3 +215,21 @@ internal data class SearchResultResponse(
 
 @Serializable
 internal data class SearchResponse(val query: String, val results: List<SearchResultResponse>)
+
+@Serializable
+internal data class SummarySearchResultResponse(
+    val recordingId: String,
+    val transcriptId: String,
+    val summaryId: String,
+    val excerpt: String,
+    val model: String?,
+    val createdAt: String,
+) {
+    constructor(hit: net.kigawa.vorelis.persistence.SummaryHit) : this(
+        hit.recordingId.toString(), hit.transcriptId.toString(), hit.summaryId.toString(),
+        hit.excerpt, hit.model, hit.createdAt.toString(),
+    )
+}
+
+@Serializable
+internal data class SummarySearchResponse(val query: String, val results: List<SummarySearchResultResponse>)

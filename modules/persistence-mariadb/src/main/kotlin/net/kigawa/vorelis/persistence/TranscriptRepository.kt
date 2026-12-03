@@ -2,7 +2,9 @@ package net.kigawa.vorelis.persistence
 
 import org.jetbrains.exposed.v1.core.SortOrder
 import org.jetbrains.exposed.v1.core.eq
+import org.jetbrains.exposed.v1.core.greaterEq
 import org.jetbrains.exposed.v1.core.isNull
+import org.jetbrains.exposed.v1.core.lessEq
 import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.jdbc.insertIgnore
 import org.jetbrains.exposed.v1.jdbc.Database
@@ -110,6 +112,38 @@ class TranscriptRepository internal constructor(private val database: Database) 
     /** Number of speakers whose track has finished transcription (including silent ones). */
     fun completedTrackCount(transcriptId: UUID): Long = transaction(database) {
         TranscriptTracks.selectAll().where { TranscriptTracks.transcriptId eq transcriptId }.count()
+    }
+
+    /**
+     * Replaces rows of [userId] inside [windowStart, windowEnd] only (a single uploaded segment).
+     * Retried live jobs for the same segment converge; other windows and speakers are untouched.
+     */
+    fun replaceWindow(
+        transcriptId: UUID,
+        userId: ULong,
+        windowStart: Long,
+        windowEnd: Long,
+        segments: List<TranscriptSegment>,
+    ): Unit = transaction(database) {
+        require(windowStart >= 0 && windowEnd >= windowStart) { "Invalid live transcript window" }
+        requireNotNull(Transcripts.select(Transcripts.id).where { Transcripts.id eq transcriptId }.forUpdate().singleOrNull()) {
+            "Transcript does not exist"
+        }
+        TranscriptSegments.deleteWhere {
+            (TranscriptSegments.transcriptId eq transcriptId) and
+                (TranscriptSegments.userId eq userId) and
+                (TranscriptSegments.startMillis greaterEq windowStart) and
+                (TranscriptSegments.endMillis lessEq windowEnd)
+        }
+        TranscriptSegments.batchInsert(segments, shouldReturnGeneratedValues = false) { segment ->
+            this[TranscriptSegments.id] = UUID.randomUUID()
+            this[TranscriptSegments.transcriptId] = transcriptId
+            this[TranscriptSegments.userId] = segment.userId ?: userId
+            this[TranscriptSegments.startMillis] = segment.startMillis
+            this[TranscriptSegments.endMillis] = segment.endMillis
+            this[TranscriptSegments.segmentText] = segment.text
+        }
+        Unit
     }
 
     /**

@@ -55,6 +55,7 @@ class RecordingDeletionRepository internal constructor(private val database: Dat
             Summaries.deleteWhere { Summaries.transcriptId inList transcriptIds }
         }
         Transcripts.deleteWhere { Transcripts.sessionId eq sessionId }
+        ChatMessages.deleteWhere { ChatMessages.sessionId eq sessionId }
         val exports = Exports.deleteWhere { Exports.sessionId eq sessionId }
         val segments = Segments.deleteWhere { Segments.sessionId eq sessionId }
         Gaps.deleteWhere { Gaps.sessionId eq sessionId }

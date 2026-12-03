@@ -124,6 +124,7 @@ class RecordingDeletionRepositoryTest {
         persistence.exports.register(session, "ogg", exportKey(discordId, session), 4)
         val transcript = persistence.transcripts.save(session, "ja", "model", "text", 1.0, listOf(TranscriptSegment(0, 10, "hello")))
         persistence.summaries.upsert(transcript, "# summary", "model")
+        persistence.chatMessages.save(session, discordId, discordId, "投稿者", 1000, "こんにちは")
         execute(
             "INSERT INTO recording_consents (id, session_id, user_id, granted) VALUES " +
                 "(${bin(UUID.randomUUID())}, ${bin(session)}, $discordId, TRUE)",
@@ -180,7 +181,7 @@ class RecordingDeletionRepositoryTest {
 
     private companion object {
         val DEPENDENT_TABLES = listOf(
-            "transcript_segments", "summaries", "transcripts", "recording_exports", "recording_segments",
+            "transcript_segments", "summaries", "transcripts", "chat_messages", "recording_exports", "recording_segments",
             "recording_gaps", "recording_tracks", "recording_consents", "recording_participants",
             "recording_leases", "recording_sessions",
         )

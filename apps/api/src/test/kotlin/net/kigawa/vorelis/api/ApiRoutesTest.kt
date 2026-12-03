@@ -115,6 +115,30 @@ class ApiRoutesTest {
     }
 
     @Test
+    fun `summary search is scoped to the member guild and validates its input`() = withApi {
+        val base = "/api/v1/search/summaries?guildId=${reads.guildA.id}"
+        val ok = client.get("$base&q=%E8%AD%B0%E9%A1%8C%20&limit=5&offset=2") { bearerAuth(session) }
+        assertEquals(HttpStatusCode.OK, ok.status)
+        val body = ok.json<SummarySearchResponse>()
+        assertEquals("議題", body.query)
+        assertEquals(reads.recordingA.id.toString(), body.results.single().recordingId)
+        assertEquals("mock-llm", body.results.single().model)
+        val call = reads.summarySearchCalls.single()
+        assertEquals(setOf(reads.guildA.id), call.guildIds)
+        assertEquals(Triple("議題", 5, 2), Triple(call.query, call.limit, call.offset))
+        client.get("$base&q=x") { bearerAuth(session) }
+        assertEquals(50 to 0, reads.summarySearchCalls.last().let { it.limit to it.offset })
+        val calls = reads.summarySearchCalls.size
+        for (bad in listOf("", "&q=", "&q=%20%20", "&q=${"a".repeat(101)}", "&q=x&limit=0", "&q=x&limit=101", "&q=x&offset=-1", "&q=x&limit=a")) {
+            assertError(client.get("$base$bad") { bearerAuth(session) }, HttpStatusCode.BadRequest, "bad_request")
+        }
+        assertError(client.get("/api/v1/search/summaries?q=x") { bearerAuth(session) }, HttpStatusCode.BadRequest, "bad_request")
+        assertError(client.get("/api/v1/search/summaries?guildId=${reads.guildB.id}&q=x") { bearerAuth(session) }, HttpStatusCode.Forbidden, "forbidden")
+        assertError(client.get("$base&q=x"), HttpStatusCode.Unauthorized, "unauthorized")
+        assertEquals(calls, reads.summarySearchCalls.size)
+    }
+
+    @Test
     fun `export content is streamed through the API with an optional attachment header`() = withApi {
         val url = "/api/v1/recordings/${reads.recordingA.id}/exports/${reads.exportA.id}/content"
         val inline = client.get(url) { bearerAuth(session) }
@@ -392,6 +416,23 @@ class ApiRoutesTest {
                 listOf(
                     net.kigawa.vorelis.persistence.SearchHit(
                         recordingA.id, UUID.randomUUID(), UUID.randomUUID(), 1500, 2500, "text <b>$query</b>", 42u,
+                    ),
+                ),
+            )
+        }
+
+        class SummarySearchCall(val guildIds: Set<UUID>, val query: String, val limit: Int, val offset: Int)
+
+        val summarySearchCalls = mutableListOf<SummarySearchCall>()
+
+        override fun searchSummaries(
+            guildIds: Set<UUID>, query: String, limit: Int, offset: Int,
+        ): net.kigawa.vorelis.persistence.SummarySearchResult {
+            summarySearchCalls += SummarySearchCall(guildIds, query, limit, offset)
+            return net.kigawa.vorelis.persistence.SummarySearchResult(
+                listOf(
+                    net.kigawa.vorelis.persistence.SummaryHit(
+                        recordingA.id, UUID.randomUUID(), UUID.randomUUID(), "excerpt <b>$query</b>", "mock-llm", now,
                     ),
                 ),
             )

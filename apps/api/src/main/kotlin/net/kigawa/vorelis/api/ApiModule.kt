@@ -210,6 +210,18 @@ internal fun Application.apiModule(
                 val hits = withContext(Dispatchers.IO) { reads.search(setOf(guildId), term, limit, offset).hits }
                 call.respond(SearchResponse(term, hits.map(::SearchResultResponse)))
             }
+            authenticatedGet("/search/summaries", tokens, cookies, audit) { session ->
+                val query = call.request.queryParameters
+                val guildId = parseUuid(query["guildId"])
+                requireGuild(session, guildId)
+                val term = query["q"]?.trim()
+                    ?.takeIf { it.codePointCount(0, it.length) in SearchRepository.MIN_QUERY_LENGTH..SearchRepository.MAX_QUERY_LENGTH }
+                    ?: throw badRequest()
+                val limit = query["limit"]?.let { it.toIntOrNull()?.takeIf { n -> n in 1..100 } ?: throw badRequest() } ?: 50
+                val offset = query["offset"]?.let { it.toIntOrNull()?.takeIf { n -> n >= 0 } ?: throw badRequest() } ?: 0
+                val hits = withContext(Dispatchers.IO) { reads.searchSummaries(setOf(guildId), term, limit, offset).hits }
+                call.respond(SummarySearchResponse(term, hits.map(::SummarySearchResultResponse)))
+            }
             authenticatedGet("/recordings/{id}", tokens, cookies, audit) { session ->
                 val id = parseUuid(call.parameters["id"])
                 val detail = withContext(Dispatchers.IO) {
@@ -259,6 +271,14 @@ internal fun Application.apiModule(
                     reads.summary(id) ?: throw notFound()
                 }
                 call.respond(SummaryResponse(summary))
+            }
+            authenticatedGet("/recordings/{id}/chat", tokens, cookies, audit) { session ->
+                val id = parseUuid(call.parameters["id"])
+                val messages = withContext(Dispatchers.IO) {
+                    reads.authorizedRecording(id, session)
+                    reads.chatMessages(id)
+                }
+                call.respond(messages.map(::ChatMessageResponse))
             }
             // ブラウザから直接 S3 へ行けない構成（クラスタ内エンドポイント）でも再生・ダウンロードできるよう、
             // API がオブジェクトを中継する。外部公開の S3 がある場合は download（署名付き URL）を使えばよい。
