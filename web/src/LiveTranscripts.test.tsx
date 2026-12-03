@@ -104,6 +104,18 @@ describe("Live sessions", () => {
     expect(screen.getByText("停止")).toBeTruthy()
   })
 
+  it("filters the list down to sessions with stopped tracks", async () => {
+    await open("/live")
+    await act(async () => {
+      screen.getByRole("button", { name: /受信停止のみ/ }).click()
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    expect(screen.getByText("受信が止まっているセッションはありません")).toBeTruthy()
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000) })
+    expect(screen.getByRole("row", { name: /voice-a/ })).toBeTruthy()
+    expect(screen.queryByText("受信が止まっているセッションはありません")).toBeNull()
+  })
+
   it("polls every 10 seconds, refreshes manually, and stops polling after unmount", async () => {
     await open("/live")
     await act(async () => { await vi.advanceTimersByTimeAsync(10_000) })

@@ -90,6 +90,7 @@ export function LivePage() {
   const lastAdvancedAt = useRef(new Map<string, number>())
   const [trackProgress, setTrackProgress] = useState(new Map<string, TrackProgress>())
   const [openId, setOpenId] = useState<string | null>(null)
+  const [stalledOnly, setStalledOnly] = useState(false)
 
   useEffect(() => {
     setUpdatedAt(Date.now())
@@ -125,12 +126,14 @@ export function LivePage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [revalidator.revalidate])
 
-  const stalledCount = recordings.filter((recording) => {
+  const isStalled = (recording: { id: string }) => {
     const detail = detailById.get(recording.id)
     return detail?.tracks.some(
       (track) => trackProgress.get(`${recording.id}:${track.id}`)?.advanced === false,
-    )
-  }).length
+    ) ?? false
+  }
+  const stalledCount = recordings.filter(isStalled).length
+  const visibleRecordings = stalledOnly ? recordings.filter(isStalled) : recordings
 
   return (
     <>
@@ -146,8 +149,16 @@ export function LivePage() {
           <strong>{formatNumber(stalledCount)} セッション</strong>で音声の受信が止まっています
         </div>
       )}
+      {guildId && recordings.length > 0 && (
+        <nav className="filter-chips" aria-label="セッションの受信状態で絞り込む">
+          <button type="button" aria-pressed={!stalledOnly} onClick={() => setStalledOnly(false)}>すべて</button>
+          <button type="button" aria-pressed={stalledOnly} onClick={() => setStalledOnly(true)}>
+            受信停止のみ{stalledCount > 0 ? `（${formatNumber(stalledCount)}）` : ""}
+          </button>
+        </nav>
+      )}
       <section className="panel" aria-label="録音中のセッション" aria-busy={revalidator.state === "loading"}>
-        {guildId && recordings.length ? (
+        {guildId && visibleRecordings.length ? (
           <div className="table-scroll" role="region" aria-label="録音中のセッション" tabIndex={0}>
             <table>
               <thead>
@@ -157,7 +168,7 @@ export function LivePage() {
                 </tr>
               </thead>
               <tbody>
-                {recordings.map((recording) => {
+                {visibleRecordings.map((recording) => {
                   const detail = detailById.get(recording.id)
                   const stalled = detail?.tracks.some(
                     (track) => trackProgress.get(`${recording.id}:${track.id}`)?.advanced === false,
@@ -251,7 +262,11 @@ export function LivePage() {
             </table>
           </div>
         ) : (
-          <p className="message" role="status">{guildId ? "録音中のセッションはありません" : "閲覧できる Guild がありません。"}</p>
+          <p className="message" role="status">
+            {guildId
+              ? stalledOnly && recordings.length ? "受信が止まっているセッションはありません" : "録音中のセッションはありません"
+              : "閲覧できる Guild がありません。"}
+          </p>
         )}
       </section>
       <p className="live-note">
