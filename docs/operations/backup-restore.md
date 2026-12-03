@@ -54,6 +54,25 @@ scripts/restore.sh ./backups/2026-12-01 --yes --s3-delete   # バックアップ
 `participants / consents / tracks / segments / gaps / exports / transcripts / summaries` がぶら下がるため、
 **親子を揃えて投入**しないと外部キーで失敗する。S3 のオブジェクトも同じキーで戻すこと。
 
+## Kubernetes の日次バックアップ
+
+本番クラスタでは `vorelis-db-backup` CronJob が毎日 03:17 JST に DB をダンプし、
+`s3://vorelis-backups/db/YYYY/MM/DD/vorelis-<UTC timestamp>.sql` に置く
+（音声は S3 側のバージョニング / レプリケーションに任せる）。
+
+- dump は **initContainer** で完了させてから upload する。以前は同じ Pod の
+  通常コンテナとして同時起動しており、upload が書き込み途中の `db.sql` を読んで
+  **0 バイトのまま成功**することがあった（2026-12-02 に 3 件）。
+- upload は空ファイルと `MariaDB dump` ヘッダの欠落を検出すると失敗する。
+- 復元に使う前に、選んだオブジェクトが非空でヘッダを含むことを確認する:
+
+```sh
+aws --endpoint-url "$VORELIS_S3_ENDPOINT" s3 cp "s3://$VORELIS_S3_BACKUP_BUCKET/$KEY" db.sql
+test -s db.sql && head -c 4096 db.sql | grep -q "MariaDB dump"
+```
+
+- `db/2026/12/02/` には修正前の 0 バイトオブジェクトが残っている。復元に使わないこと。
+
 ## 検証
 
 `scripts/backup-restore-test.sh` が compose 上で「データ投入 → バックアップ → 破壊 → リストア → 一致確認」を行う。
