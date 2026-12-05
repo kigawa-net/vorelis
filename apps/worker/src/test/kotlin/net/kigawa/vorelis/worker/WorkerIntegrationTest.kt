@@ -660,6 +660,55 @@ class WorkerIntegrationTest {
             assertEquals(sessionId, mix.sessionId)
         }
 
+    @Test
+    fun `live transcription job accepts a payload that carries sessionId`(@TempDir root: Path) = runBlocking {
+        assumeTrue(commandAvailable("ffmpeg"), "ffmpeg is required")
+        val spool = LocalSpool(root)
+        val key = newKey()
+        val sessionId = key.sessionId
+        val track = persistence.tracks.upsert(sessionId, key.userId, 1u)
+
+        // 1 セグメント分の Opus パケットを書き出す（UPLOAD_SEGMENT は使わない）。
+        val ogg = root.resolve("tone.ogg")
+        runCommand(
+            root, "ffmpeg", "-v", "error", "-f", "lavfi",
+            "-i", "sine=frequency=440:sample_rate=48000:duration=1",
+            "-c:a", "libopus", "-frame_duration", "20", ogg.toString(),
+        )
+        val packets = readOggPackets(ogg).drop(2).take(25)
+        val bytes = ByteArrayOutputStream()
+        OpusPackWriter(bytes).use { writer ->
+            packets.forEachIndexed { index, payload ->
+                writer.append(RecordedPacket(key.userId.toLong(), key.userId.toInt(), index, index * 960, index * 20L, 0, payload))
+            }
+        }
+        spool.write(key, bytes.toByteArray())
+
+        S3SegmentStorage.open(s3Config, credentials).use { storage ->
+            storage.putIfAbsent(key, bytes.toByteArray())
+            // UPLOAD_SEGMENT と同じく payload に sessionId を入れる（未知キーで失敗していた回帰）。
+            val end = packets.size * 20L
+            persistence.jobs.enqueue(
+                JobTypes.TRANSCRIBE_SEGMENT,
+                buildJsonObject {
+                    put("sessionId", JsonPrimitive(sessionId.toString()))
+                    put("objectKey", JsonPrimitive(key.toString()))
+                    put("trackId", JsonPrimitive(track.id.toString()))
+                    put("startMillis", JsonPrimitive(0L))
+                    put("endMillis", JsonPrimitive(end))
+                    put("packetCount", JsonPrimitive(packets.size.toLong()))
+                },
+                "${JobTypes.TRANSCRIBE_SEGMENT}:$key", runAt = Instant.EPOCH, sessionId = sessionId,
+            )
+            val fake = Transcriber { _, _, _ ->
+                TranscriptionResult("こんにちは", "ja", 1.0, listOf(TranscriptionSegment(0, 500, "こんにちは")))
+            }
+            val job = runOneClaim(TranscribeSegmentHandler(persistence, storage, fake, "fake-model", "ja")).single()
+            assertEquals(JobTypes.TRANSCRIBE_SEGMENT, job.type)
+            assertEquals(JobStatus.COMPLETED, persistence.jobs.find(job.id)?.status)
+        }
+    }
+
     private suspend fun runOneClaim(vararg handlers: JobHandler): List<Job> {
         lateinit var loop: WorkerLoop
         lateinit var claimed: List<Job>

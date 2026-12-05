@@ -40,7 +40,8 @@ class TranscribeSegmentHandler(
 
     override suspend fun handle(job: Job): Unit = withContext(Dispatchers.IO) {
         val payload = try {
-            Json.decodeFromJsonElement<Payload>(job.payload)
+            // UPLOAD_SEGMENT と同じ payload（sessionId 付き）が届く。未知キーで失敗させない。
+            LenientJson.decodeFromJsonElement<Payload>(job.payload)
         } catch (_: IllegalArgumentException) {
             throw InvalidJobPayloadException()
         }
@@ -107,5 +108,7 @@ class TranscribeSegmentHandler(
 
     private companion object {
         val logger = LoggerFactory.getLogger(TranscribeSegmentHandler::class.java)
+        // UPLOAD_SEGMENT が入れる sessionId など、Payload に無いキーを無視する。
+        val LenientJson = Json { ignoreUnknownKeys = true }
     }
 }
