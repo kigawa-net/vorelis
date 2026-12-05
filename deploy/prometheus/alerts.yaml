@@ -61,6 +61,15 @@ groups:
           summary: 処理中のまま止まった録音がある
           description: PROCESSING なのに PENDING/RUNNING のジョブが無いセッションがある。recording_sessions と processing_jobs を確認し、必要なら MIX_AUDIO を再投入する。
 
+      - alert: VorelisJobRunningTooLong
+        expr: max(vorelis_jobs_running_stale) > 0
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: 1 時間以上 RUNNING のままのジョブがある
+          description: LLM/STT の上流が無応答でハンドラが返っていない可能性がある。LiteLLM(vLLM)・STT の稼働と processing_jobs の last_error / attempts を確認する。上流が復旧すれば再試行で完了するが、必要なら新キーで再投入する（同一キーは再実行されない）。
+
       - alert: VorelisJobFailures
         expr: sum by (type) (rate(vorelis_jobs_total{result="failure"}[10m])) > 0.1
         for: 10m

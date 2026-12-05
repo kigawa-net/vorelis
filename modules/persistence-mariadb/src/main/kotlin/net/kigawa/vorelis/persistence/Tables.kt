@@ -125,6 +125,7 @@ internal object Jobs : UuidTable("processing_jobs") {
     val idempotencyKey = binary("idempotency_key", 512)
     val status = enumerationByName<JobStatus>("status", 16)
     val runAt = datetime("run_at")
+    val startedAt = datetime("started_at").nullable()
     val owner = varchar("owner", 255).nullable()
     val leaseUntil = datetime("lease_until").nullable()
     val attempts = integer("attempts")
