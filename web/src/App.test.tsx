@@ -392,16 +392,24 @@ describe("Recording detail", () => {
     expect(within(pipeline).getByRole("alert").textContent).toContain("失敗した工程があります")
   })
 
-  it("shows a retry wait for a pending job that already failed once", async () => {
+  it("shows a retry wait for a pending job and counts it down every second", async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date("2026-11-27T09:04:00Z"))
     vi.mocked(api.recording).mockResolvedValue({
       ...detail,
       status: "PROCESSING",
       endedAt: null,
-      jobs: [{ type: "MIX_AUDIO", status: "PENDING", attempts: 2, maxAttempts: 5, runAt: new Date(Date.now() + 8_000).toISOString(), failed: false }],
+      jobs: [{
+        type: "MIX_AUDIO", status: "PENDING", attempts: 2, maxAttempts: 5,
+        runAt: "2026-11-27T09:04:08Z", failed: false,
+      }],
     })
     open("/recordings/recording-1")
-    const pipeline = await screen.findByRole("region", { name: "処理の進行状況" })
-    expect(within(pipeline).getByText(/再試行待ち（2\/5 回/)).toBeTruthy()
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    const pipeline = screen.getByRole("region", { name: "処理の進行状況" })
+    expect(within(pipeline).getByText("再試行待ち（2/5 回・8 秒後）")).toBeTruthy()
+    await act(async () => { await vi.advanceTimersByTimeAsync(3000) })
+    expect(within(pipeline).getByText("再試行待ち（2/5 回・5 秒後）")).toBeTruthy()
   })
 
   it("omits the pipeline section when the server sends no jobs", async () => {

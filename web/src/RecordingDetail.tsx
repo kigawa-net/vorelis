@@ -88,11 +88,14 @@ export function RecordingDetailPage() {
     setTrackProgress(nextProgress)
   }, [recording, activeLabel])
 
+  const retryPending = (recording.jobs ?? []).some((job) => job.status === "PENDING" && job.attempts > 0)
+
   useEffect(() => {
-    if (!activeLabel) return
+    // Tick for elapsed time during capture, and for the retry countdown of a pending job.
+    if (!activeLabel && !retryPending) return
     const tick = setInterval(() => setNow(Date.now()), 1000)
     return () => clearInterval(tick)
-  }, [activeLabel])
+  }, [activeLabel, retryPending])
 
   useEffect(() => {
     if (!pending) return
