@@ -63,3 +63,4 @@
 | [0043](adr/0043-live-transcription.md) | 録音中のリアルタイム文字起こしと暫定議事録 |
 | [0044](adr/0044-chat-in-minutes.md) | 録音中のテキストチャットを議事録に含める |
 | [0045](adr/0045-session-guild-refresh.md) | セッションのギルド一覧をリクエストごとに解決する |
+| [0046](adr/0046-stt-accuracy.md) | 文字起こしの精度改善（GPU + 日本語特化モデル + VAD） |

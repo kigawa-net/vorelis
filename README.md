@@ -516,6 +516,7 @@ VORELIS_STT_MODEL=whisper-1
 VORELIS_STT_LANGUAGE=ja
 VORELIS_STT_TIMEOUT_SECONDS=120
 VORELIS_STT_PER_TRACK=false
+VORELIS_STT_VAD_FILTER=false
 ```
 
 `VORELIS_STT_BASE_URL` は `/audio/transcriptions` を付ける前の URL です。
@@ -525,6 +526,10 @@ VORELIS_STT_PER_TRACK=false
 文字起こしし、セグメントに話者（Discord ユーザー ID）を付けます。STT の呼び出しは話者数倍になります（ADR 0034）。
 話者名は録音時点の Discord 表示名をトラックに保存し、Web では名前で表示します（取得できない場合は ID の下 4 桁）。
 タイムアウトの既定は 120 秒です。設計と制約は [ADR 0012](docs/adr/0012-transcription.md) を参照してください。
+
+日本語の精度を上げるには、日本語特化の faster-whisper モデル（例 `kotoba-tech/kotoba-whisper-v2.0-faster`）を
+GPU で動かすのが効果的です。`VORELIS_STT_VAD_FILTER=true` で無音区間を落とし、無音での幻覚を減らせます
+（[ADR 0046](docs/adr/0046-stt-accuracy.md)）。
 
 録音中のリアルタイム転写は STT 有効時に既定で入ります。セグメントの S3 登録直後に
 `TRANSCRIBE_SEGMENT` を投入し、話者別の暫定セグメントを蓄積します。完了後の全体転写が最終結果で上書きします。

@@ -69,6 +69,7 @@ class OpenAiCompatibleTranscriber internal constructor(
                     append("model", config.model)
                     append("response_format", "verbose_json")
                     language?.let { append("language", it) }
+                    if (config.vadFilter) append("vad_filter", "true")
                 }))
             }.execute { response ->
                 status = response.status.value

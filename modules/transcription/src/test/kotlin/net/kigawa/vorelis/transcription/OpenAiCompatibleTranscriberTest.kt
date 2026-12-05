@@ -66,6 +66,21 @@ class OpenAiCompatibleTranscriberTest {
     }
 
     @Test
+    fun `sends vad_filter only when enabled`() = runBlocking {
+        transcriber(TranscriberConfig(baseUrl, model = model, vadFilter = true)) { request ->
+            val body = request.body.toByteArray().decodeToString()
+            assertTrue(partName.findAll(body).any { it.groupValues[1] == "vad_filter" })
+            respond("""{"text":"hello"}""")
+        }.use { stt -> stt.transcribe(byteArrayOf(), "mixed.ogg", null) }
+
+        transcriber(TranscriberConfig(baseUrl, model = model)) { request ->
+            val body = request.body.toByteArray().decodeToString()
+            assertFalse(partName.findAll(body).any { it.groupValues[1] == "vad_filter" })
+            respond("""{"text":"hello"}""")
+        }.use { stt -> stt.transcribe(byteArrayOf(), "mixed.ogg", null) }
+    }
+
+    @Test
     fun `drops segments that whisper marks as repetitive loops`() = runBlocking {
         transcriber { _ ->
             respond(
