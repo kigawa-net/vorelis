@@ -30,8 +30,11 @@ internal class FakeDiscordOAuth : DiscordOAuthClient {
 
     override suspend fun userGuilds(accessToken: String): List<DiscordGuild> {
         require(accessToken == "fake-discord-token")
-        return listOf(DiscordGuild("101", "32"), DiscordGuild("999", "0"))
+        return guilds
     }
+
+    /** Guilds the Discord API reports for the user; tests can replace this to exercise large memberships. */
+    var guilds: List<DiscordGuild> = listOf(DiscordGuild("101", "32"), DiscordGuild("999", "0"))
 }
 
 internal val testWeb = WebConfig("https://api.example.test", secureCookies = true)

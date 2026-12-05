@@ -171,16 +171,16 @@ internal fun Application.apiModule(
         }
         route("/api/v1") {
             discordAuthRoutes(web, authorization, tokens, oauth, reads, cookies, audit)
-            authenticatedGet("/me", tokens, cookies, audit) { session ->
+            authenticatedGet(reads, "/me", tokens, cookies, audit) { session ->
                 val guilds = withContext(Dispatchers.IO) {
                     reads.guildsByIds(session.guildIds.mapTo(mutableSetOf(), UUID::fromString))
                 }
                 call.respond(MeResponse(session.userId, session.guildIds, guilds.map(::GuildResponse), session.manageGuildIds))
             }
-            authenticatedGet("/settings", tokens, cookies, audit) { _ ->
+            authenticatedGet(reads, "/settings", tokens, cookies, audit) { _ ->
                 call.respond(settings)
             }
-            authenticatedGet("/recordings", tokens, cookies, audit) { session ->
+            authenticatedGet(reads, "/recordings", tokens, cookies, audit) { session ->
                 val query = call.request.queryParameters
                 val guildId = parseUuid(query["guildId"])
                 requireGuild(session, guildId)
@@ -198,7 +198,7 @@ internal fun Application.apiModule(
                 }
                 call.respond(summaries)
             }
-            authenticatedGet("/search", tokens, cookies, audit) { session ->
+            authenticatedGet(reads, "/search", tokens, cookies, audit) { session ->
                 val query = call.request.queryParameters
                 val guildId = parseUuid(query["guildId"])
                 requireGuild(session, guildId)
@@ -210,7 +210,7 @@ internal fun Application.apiModule(
                 val hits = withContext(Dispatchers.IO) { reads.search(setOf(guildId), term, limit, offset).hits }
                 call.respond(SearchResponse(term, hits.map(::SearchResultResponse)))
             }
-            authenticatedGet("/search/summaries", tokens, cookies, audit) { session ->
+            authenticatedGet(reads, "/search/summaries", tokens, cookies, audit) { session ->
                 val query = call.request.queryParameters
                 val guildId = parseUuid(query["guildId"])
                 requireGuild(session, guildId)
@@ -222,7 +222,7 @@ internal fun Application.apiModule(
                 val hits = withContext(Dispatchers.IO) { reads.searchSummaries(setOf(guildId), term, limit, offset).hits }
                 call.respond(SummarySearchResponse(term, hits.map(::SummarySearchResultResponse)))
             }
-            authenticatedGet("/recordings/{id}", tokens, cookies, audit) { session ->
+            authenticatedGet(reads, "/recordings/{id}", tokens, cookies, audit) { session ->
                 val id = parseUuid(call.parameters["id"])
                 val detail = withContext(Dispatchers.IO) {
                     val recording = reads.authorizedRecording(id, session)
@@ -239,7 +239,7 @@ internal fun Application.apiModule(
                 }
                 call.respond(detail)
             }
-            authenticatedDelete("/recordings/{id}", tokens, cookies, audit) { session ->
+            authenticatedDelete(reads, "/recordings/{id}", tokens, cookies, audit) { session ->
                 requireSameOrigin(call, web)
                 val id = parseUuid(call.parameters["id"])
                 withContext(Dispatchers.IO) {
@@ -253,7 +253,7 @@ internal fun Application.apiModule(
                 }
                 call.respond(HttpStatusCode.Accepted, DeletionAcceptedResponse("accepted"))
             }
-            authenticatedGet("/recordings/{id}/transcript", tokens, cookies, audit) { session ->
+            authenticatedGet(reads, "/recordings/{id}/transcript", tokens, cookies, audit) { session ->
                 val id = parseUuid(call.parameters["id"])
                 val (transcript, userNames) = withContext(Dispatchers.IO) {
                     reads.authorizedRecording(id, session)
@@ -264,7 +264,7 @@ internal fun Application.apiModule(
                 }
                 call.respond(TranscriptResponse(transcript, userNames))
             }
-            authenticatedGet("/recordings/{id}/summary", tokens, cookies, audit) { session ->
+            authenticatedGet(reads, "/recordings/{id}/summary", tokens, cookies, audit) { session ->
                 val id = parseUuid(call.parameters["id"])
                 val summary = withContext(Dispatchers.IO) {
                     reads.authorizedRecording(id, session)
@@ -272,7 +272,7 @@ internal fun Application.apiModule(
                 }
                 call.respond(SummaryResponse(summary))
             }
-            authenticatedGet("/recordings/{id}/chat", tokens, cookies, audit) { session ->
+            authenticatedGet(reads, "/recordings/{id}/chat", tokens, cookies, audit) { session ->
                 val id = parseUuid(call.parameters["id"])
                 val messages = withContext(Dispatchers.IO) {
                     reads.authorizedRecording(id, session)
@@ -282,7 +282,7 @@ internal fun Application.apiModule(
             }
             // ブラウザから直接 S3 へ行けない構成（クラスタ内エンドポイント）でも再生・ダウンロードできるよう、
             // API がオブジェクトを中継する。外部公開の S3 がある場合は download（署名付き URL）を使えばよい。
-            authenticatedGet("/recordings/{id}/exports/{exportId}/content", tokens, cookies, audit) { session ->
+            authenticatedGet(reads, "/recordings/{id}/exports/{exportId}/content", tokens, cookies, audit) { session ->
                 val id = parseUuid(call.parameters["id"])
                 val exportId = parseUuid(call.parameters["exportId"])
                 val attachment = call.request.queryParameters["download"] == "1"
@@ -326,7 +326,7 @@ internal fun Application.apiModule(
                 val bytes = withContext(Dispatchers.IO) { loadExport(key) }
                 call.respondBytes(bytes, ContentType("audio", "ogg"), status)
             }
-            authenticatedGet("/recordings/{id}/exports/{exportId}/download", tokens, cookies, audit) { session ->
+            authenticatedGet(reads, "/recordings/{id}/exports/{exportId}/download", tokens, cookies, audit) { session ->
                 val id = parseUuid(call.parameters["id"])
                 val exportId = parseUuid(call.parameters["exportId"])
                 val attachment = when (call.request.queryParameters["disposition"]) {
@@ -351,7 +351,7 @@ internal fun Application.apiModule(
                 })
                 call.respond(DownloadResponse(url, downloadLifetime.seconds))
             }
-            authenticatedGet("/guilds/{guildId}/audit-logs", tokens, cookies, audit) { session ->
+            authenticatedGet(reads, "/guilds/{guildId}/audit-logs", tokens, cookies, audit) { session ->
                 val guildId = parseUuid(call.parameters["guildId"])
                 requireManage(session, guildId)
                 val query = call.request.queryParameters
@@ -368,13 +368,13 @@ internal fun Application.apiModule(
                 }
                 call.respond(logs.map(::AuditLogResponse))
             }
-            authenticatedGet("/guilds/{guildId}/policies", tokens, cookies, audit) { session ->
+            authenticatedGet(reads, "/guilds/{guildId}/policies", tokens, cookies, audit) { session ->
                 val guildId = parseUuid(call.parameters["guildId"])
                 requireManage(session, guildId)
                 val response = withContext(Dispatchers.IO) { buildPoliciesResponse(guildId, policies.stored(guildId), reads.channels(guildId)) }
                 call.respond(response)
             }
-            authenticatedPut("/guilds/{guildId}/policies", tokens, cookies, audit) { session ->
+            authenticatedPut(reads, "/guilds/{guildId}/policies", tokens, cookies, audit) { session ->
                 requireSameOrigin(call, web)
                 val guildId = parseUuid(call.parameters["guildId"])
                 requireManage(session, guildId)
@@ -397,7 +397,7 @@ internal fun Application.apiModule(
                     buildPoliciesResponse(guildId, policies.stored(guildId), reads.channels(guildId))
                 }.let { call.respond(it) }
             }
-            authenticatedGet("/guilds/{guildId}/channels", tokens, cookies, audit) { session ->
+            authenticatedGet(reads, "/guilds/{guildId}/channels", tokens, cookies, audit) { session ->
                 val guildId = parseUuid(call.parameters["guildId"])
                 requireGuild(session, guildId)
                 val channels = withContext(Dispatchers.IO) { reads.channels(guildId).map(::ChannelResponse) }
@@ -418,23 +418,25 @@ private fun readSession(call: ApplicationCall, tokens: SessionTokens, cookies: A
 }
 
 private fun Route.authenticatedGet(
+    reads: RecordingReads,
     path: String,
     tokens: SessionTokens,
     cookies: AuthCookies,
     audit: SafeAuditSink,
     handler: suspend RoutingContext.(SessionClaims) -> Unit,
 ) {
-    get(path) { authenticated(path, tokens, cookies, audit, handler) }
+    get(path) { authenticated(reads, path, tokens, cookies, audit, handler) }
 }
 
 private fun Route.authenticatedPut(
+    reads: RecordingReads,
     path: String,
     tokens: SessionTokens,
     cookies: AuthCookies,
     audit: SafeAuditSink,
     handler: suspend RoutingContext.(SessionClaims) -> Unit,
 ) {
-    put(path) { authenticated(path, tokens, cookies, audit, handler) }
+    put(path) { authenticated(reads, path, tokens, cookies, audit, handler) }
 }
 
 /** CSRF defence for cookie-authenticated state changes: refuse cross-site fetches and foreign Origins. */
@@ -446,31 +448,52 @@ internal fun requireSameOrigin(call: ApplicationCall, web: WebConfig) {
 }
 
 private fun Route.authenticatedDelete(
+    reads: RecordingReads,
     path: String,
     tokens: SessionTokens,
     cookies: AuthCookies,
     audit: SafeAuditSink,
     handler: suspend RoutingContext.(SessionClaims) -> Unit,
 ) {
-    delete(path) { authenticated(path, tokens, cookies, audit, handler) }
+    delete(path) { authenticated(reads, path, tokens, cookies, audit, handler) }
 }
 
 private suspend fun RoutingContext.authenticated(
+    reads: RecordingReads,
     path: String,
     tokens: SessionTokens,
     cookies: AuthCookies,
     audit: SafeAuditSink,
     handler: suspend RoutingContext.(SessionClaims) -> Unit,
 ) {
-    val session = readSession(call, tokens, cookies) ?: throw ApiFailure(
+    val token = readSession(call, tokens, cookies) ?: throw ApiFailure(
         HttpStatusCode.Unauthorized, "unauthorized", "A valid session is required",
     )
+    val session = resolveMembership(reads, token)
     try {
         handler(session)
     } catch (failure: ApiFailure) {
         failure.denial?.let { audit.denied(session, "/api/v1$path", it) }
         throw failure
     }
+}
+
+/**
+ * Maps the Discord guild IDs captured at login to internal IDs on every request. Resolving per request (instead of
+ * trusting the IDs frozen into the token) makes guilds the bot joined after login visible without signing in again.
+ * Only guilds the bot actually knows about are granted; Discord IDs the bot has not joined are ignored.
+ * Sessions issued before Discord IDs were stored keep the internal IDs they carry.
+ */
+private suspend fun resolveMembership(reads: RecordingReads, session: SessionClaims): SessionClaims {
+    if (session.discordGuildIds.isEmpty()) return session
+    val discordIds = session.discordGuildIds.mapNotNullTo(mutableSetOf()) { it.toULongOrNull() }
+    if (discordIds.isEmpty()) return session
+    val known = withContext(Dispatchers.IO) { reads.guildsByDiscordIds(discordIds) }
+    val guildIds = known.mapTo(mutableSetOf()) { it.id.toString() }
+    val manageGuildIds = known
+        .filter { it.discordId.toString() in session.manageDiscordGuildIds }
+        .mapTo(mutableSetOf()) { it.id.toString() }
+    return session.copy(guildIds = guildIds, manageGuildIds = manageGuildIds)
 }
 
 private fun requireGuild(session: SessionClaims, guildId: UUID) {

@@ -60,12 +60,17 @@ internal fun Route.discordAuthRoutes(
             )
             throw ApiFailure(HttpStatusCode.BadGateway, "discord_oauth_failed", "Discord authorization failed")
         }
-        val guildIds = withContext(Dispatchers.IO) {
-            reads.guildsByDiscordIds(discordGuilds.keys).associate { it.id.toString() to (discordGuilds[it.discordId] == true) }
-        }
-        val manageIds = guildIds.filterValues { it }.keys
-        audit.record(null, userId.toULongOrNull(), AuditActions.LOGIN, buildJsonObject { put("guildCount", guildIds.size) })
-        cookies.writeSession(call, tokens.issue(userId, guildIds.keys, manageIds), tokens.lifetime.seconds.toInt())
+        val discordIds = discordGuilds.keys.filter { it != 0uL }.mapTo(mutableSetOf()) { it.toString() }
+        val manageDiscordIds = discordGuilds.filterValues { it }.keys.filter { it != 0uL }.mapTo(mutableSetOf()) { it.toString() }
+        // Log the count of guilds already known to the bot; membership is resolved per request instead of
+        // being frozen here, so guilds joined later still appear without a new login.
+        val known = withContext(Dispatchers.IO) { reads.guildsByDiscordIds(discordGuilds.keys).size }
+        audit.record(null, userId.toULongOrNull(), AuditActions.LOGIN, buildJsonObject { put("guildCount", known) })
+        cookies.writeSession(
+            call,
+            tokens.issue(userId, discordGuildIds = discordIds, manageDiscordGuildIds = manageDiscordIds),
+            tokens.lifetime.seconds.toInt(),
+        )
         call.respondRedirect(web.origin + redirect)
     }
     post("/auth/logout") {

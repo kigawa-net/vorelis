@@ -37,6 +37,19 @@ class SessionTokensTest {
     }
 
     @Test
+    fun `discord guild ids are kept so membership can be resolved per request`() {
+        val discord = setOf("101", "102", "103")
+        val claims = checkNotNull(tokens.verify(tokens.issue(
+            "42",
+            discordGuildIds = discord,
+            manageDiscordGuildIds = setOf("102", "999"),
+        )))
+        assertEquals(discord, claims.discordGuildIds)
+        assertEquals(setOf("102"), claims.manageDiscordGuildIds)
+        assertEquals(emptySet<String>(), claims.guildIds)
+    }
+
+    @Test
     fun `signed session round trips and has a fresh nonce`() {
         val guilds = setOf("guild-a", "guild-b")
         val first = checkNotNull(tokens.verify(tokens.issue("42", guilds)))

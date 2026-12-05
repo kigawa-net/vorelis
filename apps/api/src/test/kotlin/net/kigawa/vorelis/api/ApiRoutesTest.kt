@@ -13,6 +13,7 @@ import io.ktor.http.Url
 import io.ktor.utils.io.toByteArray
 import io.ktor.server.testing.testApplication
 import net.kigawa.vorelis.auth.DiscordAuthorization
+import net.kigawa.vorelis.auth.DiscordGuild
 import net.kigawa.vorelis.auth.SessionTokens
 import net.kigawa.vorelis.persistence.Channel
 import net.kigawa.vorelis.persistence.Gap
@@ -29,6 +30,9 @@ import org.junit.jupiter.api.Test
 import java.time.Duration
 import java.time.Instant
 import java.util.UUID
+
+/** Realistic 18-digit Discord snowflakes, so cookie chunks reflect production token sizes. */
+internal fun largeDiscordId(index: Int) = "12456386173475${20000 + index}"
 
 class ApiRoutesTest {
     private val reads = FakeRecordingReads()
@@ -316,8 +320,36 @@ class ApiRoutesTest {
     }
 
     @Test
+    fun `guilds the bot joins after login are visible without signing in again`() = withApi {
+        val browser = createClient { followRedirects = false }
+        val login = browser.get("/api/v1/auth/discord/login")
+        val url = Url(checkNotNull(login.headers[HttpHeaders.Location]))
+        val callback = browser.get("/api/v1/auth/discord/callback") {
+            parameter("state", url.parameters["state"])
+            parameter("code", "test-code")
+            header(HttpHeaders.Cookie, checkNotNull(login.headers[HttpHeaders.SetCookie]).substringBefore(';'))
+        }
+        val cookie = checkNotNull(callback.headers.getAll(HttpHeaders.SetCookie))
+            .single { it.startsWith(cookieName) }.substringBefore(';')
+
+        // The bot joins Discord guild 999 only after this session was issued.
+        reads.botJoinedUnknownGuild = true
+
+        val me = browser.get("/api/v1/me") { header(HttpHeaders.Cookie, cookie) }.json<MeResponse>()
+        assertEquals(setOf(reads.guildA.id.toString(), reads.guildC.id.toString()), me.guildIds)
+        assertEquals(setOf(reads.guildA.id.toString()), me.manageGuildIds)
+        assertEquals(
+            setOf(reads.guildA.id.toString(), reads.guildC.id.toString()),
+            me.guilds.map { it.id }.toSet(),
+        )
+        val recordings = browser.get("/api/v1/recordings?guildId=${reads.guildC.id}") { header(HttpHeaders.Cookie, cookie) }
+        assertEquals(HttpStatusCode.OK, recordings.status)
+    }
+
+    @Test
     fun `large guild memberships survive cookie issuance and logout clears every chunk`() = withApi {
         reads.largeGuildMembership = true
+        oauth.guilds = (1000 until 1200).map { DiscordGuild(largeDiscordId(it), "32") }
         val browser = createClient { followRedirects = false }
         val login = browser.get("/api/v1/auth/discord/login")
         val url = Url(checkNotNull(login.headers[HttpHeaders.Location]))
@@ -327,7 +359,7 @@ class ApiRoutesTest {
             header(HttpHeaders.Cookie, checkNotNull(login.headers[HttpHeaders.SetCookie]).substringBefore(';'))
         }
         val chunks = checkNotNull(callback.headers.getAll(HttpHeaders.SetCookie)).filter { it.startsWith(cookieName) }
-        assertEquals(4, chunks.size) // 200 guilds + the manage cap still fit the 4-cookie capacity
+        assertTrue(chunks.size in 2..4, "expected the session to span cookie chunks, got ${chunks.size}")
         assertTrue(chunks.all { it.length < 4096 })
         val cookieHeader = chunks.joinToString("; ") { it.substringBefore(';') }
         val me = browser.get("/api/v1/me") { header(HttpHeaders.Cookie, cookieHeader) }
@@ -336,7 +368,7 @@ class ApiRoutesTest {
         assertEquals(SessionTokens.MAX_MANAGE_GUILDS, membership.manageGuildIds.size)
         assertEquals(membership.guildIds, membership.guilds.map { it.id }.toSet())
         val logout = browser.post("/api/v1/auth/logout") { header(HttpHeaders.Cookie, cookieHeader) }
-        assertEquals(4, checkNotNull(logout.headers.getAll(HttpHeaders.SetCookie)).count {
+        assertEquals(chunks.size, checkNotNull(logout.headers.getAll(HttpHeaders.SetCookie)).count {
             it.contains("Max-Age=0", ignoreCase = true)
         })
     }
@@ -361,6 +393,9 @@ class ApiRoutesTest {
     internal class FakeRecordingReads : RecordingReads {
         val guildA = Guild(UUID.randomUUID(), 101u, "Guild A")
         val guildB = Guild(UUID.randomUUID(), 102u, "Guild B")
+        /** A guild the bot has joined; hidden until [botJoinedUnknownGuild] so the session predates it. */
+        val guildC = Guild(UUID.randomUUID(), 999u, "Guild C")
+        var botJoinedUnknownGuild = false
         val channelA = Channel(UUID.randomUUID(), guildA.id, 201u, "voice-a")
         private val channelB = Channel(UUID.randomUUID(), guildB.id, 202u, "voice-b")
         private val now = Instant.parse("2026-01-01T00:00:00Z")
@@ -373,17 +408,19 @@ class ApiRoutesTest {
         private val track = RecordingTrack(UUID.randomUUID(), recordingA.id, 42u, 1u, 2)
         var page: Pair<Int, Long>? = null
         var largeGuildMembership = false
-        private val largeGuilds by lazy { List(200) { guildA.copy(id = UUID.randomUUID()) } }
-
-        override fun guildsByDiscordIds(ids: Set<ULong>): List<Guild> {
-            assertEquals(setOf(101uL, 999uL), ids)
-            if (largeGuildMembership) return largeGuilds
-            return listOf(guildA, guildB).filter { it.discordId in ids }
+        private val largeGuilds by lazy {
+            List(200) { index -> guildA.copy(id = UUID.randomUUID(), discordId = largeDiscordId(1000 + index).toULong()) }
         }
 
-        override fun guild(id: UUID) = listOf(guildA, guildB).singleOrNull { it.id == id }
+        override fun guildsByDiscordIds(ids: Set<ULong>): List<Guild> {
+            if (largeGuildMembership) return largeGuilds
+            val known = listOfNotNull(guildA, guildB, guildC.takeIf { botJoinedUnknownGuild })
+            return known.filter { it.discordId in ids }
+        }
+
+        override fun guild(id: UUID) = listOf(guildA, guildB, guildC).singleOrNull { it.id == id }
         override fun guildsByIds(ids: Set<UUID>) =
-            (if (largeGuildMembership) largeGuilds else listOf(guildA, guildB)).filter { it.id in ids }
+            (if (largeGuildMembership) largeGuilds else listOf(guildA, guildB, guildC)).filter { it.id in ids }
         override fun channels(guildId: UUID) = listOf(channelA, channelB).filter { it.guildId == guildId }
         override fun recordings(guildId: UUID, limit: Int, offset: Long): List<RecordingSession> {
             page = limit to offset

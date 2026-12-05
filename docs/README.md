@@ -62,3 +62,4 @@
 | [0042](adr/0042-empty-channel-auto-stop.md) | 手動録音も VC が無人になったら自動停止する |
 | [0043](adr/0043-live-transcription.md) | 録音中のリアルタイム文字起こしと暫定議事録 |
 | [0044](adr/0044-chat-in-minutes.md) | 録音中のテキストチャットを議事録に含める |
+| [0045](adr/0045-session-guild-refresh.md) | セッションのギルド一覧をリクエストごとに解決する |
