@@ -196,6 +196,27 @@ describe("Recordings", () => {
     )
   })
 
+  it("groups finalizing and processing recordings under the processing filter", async () => {
+    open("/recordings?guildId=guild-one")
+    const processing = await screen.findByRole("button", { name: "処理中" })
+    fireEvent.click(processing)
+    await waitFor(() => expect(router?.state.location.search).toBe("?guildId=guild-one&status=processing"))
+    expect(api.recordings).toHaveBeenLastCalledWith(
+      guilds[0].id, 21, 0, expect.any(AbortSignal), { status: ["FINALIZING", "PROCESSING"] },
+    )
+  })
+
+  it("refetches the list while a recording is still processing", async () => {
+    vi.useFakeTimers()
+    vi.mocked(api.recordings).mockResolvedValue([{ ...summary, status: "PROCESSING", endedAt: null }])
+    open("/recordings")
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    expect(screen.getByText("PROCESSING")).toBeTruthy()
+    const calls = vi.mocked(api.recordings).mock.calls.length
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000) })
+    expect(vi.mocked(api.recordings).mock.calls.length).toBeGreaterThan(calls)
+  })
+
   it("offers to clear the status filter when no recording matches", async () => {
     vi.mocked(api.recordings).mockResolvedValueOnce([])
     open("/recordings?guildId=guild-one&status=failed")

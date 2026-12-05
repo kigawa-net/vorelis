@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react"
-import { Link, useLoaderData, useNavigation, useSearchParams } from "react-router"
+import { Link, useLoaderData, useNavigation, useRevalidator, useSearchParams } from "react-router"
 import type { LoaderFunctionArgs } from "react-router"
 import { api } from "./api"
 import { formatDuration, formatElapsed, formatNumber, formatTime } from "./format"
@@ -8,6 +8,9 @@ import { SearchBox } from "./Search"
 
 const pageSize = 20
 const activeStatuses = new Set(["RECORDING", "RECONNECTING", "CONNECTING"])
+// Rows that will change on their own; while any is visible the list refetches so the
+// status and computed duration stay current without a manual reload.
+const pendingStatuses = new Set([...activeStatuses, "FINALIZING", "PROCESSING"])
 
 type RecordingFilter = { label: string; status?: string[] }
 
@@ -16,7 +19,7 @@ const recordingFilters = {
   all: { label: "すべて" },
   completed: { label: "完了", status: ["COMPLETED"] },
   live: { label: "録音中", status: ["RECORDING", "RECONNECTING", "CONNECTING"] },
-  processing: { label: "処理中", status: ["PROCESSING"] },
+  processing: { label: "処理中", status: ["FINALIZING", "PROCESSING"] },
   failed: { label: "失敗", status: ["FAILED"] },
 } satisfies Record<string, RecordingFilter>
 
@@ -68,14 +71,25 @@ export function Recordings() {
   const { state } = useNavigation()
   const channelNames = new Map(channels.map(({ id, name }) => [id, name]))
   const page = recordings.slice(0, pageSize)
-  const hasActive = page.some((recording) => activeStatuses.has(recording.status))
   const [now, setNow] = useState(() => Date.now())
+  const revalidator = useRevalidator()
+  const hasActive = page.some((recording) => activeStatuses.has(recording.status))
+  const hasPending = page.some((recording) => pendingStatuses.has(recording.status))
 
   useEffect(() => {
     if (!hasActive) return
     const tick = setInterval(() => setNow(Date.now()), 1000)
     return () => clearInterval(tick)
   }, [hasActive])
+
+  // Keep the list in sync with the server while a recording is still capturing or processing.
+  // Skip the tick during in-app navigation so a manual page/filter change is not raced.
+  useEffect(() => {
+    if (!hasPending || state !== "idle") return
+    const poll = setInterval(() => { void revalidator.revalidate() }, 10_000)
+    return () => clearInterval(poll)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hasPending, state, revalidator.revalidate])
 
   return (
     <>
