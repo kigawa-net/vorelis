@@ -162,6 +162,32 @@ class FfmpegMixerTest {
     }
 
     @Test
+    fun `rejects a mix that covers far less than the recorded session`() {
+        assumeTrue(isAvailable("ffmpeg") && isAvailable("ffprobe"), "ffmpeg and ffprobe are required")
+        // 話者の無音区間が詰められると、1 分ぶんの音声が 5 分のセッションに置かれる。
+        // 予算内に収まるので以前は黙って短いミックスを保存していた（2026-12-02 の 51 分 → 20 分）。
+        val pack = writeTonePack(1, 440, 300_000, "late")
+
+        val failure = assertThrows(RecordingTruncatedException::class.java) {
+            FfmpegMixer.mix(listOf(listOf(pack)), directory.resolve("truncated.ogg"), maxEndMillis = 360_000)
+        }
+        assertTrue(failure.message!!.contains("shorter than the recording"))
+        assertTrue(Files.notExists(directory.resolve("truncated.ogg")))
+    }
+
+    @Test
+    fun `accepts a mix that covers the session within the tolerance`() {
+        assumeTrue(isAvailable("ffmpeg") && isAvailable("ffprobe"), "ffmpeg and ffprobe are required")
+        val pack = writeTonePack(1, 440, 0, "covered")
+
+        // 50 パケット = 1000 ms。末尾の数十 ms の丸めは許容する。
+        val result = FfmpegMixer.mix(
+            listOf(listOf(pack)), directory.resolve("covered.ogg"), maxEndMillis = 1_000,
+        )
+        assertEquals(SAMPLE_RATE.toLong(), result.samples)
+    }
+
+    @Test
     fun `rejects a recording that cannot fit in the heap instead of crashing`() {
         // 10^10 ms ≒ 115 日。実際にデコードする前に見積もりで弾く。
         assertThrows(RecordingTooLongException::class.java) {

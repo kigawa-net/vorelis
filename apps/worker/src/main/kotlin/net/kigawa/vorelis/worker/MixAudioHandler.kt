@@ -6,6 +6,7 @@ import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import net.kigawa.vorelis.ffmpeg.FfmpegMixer
 import net.kigawa.vorelis.ffmpeg.RecordingTooLongException
+import net.kigawa.vorelis.ffmpeg.RecordingTruncatedException
 import net.kigawa.vorelis.persistence.Job
 import net.kigawa.vorelis.persistence.JobTypes
 import net.kigawa.vorelis.persistence.MariaDbPersistence
@@ -78,6 +79,10 @@ class MixAudioHandler internal constructor(
             mixAndStore(session)
         } catch (failure: RecordingTooLongException) {
             // PROCESSING のまま残すと UI では「処理中」に見え続けるため、恒久失敗は FAILED にする。
+            failSession(id)
+            throw failure
+        } catch (failure: RecordingTruncatedException) {
+            // 音声の欠落は再試行で直らない。短いミックスを保存せず FAILED にして気づけるようにする。
             failSession(id)
             throw failure
         }

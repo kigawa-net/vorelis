@@ -165,6 +165,9 @@ class WorkerLoop(
             } catch (failure: net.kigawa.vorelis.ffmpeg.RecordingTooLongException) {
                 error = failure.message
                 permanent = true
+            } catch (failure: net.kigawa.vorelis.ffmpeg.RecordingTruncatedException) {
+                error = failure.message
+                permanent = true
             } catch (failure: TranscriptionException) {
                 currentCoroutineContext().ensureActive()
                 error = "STT request failed (HTTP status ${failure.status ?: "unavailable"})"
