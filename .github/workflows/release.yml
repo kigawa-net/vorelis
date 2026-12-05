@@ -11,6 +11,12 @@ on:
 permissions:
   contents: read
 
+# Release は同じコミットで 1 回だけ。push が続くと 8 ジョブ × 複数 run で
+# runner (capacity 4) が詰まり、CI が何時間も待たされる。
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   preflight:
     runs-on: ubuntu-latest
