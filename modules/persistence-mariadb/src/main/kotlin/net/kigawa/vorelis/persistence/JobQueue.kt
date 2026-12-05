@@ -8,6 +8,7 @@ import org.jetbrains.exposed.v1.core.IntegerColumnType
 import org.jetbrains.exposed.v1.core.Op
 import org.jetbrains.exposed.v1.core.QueryBuilder
 import org.jetbrains.exposed.v1.core.ResultRow
+import org.jetbrains.exposed.v1.core.SortOrder
 import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.greaterEq
@@ -123,6 +124,16 @@ class JobQueue internal constructor(private val database: Database) : JobLeaseQu
             (Jobs.sessionId eq sessionId) and (Jobs.type eq type) and
                 (Jobs.status inList listOf(JobStatus.PENDING, JobStatus.RUNNING))
         }.limit(1).empty()
+    }
+
+    /**
+     * Jobs of [sessionId], optionally limited to [types]; oldest first. Used to show the pipeline
+     * progress of a recording (finalize → mix → transcribe → summary) in the admin UI.
+     */
+    fun listBySession(sessionId: UUID, types: Collection<String>? = null): List<Job> = transaction(database) {
+        val condition = if (types == null) Jobs.sessionId eq sessionId
+        else (Jobs.sessionId eq sessionId) and (Jobs.type inList types.toList())
+        Jobs.selectAll().where { condition }.orderBy(Jobs.runAt to SortOrder.ASC).map { it.toJob() }
     }
 
     override fun claim(owner: String, leaseDuration: Duration, limit: Int): List<Job> {

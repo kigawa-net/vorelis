@@ -57,7 +57,7 @@ scrape_configs:
 | `VorelisJobFailures` | 種別ごとの失敗 > 0.1/s（10 分） | `last_error` と依存サービスを確認 |
 | `VorelisJobPermanentlyFailed` | 恒久失敗 > 0（1 時間） | 再試行で直らない失敗。録音の出力が欠けるため `last_error` を確認して原因を直す |
 | `VorelisJobPermanentlyFailed{type="MIX_AUDIO"}` | ミックスだけが極端に短い | 話者ごとの無音区間が詰められ、録音の一部しか保存されない（ADR 0002）。`RecordingTruncatedException` は再試行で直らないので、保存は行わず FAILED にする |
-| `VorelisSessionsStuckProcessing` | PROCESSING で処理ジョブ無し > 0（15 分） | ワーカー停止や lease 喪失で取り残されたセッション。`processing_jobs` を確認し MIX_AUDIO を再投入する |
+| `VorelisSessionsStuckProcessing` | PROCESSING で処理ジョブ無し > 0（15 分） | ワーカー停止や lease 喪失で取り残されたセッション。`processing_jobs` を確認し MIX_AUDIO を再投入する。録音詳細の「処理の進行状況」でもどの工程で止まったか分かる |
 | `VorelisUploadFailures` | 失敗 > 0.2/s（10 分） | バケット・認証・エンドポイント・ネットワーク。スプールは消えないのでデータは残る |
 | `VorelisJobDurationSlow` | p95 > 300 秒（15 分） | ffmpeg・STT の待ち・DB 遅延 |
 | `VorelisApi5xx` | 5xx 率 > 1%（10 分） | 依存と直近デプロイ。ログの trace_id で追う |

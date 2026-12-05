@@ -474,6 +474,25 @@ td { font-variant-numeric: tabular-nums; }
 .danger-zone > h2 { color: var(--danger); }
 .danger-note { color: var(--danger); font-weight: 650; }
 .delete-actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .75rem; }
+.job-list { display: grid; gap: .35rem; margin: .6rem 0 0; padding: 0; list-style: none; }
+.job {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: .25rem .75rem;
+  padding: .45rem .6rem;
+  border-radius: .45rem;
+  background: #f4f7fa;
+  font-size: .9rem;
+}
+.job-name { font-weight: 700; }
+.job-state { margin-left: auto; color: var(--muted); font-size: .82rem; }
+.job.done { background: #eaf6f1; }
+.job.done .job-state { color: #0d6653; }
+.job.running { background: #eef5fc; }
+.job.running .job-state { color: #215075; font-weight: 650; }
+.job.failed { background: #fdeff0; }
+.job.failed .job-state { color: var(--danger); font-weight: 650; }
 
 .export-header, .export-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
 .export-header { align-items: center; justify-content: space-between; gap: .75rem 1rem; }

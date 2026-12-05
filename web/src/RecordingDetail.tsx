@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react"
 import { Link, useLoaderData, useLocation, useNavigate, useRevalidator } from "react-router"
 import type { LoaderFunctionArgs } from "react-router"
 import { api, ApiError } from "./api"
-import type { RecordingExport } from "./api"
+import type { RecordingExport, RecordingJob } from "./api"
 import { formatDuration, formatElapsed, formatNumber, formatTime } from "./format"
 import { visit } from "./navigation"
 import { RecordingGaps } from "./RecordingGaps"
@@ -203,6 +203,7 @@ export function RecordingDetailPage() {
         </section>
       </div>
       <RecordingGaps gaps={recording.gaps} summary={recording.gapSummary} tracks={recording.tracks} />
+      {recording.jobs && recording.jobs.length > 0 && <JobPipeline jobs={recording.jobs} now={now} />}
       <section className="panel detail-section">
         <h2>エクスポート</h2>
         {recording.exports.length ? (
@@ -223,8 +224,48 @@ export function RecordingDetailPage() {
   )
 }
 
-const deletableStatuses = new Set(["COMPLETED", "FAILED"])
+const jobLabels: Record<string, string> = {
+  FINALIZE_RECORDING: "録音の確定",
+  MIX_AUDIO: "音声のミックス",
+  TRANSCRIBE_AUDIO: "文字起こし",
+  GENERATE_SUMMARY: "議事録の生成",
+}
 
+/** The post-processing pipeline of one recording, so a stuck stage is visible without DB access. */
+function JobPipeline({ jobs, now }: { jobs: RecordingJob[]; now: number }) {
+  return (
+    <section className="panel detail-section" aria-label="処理の進行状況">
+      <h2>処理の進行状況</h2>
+      <ol className="job-list">
+        {jobs.map((job, index) => {
+          const state = job.failed ? "failed"
+            : job.status === "COMPLETED" ? "done"
+              : job.status === "RUNNING" ? "running" : "pending"
+          return (
+            <li key={`${job.type}-${index}`} className={`job ${state}`}>
+              <span className="job-name">{jobLabels[job.type] ?? job.type}</span>
+              <span className="job-state">
+                {state === "done" ? "完了"
+                  : state === "running" ? "実行中"
+                    : state === "failed" ? `失敗（${formatNumber(job.attempts)}/${formatNumber(job.maxAttempts)} 回）`
+                      : job.attempts > 0
+                        ? `再試行待ち（${formatNumber(job.attempts)}/${formatNumber(job.maxAttempts)} 回・${formatNumber(Math.max(0, Math.floor((Date.parse(job.runAt) - now) / 1000)))} 秒後）`
+                        : "待機中"}
+              </span>
+            </li>
+          )
+        })}
+      </ol>
+      {jobs.some((job) => job.failed) && (
+        <p className="error" role="alert">
+          失敗した工程があります。運用手順（docs/operations/monitoring.md）に沿ってジョブを再投入してください。
+        </p>
+      )}
+    </section>
+  )
+}
+
+const deletableStatuses = new Set(["COMPLETED", "FAILED"])
 /** Requests asynchronous deletion. The API refuses while a recording is still being captured or processed. */
 function DeleteRecording({ recordingId, channelName, status, backTo }: {
   recordingId: string

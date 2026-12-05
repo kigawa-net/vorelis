@@ -64,6 +64,15 @@ export interface GapSummary {
   longestMillis: number
 }
 
+export interface RecordingJob {
+  type: string
+  status: string
+  attempts: number
+  maxAttempts: number
+  runAt: string
+  failed: boolean
+}
+
 export interface RecordingDetail extends Omit<RecordingSummary, "channelId" | "participantCount"> {
   channel: { id: string; discordId: string; name: string }
   participants: { id: string; userId: string; joinedAt: string; leftAt: string | null }[]
@@ -72,6 +81,7 @@ export interface RecordingDetail extends Omit<RecordingSummary, "channelId" | "p
   exports: RecordingExport[]
   gaps: RecordingGap[]
   gapSummary: GapSummary
+  jobs?: RecordingJob[]
 }
 
 export interface Transcript {

@@ -255,6 +255,7 @@ internal fun Application.apiModule(
                         reads.participants(id).map(::ParticipantResponse), reads.tracks(id).map(::TrackResponse),
                         reads.segmentCount(id), reads.exports(id).map(::ExportResponse),
                         gaps.map(::GapResponse), GapSummaryResponse(gaps.summarize()),
+                        reads.jobs(id).map(::JobResponse),
                     )
                 }
                 call.respond(detail)

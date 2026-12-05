@@ -88,7 +88,25 @@ internal data class RecordingDetail(
     val exports: List<ExportResponse>,
     val gaps: List<GapResponse>,
     val gapSummary: GapSummaryResponse,
+    /** Post-processing pipeline (finalize → mix → transcribe → summary) for progress display. */
+    val jobs: List<JobResponse> = emptyList(),
 )
+
+/** One background job of a recording, reduced to what the UI needs. Errors are summarised, not dumped. */
+@Serializable
+internal data class JobResponse(
+    val type: String,
+    val status: String,
+    val attempts: Int,
+    val maxAttempts: Int,
+    val runAt: String,
+    val failed: Boolean,
+) {
+    constructor(job: net.kigawa.vorelis.persistence.Job) : this(
+        job.type, job.status.name, job.attempts, job.maxAttempts, job.runAt.toString(),
+        job.status == net.kigawa.vorelis.persistence.JobStatus.FAILED && job.attempts >= job.maxAttempts,
+    )
+}
 
 @Serializable
 internal data class GapResponse(

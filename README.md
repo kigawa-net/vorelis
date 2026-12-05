@@ -435,7 +435,7 @@ Cookie、または同じセッショントークンを入れた `Authorization: 
 | `/api/v1/recordings?guildId=...&limit=...&offset=...&status=...&hasTranscript=...` | 録音一覧。limit は 1–100（既定 100）、offset は 0 以上（既定 0）。任意の `status` はカンマ区切りの録音状態（例 `RECORDING,PROCESSING`、大文字小文字不問）、`hasTranscript=true\|false` は文字起こしの有無で絞り込む。不正値は `400`（[ADR 0028](docs/adr/0028-live-and-transcripts.md)） |
 | `/api/v1/search?guildId=&q=&limit=&offset=` | 文字起こしセグメントの全文検索（部分一致）。**Guild メンバーなら閲覧可**（管理権限は不要）で、非メンバーは `403`。`q` は前後の空白を除いて 1–100 文字（範囲外は `400`）、`limit` は 1–100（既定 50）、`offset` は 0 以上。`offset+limit` は上限 `VORELIS_SEARCH_MAX_RESULTS`（既定 200）で切り詰める。新しい録音順。返り値は `{ query, results: [{ recordingId, transcriptId, segmentId, startMillis, endMillis, text, userId }] }`。索引は効かない（[ADR 0025](docs/adr/0025-full-text-search.md)） |
 | `/api/v1/search/summaries?guildId=&q=&limit=&offset=` | 保存済み議事録（`summaries.text`）の全文検索（部分一致）。権限・ページング・上限は `/search` と同じ。返り値は `{ query, results: [{ recordingId, transcriptId, summaryId, excerpt, model, createdAt }] }` で、`excerpt` は一致箇所の前後を含む抜粋（最大 300 字）。全文は `GET /recordings/{id}/summary` で取得する |
-| `/api/v1/recordings/{id}` | 録音メタデータ、参加者、トラック、セグメント数、エクスポート、欠損（`gaps` / `gapSummary`、下記） |
+| `/api/v1/recordings/{id}` | 録音メタデータ、参加者、トラック、セグメント数、エクスポート、欠損（`gaps` / `gapSummary`、下記）、後処理ジョブの進行（`jobs`） |
 | `/api/v1/recordings/{id}/exports/{exportId}/download` | 5 分間有効な署名付き URL（JSON の `url`）。`?disposition=attachment` で添付ファイルとして取得 |
 | `GET /api/v1/settings` | サーバー設定の読み取り専用ビュー（**認証のみ必要**、Guild 権限は不要）。`version` / `retention`（`enabled` `days` `sweepSeconds`）/ `stt` / `summary`（`enabled`）/ `webhook`（`configured`）/ `metrics`（`enabled`）/ `recording`（`segmentSeconds` `reconnectAttempts` `gapMinMillis`、未指定は `null`）。**API プロセスの環境変数**から読み、秘密（Webhook URL / secret、API key、トークン）は返さない。書き込み API は無い。Web は `/settings` で表示する（[ADR 0032](docs/adr/0032-settings-view.md)） |
 | `/api/v1/guilds/{guildId}/channels` | DB に登録されている Guild のチャンネル |
@@ -450,6 +450,11 @@ Cookie、または同じセッショントークンを入れた `Authorization: 
   `trackId` は話者に結び付けられないセッションレベルの欠損で `null`。時刻は録音開始からのミリ秒。
 - `gapSummary`: `{ "count", "totalMillis", "longestMillis" }`。`totalMillis` は各欠損の長さの単純合計（重なりは統合しない）。
   欠損が無ければ `gaps` は `[]`、`gapSummary` は全て `0`。
+- `jobs`: 後処理パイプライン（`FINALIZE_RECORDING` → `MIX_AUDIO` → `TRANSCRIBE_AUDIO` → `GENERATE_SUMMARY`）の
+  進行状況。要素は `{ "type", "status", "attempts", "maxAttempts", "runAt", "failed" }`。`status` は
+  `PENDING` / `RUNNING` / `COMPLETED` / `FAILED`、`failed` は試行上限に達した恒久失敗。ジョブが無ければ `[]`。
+  エラーメッセージは返さない（内部情報を含みうるため。ログと `/metrics` で確認する）。
+  録音詳細の「処理の進行状況」と、10 秒ごとの自動更新で進む様子を表示する。
 
 録音の削除は `DELETE /api/v1/recordings/{id}` で要求する。完了を待たず `202` と `{"status":"accepted"}` を返し、
 実際の削除（S3 の音声、文字起こし・議事録を含む DB の行）は worker が非同期に行う。終了していない録音は `409` を返す。

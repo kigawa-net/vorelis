@@ -52,6 +52,7 @@ const detail: RecordingDetail = {
   exports: [{ id: "export-1", trackId: null, format: "ogg", bytes: 1024, createdAt: summary.endedAt! }],
   gaps: [],
   gapSummary: { count: 0, totalMillis: 0, longestMillis: 0 },
+  jobs: [],
 }
 const contentPath = "/api/v1/recordings/recording-1/exports/export-1/content"
 const transcript: Transcript = {
@@ -369,6 +370,44 @@ describe("Recording detail", () => {
     await waitFor(() => expect(screen.getAllByRole("alert").at(-1)?.textContent)
       .toContain("録音中・処理中のため削除できません"))
     expect(router?.state.location.pathname).toBe("/recordings/recording-1")
+  })
+
+  it("shows post-processing stages and calls out a failed stage", async () => {
+    vi.mocked(api.recording).mockResolvedValue({
+      ...detail,
+      status: "PROCESSING",
+      endedAt: null,
+      jobs: [
+        { type: "FINALIZE_RECORDING", status: "COMPLETED", attempts: 1, maxAttempts: 5, runAt: summary.endedAt!, failed: false },
+        { type: "MIX_AUDIO", status: "RUNNING", attempts: 1, maxAttempts: 5, runAt: summary.endedAt!, failed: false },
+        { type: "GENERATE_SUMMARY", status: "FAILED", attempts: 5, maxAttempts: 5, runAt: summary.endedAt!, failed: true },
+      ],
+    })
+    open("/recordings/recording-1")
+    const pipeline = await screen.findByRole("region", { name: "処理の進行状況" })
+    expect(within(pipeline).getByText("録音の確定")).toBeTruthy()
+    expect(within(pipeline).getByText("完了")).toBeTruthy()
+    expect(within(pipeline).getByText("実行中")).toBeTruthy()
+    expect(within(pipeline).getByText("失敗（5/5 回）")).toBeTruthy()
+    expect(within(pipeline).getByRole("alert").textContent).toContain("失敗した工程があります")
+  })
+
+  it("shows a retry wait for a pending job that already failed once", async () => {
+    vi.mocked(api.recording).mockResolvedValue({
+      ...detail,
+      status: "PROCESSING",
+      endedAt: null,
+      jobs: [{ type: "MIX_AUDIO", status: "PENDING", attempts: 2, maxAttempts: 5, runAt: new Date(Date.now() + 8_000).toISOString(), failed: false }],
+    })
+    open("/recordings/recording-1")
+    const pipeline = await screen.findByRole("region", { name: "処理の進行状況" })
+    expect(within(pipeline).getByText(/再試行待ち（2\/5 回/)).toBeTruthy()
+  })
+
+  it("omits the pipeline section when the server sends no jobs", async () => {
+    open("/recordings/recording-1")
+    await screen.findByRole("heading", { name: channel.name })
+    expect(screen.queryByRole("region", { name: "処理の進行状況" })).toBeNull()
   })
 
   it("links back to the source list from the breadcrumb", async () => {

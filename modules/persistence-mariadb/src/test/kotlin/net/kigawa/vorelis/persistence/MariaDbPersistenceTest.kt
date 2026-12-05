@@ -422,6 +422,21 @@ class MariaDbPersistenceTest {
     }
 
     @Test
+    fun `listBySession filters job types and orders by schedule`() {
+        val session = UUID.randomUUID()
+        val later = queue.enqueue(JobTypes.GENERATE_SUMMARY, JsonPrimitive("b"), "list-later", start.plusSeconds(60), sessionId = session)
+        val earlier = queue.enqueue(JobTypes.MIX_AUDIO, JsonPrimitive("a"), "list-earlier", start, sessionId = session)
+        queue.enqueue(JobTypes.UPLOAD_SEGMENT, JsonPrimitive("c"), "list-other", start, sessionId = UUID.randomUUID())
+
+        val jobs = queue.listBySession(session)
+        assertEquals(listOf(earlier.id, later.id), jobs.map { it.id })
+
+        val pipeline = queue.listBySession(session, listOf(JobTypes.GENERATE_SUMMARY))
+        assertEquals(listOf(later.id), pipeline.map { it.id })
+        assertTrue(queue.listBySession(UUID.randomUUID()).isEmpty())
+    }
+
+    @Test
     fun `second worker claims the next job before the first worker releases its locks`() {
         val first = enqueue("first", start)
         val second = enqueue("second", start.plusSeconds(1))

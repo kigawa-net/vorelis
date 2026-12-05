@@ -18,6 +18,9 @@ import net.kigawa.vorelis.auth.SessionTokens
 import net.kigawa.vorelis.persistence.Channel
 import net.kigawa.vorelis.persistence.Gap
 import net.kigawa.vorelis.persistence.Guild
+import net.kigawa.vorelis.persistence.Job
+import net.kigawa.vorelis.persistence.JobStatus
+import net.kigawa.vorelis.persistence.JobTypes
 import net.kigawa.vorelis.persistence.RecordingExport
 import net.kigawa.vorelis.persistence.RecordingParticipant
 import net.kigawa.vorelis.persistence.RecordingSession
@@ -250,6 +253,9 @@ class ApiRoutesTest {
         assertEquals(listOf(ExportResponse(reads.exportA)), detail.exports)
         assertEquals(reads.gapsA.map(::GapResponse), detail.gaps)
         assertEquals(GapSummaryResponse(2, 2_040, 2_000), detail.gapSummary)
+        assertEquals(listOf("MIX_AUDIO"), detail.jobs.map { it.type })
+        assertEquals("COMPLETED", detail.jobs.single().status)
+        assertEquals(false, detail.jobs.single().failed)
         assertEquals(null, detail.gaps[1].trackId)
         // Additive fields: the raw JSON carries them under stable names, and a session without gaps has an empty summary.
         val raw = client.get(a) { bearerAuth(session) }.bodyAsText()
@@ -462,6 +468,12 @@ class ApiRoutesTest {
             Gap(UUID.randomUUID(), null, 5_000, 7_000, "voice.disconnected"),
         )
         override fun gaps(sessionId: UUID) = if (sessionId == recordingA.id) gapsA else emptyList()
+        override fun jobs(sessionId: UUID) = if (sessionId == recordingA.id) listOf(
+            Job(
+                UUID.randomUUID(), JobTypes.MIX_AUDIO, kotlinx.serialization.json.JsonPrimitive("payload"), "k",
+                JobStatus.COMPLETED, now, null, null, 1, 5, null, recordingA.id,
+            ),
+        ) else emptyList()
         override fun transcript(sessionId: UUID) = null
         override fun summary(sessionId: UUID) = null
         override fun export(sessionId: UUID, exportId: UUID) = exports(sessionId).singleOrNull { it.id == exportId }

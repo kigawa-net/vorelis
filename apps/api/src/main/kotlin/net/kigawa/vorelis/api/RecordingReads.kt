@@ -42,6 +42,8 @@ internal interface RecordingReads {
     fun transcript(sessionId: UUID): Transcript?
     fun summary(sessionId: UUID): Summary?
     fun chatMessages(sessionId: UUID): List<ChatMessage> = emptyList()
+    /** Background jobs of a recording, oldest first, so the UI can show pipeline progress. */
+    fun jobs(sessionId: UUID): List<net.kigawa.vorelis.persistence.Job> = emptyList()
     fun export(sessionId: UUID, exportId: UUID): RecordingExport?
     fun search(guildIds: Set<UUID>, query: String, limit: Int, offset: Int): net.kigawa.vorelis.persistence.SearchResult
     fun searchSummaries(
@@ -74,6 +76,15 @@ internal class MariaDbRecordingReads(private val db: MariaDbPersistence) : Recor
     override fun transcript(sessionId: UUID) = db.transcripts.findBySession(sessionId)
     override fun summary(sessionId: UUID) = db.summaries.findBySession(sessionId)
     override fun chatMessages(sessionId: UUID) = db.chatMessages.listBySession(sessionId)
+    override fun jobs(sessionId: UUID) = db.jobs.listBySession(
+        sessionId,
+        listOf(
+            net.kigawa.vorelis.persistence.JobTypes.FINALIZE_RECORDING,
+            net.kigawa.vorelis.persistence.JobTypes.MIX_AUDIO,
+            net.kigawa.vorelis.persistence.JobTypes.TRANSCRIBE_AUDIO,
+            net.kigawa.vorelis.persistence.JobTypes.GENERATE_SUMMARY,
+        ),
+    )
     override fun export(sessionId: UUID, exportId: UUID) = db.exports.findBySession(sessionId, exportId)
     override fun auditLogs(
         guildId: UUID, limit: Int, offset: Long, action: String?, actionPrefix: Boolean, from: java.time.Instant?, to: java.time.Instant?,
