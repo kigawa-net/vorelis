@@ -128,6 +128,17 @@ sql() {
   dc exec -T mariadb sh -c 'mariadb -N -B -u"$MARIADB_USER" -p"$MARIADB_PASSWORD" "$MARIADB_DATABASE" -e "$1"' _ "$1"
 }
 
+# スプールにセグメントを置く（worker と同じ named volume）。
+# ジョブ投入より先に置くこと。逆順だと worker がファイルの無いジョブを拾い、
+# 仕様どおり恒久失敗（MissingSpooledSegmentException）にしてしまう（CI が稀に失敗した）。
+LS_IMAGE="$(docker inspect -f '{{.Config.Image}}' "$(dc ps -q localstack)")"
+[ -n "$LS_IMAGE" ] || fail "localstack のイメージ名が取れない"
+# worker と同じ UID で書く（root で書くと worker が読めず AccessDenied になる）。
+docker run --rm --user 10001:10001 -v "${PROJECT}_spool:/spool" --entrypoint /bin/sh "$LS_IMAGE" -c \
+  "mkdir -p \"/spool/\$(dirname '$OBJECT_KEY')\" && printf 'VOPK-smoke' > \"/spool/$OBJECT_KEY\"" \
+  || fail "スプールへの書き込みに失敗した"
+ok "スプールにセグメントを配置"
+
 # 前提行と UPLOAD_SEGMENT ジョブを投入する（API にはジョブ投入の口が無いため直接入れる）。
 dc exec -T mariadb sh -c 'mariadb -u"$MARIADB_USER" -p"$MARIADB_PASSWORD" "$MARIADB_DATABASE"' <<SQL
 INSERT INTO guilds (id, discord_id, name) VALUES (UNHEX('11111111111111111111111111111111'), 900000000000000001, 'smoke');
@@ -142,15 +153,6 @@ INSERT INTO processing_jobs (id, type, payload, idempotency_key, status, run_at,
           'smoke:upload:1', 'PENDING', UTC_TIMESTAMP(3), 0, 5, UNHEX('33333333333333333333333333333333'));
 SQL
 ok "セッション・トラック・ジョブを投入"
-
-# スプールにセグメントを置く（worker と同じ named volume）。
-LS_IMAGE="$(docker inspect -f '{{.Config.Image}}' "$(dc ps -q localstack)")"
-[ -n "$LS_IMAGE" ] || fail "localstack のイメージ名が取れない"
-# worker と同じ UID で書く（root で書くと worker が読めず AccessDenied になる）。
-docker run --rm --user 10001:10001 -v "${PROJECT}_spool:/spool" --entrypoint /bin/sh "$LS_IMAGE" -c \
-  "mkdir -p \"/spool/\$(dirname '$OBJECT_KEY')\" && printf 'VOPK-smoke' > \"/spool/$OBJECT_KEY\"" \
-  || fail "スプールへの書き込みに失敗した"
-ok "スプールにセグメントを配置"
 
 deadline=$((SECONDS + WAIT_SECONDS))
 job_status=""
