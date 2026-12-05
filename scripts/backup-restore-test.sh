@@ -64,7 +64,7 @@ cp .env.example "$ENV_FILE"
 mkdir -p "$BK"
 
 log "b. mariadb / localstack / api を起動（api がマイグレーションを流す）"
-dc up -d mariadb localstack api
+dc up -d --build mariadb localstack api
 wait_healthy mariadb mariadb
 wait_healthy localstack localstack
 deadline=$((SECONDS + WAIT_SECONDS))

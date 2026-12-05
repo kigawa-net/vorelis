@@ -50,10 +50,12 @@ DB_NAME="$(env_value VORELIS_DB_NAME)"; DB_NAME="${DB_NAME:-vorelis}"
 BUCKET="$(env_value VORELIS_S3_BUCKET)"; BUCKET="${BUCKET:-vorelis-recordings}"
 
 log "a. $DB_NAME を作り直してダンプを流し込む"
-dc run --rm -T -v "$BACKUP:/backup:ro" --entrypoint sh mariadb -c \
+# ホストのパスを -v でマウントしない。CI の dind ではジョブコンテナ内のパスが
+# デーモン側に無く、空ディレクトリがマウントされるだけになる（stdin 経由で渡す）。
+dc run --rm -T --entrypoint sh mariadb -c \
   "mariadb -h mariadb -uroot -p\"\$MARIADB_ROOT_PASSWORD\" -e 'DROP DATABASE IF EXISTS \`$DB_NAME\`'" \
   || fail "DB の削除に失敗した"
-dc run --rm -T -v "$BACKUP:/backup:ro" --entrypoint sh mariadb -c \
+dc run --rm -T --entrypoint sh mariadb -c \
   'mariadb -h mariadb -uroot -p"$MARIADB_ROOT_PASSWORD"' < "$BACKUP/db.sql" \
   || fail "ダンプの流し込みに失敗した"
 ok "復元した"

@@ -40,14 +40,16 @@ services:
       retries: 20
 
   localstack:
-    image: localstack/localstack:4.9.2
+    # 初期化スクリプトは bind mount せずイメージに焼き込む。CI の dind では
+    # ジョブコンテナ内のパスをデーモン側から見られず、空ディレクトリが
+    # マウントされて init-s3.sh が走らない（バケット未作成 → unhealthy）。
+    build:
+      context: ./deploy/localstack
     ports:
       - "127.0.0.1:${VORELIS_S3_HOST_PORT:-4566}:4566"
     environment:
       <<: *s3-env
       SERVICES: s3
-    volumes:
-      - ./deploy/localstack/init-s3.sh:/etc/localstack/init/ready.d/init-s3.sh:ro
     healthcheck:
       test: [CMD-SHELL, 'awslocal s3api head-bucket --bucket "$${VORELIS_S3_BUCKET}" --region "$${VORELIS_S3_REGION}"']
       interval: 5s
