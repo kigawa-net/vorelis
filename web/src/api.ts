@@ -31,6 +31,16 @@ export interface RecordingSummary {
   participantCount: number
 }
 
+export interface LiveSession {
+  id: string
+  guildId: string
+  guildName: string
+  channelId: string
+  channelName: string
+  status: string
+  startedAt: string | null
+}
+
 export interface RecordingExport {
   id: string
   trackId: string | null
@@ -191,6 +201,7 @@ async function get<T>(path: string, signal: AbortSignal): Promise<T> {
 
 export const api = {
   settings: (signal: AbortSignal) => get<ServerSettings>("/settings", signal),
+  live: (signal: AbortSignal) => get<LiveSession[]>("/live", signal),
   me: (signal: AbortSignal) => get<{ userId: string; guilds: Guild[]; manageGuildIds?: string[] }>("/me", signal),
   auditLogs: (guildId: string, { limit, offset, action, from, to }: AuditLogQuery, signal: AbortSignal) => {
     const query = new URLSearchParams({ limit: String(limit), offset: String(offset) })

@@ -64,6 +64,17 @@ class RecordingSessionRepository internal constructor(private val database: Data
     fun listByGuild(guildId: UUID, limit: Int = 100, offset: Long = 0): List<RecordingSession> =
         listByGuild(guildId, limit, offset, null, null)
 
+    /** Active sessions in any of [guildIds], newest first. Used for the cross-guild live overview. */
+    fun listLive(guildIds: Set<UUID>, statuses: Set<RecordingStatus>, limit: Int): List<RecordingSession> {
+        if (guildIds.isEmpty() || statuses.isEmpty()) return emptyList()
+        return transaction(database) {
+            Sessions.selectAll()
+                .where { (Sessions.guildId inList guildIds) and (Sessions.status inList statuses) }
+                .orderBy(Sessions.startedAt to SortOrder.DESC, Sessions.id to SortOrder.DESC)
+                .limit(limit).map { it.toSession() }
+        }
+    }
+
     /** [statuses] null = any status; [hasTranscript] null = any, true = only sessions with a transcript, false = only without. */
     fun listByGuild(
         guildId: UUID, limit: Int, offset: Long, statuses: Set<RecordingStatus>?, hasTranscript: Boolean?,

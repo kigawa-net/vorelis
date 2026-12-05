@@ -50,6 +50,17 @@ internal data class GuildResponse(val id: String, val discordId: String, val nam
 }
 
 @Serializable
+internal data class LiveSessionResponse(
+    val id: String,
+    val guildId: String,
+    val guildName: String,
+    val channelId: String,
+    val channelName: String,
+    val status: RecordingStatus,
+    val startedAt: String?,
+)
+
+@Serializable
 internal data class RecordingSummary(
     val id: String,
     val channelId: String,

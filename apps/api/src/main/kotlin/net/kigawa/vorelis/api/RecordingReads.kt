@@ -20,6 +20,11 @@ internal interface RecordingReads {
     fun guild(id: UUID): Guild?
     fun channels(guildId: UUID): List<Channel>
     fun recordings(guildId: UUID, limit: Int, offset: Long): List<RecordingSession>
+    /** Active sessions across every guild the caller can access, newest first. */
+    fun liveSessions(guildIds: Set<UUID>, statuses: Set<RecordingStatus>, limit: Int): List<RecordingSession> =
+        guildIds.flatMap { recordings(it, limit, 0, statuses, null) }
+            .sortedByDescending { it.startedAt ?: java.time.Instant.EPOCH }
+            .take(limit)
     fun recordings(
         guildId: UUID, limit: Int, offset: Long, statuses: Set<RecordingStatus>?, hasTranscript: Boolean?,
     ): List<RecordingSession> {
@@ -53,6 +58,8 @@ internal class MariaDbRecordingReads(private val db: MariaDbPersistence) : Recor
     override fun guild(id: UUID) = db.guilds.find(id)
     override fun channels(guildId: UUID) = db.channels.listByGuild(guildId)
     override fun recordings(guildId: UUID, limit: Int, offset: Long) = db.sessions.listByGuild(guildId, limit, offset)
+    override fun liveSessions(guildIds: Set<UUID>, statuses: Set<RecordingStatus>, limit: Int) =
+        db.sessions.listLive(guildIds, statuses, limit)
     override fun recordings(
         guildId: UUID, limit: Int, offset: Long, statuses: Set<RecordingStatus>?, hasTranscript: Boolean?,
     ) = db.sessions.listByGuild(guildId, limit, offset, statuses, hasTranscript)

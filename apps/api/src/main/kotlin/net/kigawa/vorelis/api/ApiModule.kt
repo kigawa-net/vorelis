@@ -52,6 +52,9 @@ import java.time.Duration
 import java.util.UUID
 
 private val downloadLifetime = Duration.ofMinutes(5)
+private val liveStatuses = setOf(
+    RecordingStatus.RECORDING, RecordingStatus.RECONNECTING, RecordingStatus.CONNECTING,
+)
 
 /** Reads byte ranges of a stored export so audio players can seek without downloading the whole file. */
 internal interface ExportRangeReader {
@@ -179,6 +182,23 @@ internal fun Application.apiModule(
             }
             authenticatedGet(reads, "/settings", tokens, cookies, audit) { _ ->
                 call.respond(settings)
+            }
+            authenticatedGet(reads, "/live", tokens, cookies, audit) { session ->
+                val guildIds = session.guildIds.mapTo(mutableSetOf(), UUID::fromString)
+                val live = withContext(Dispatchers.IO) {
+                    val guilds = reads.guildsByIds(guildIds).associateBy { it.id }
+                    reads.liveSessions(guildIds, liveStatuses, 100).mapNotNull { recording ->
+                        val guild = guilds[recording.guildId] ?: return@mapNotNull null
+                        val channel = reads.channel(recording.channelId)
+                            ?.takeIf { it.guildId == recording.guildId } ?: return@mapNotNull null
+                        LiveSessionResponse(
+                            recording.id.toString(), guild.id.toString(), guild.name,
+                            channel.id.toString(), channel.name, recording.status,
+                            recording.startedAt?.toString(),
+                        )
+                    }
+                }
+                call.respond(live)
             }
             authenticatedGet(reads, "/recordings", tokens, cookies, audit) { session ->
                 val query = call.request.queryParameters

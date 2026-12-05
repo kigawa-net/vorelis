@@ -47,10 +47,14 @@ export const loadLive = async ({ request }: LoaderFunctionArgs) => {
   const stalledOnly = new URL(request.url).searchParams.get("stalled") === "1"
   // The list endpoint is summary-only; fetch details for the (few) active sessions so the page can
   // show live progress (segments, tracks, gaps). A session may finish between the two calls.
-  const details = await Promise.all(
-    list.recordings.map((recording) => api.recording(recording.id, request.signal).catch(() => null)),
-  )
-  return { ...list, details, stalledOnly }
+  const [details, live] = await Promise.all([
+    Promise.all(
+      list.recordings.map((recording) => api.recording(recording.id, request.signal).catch(() => null)),
+    ),
+    // The overview of other guilds is a nicety; never fail the page because of it.
+    api.live(request.signal).catch(() => []),
+  ])
+  return { ...list, details, live, stalledOnly }
 }
 export const loadTranscripts = ({ request }: LoaderFunctionArgs) =>
   loadList(request, { hasTranscript: true }, transcriptPageSize + 1, transcriptPageSize)
@@ -97,7 +101,7 @@ function GuildPicker({ guilds, guildId, keep = [] }: {
 }
 
 export function LivePage() {
-  const { guilds, guildId, recordings, channels, details, stalledOnly } = useLoaderData<typeof loadLive>()
+  const { guilds, guildId, recordings, channels, details, stalledOnly, live } = useLoaderData<typeof loadLive>()
   const [, setSearchParams] = useSearchParams()
   const revalidator = useRevalidator()
   const [now, setNow] = useState(() => Date.now())
@@ -194,6 +198,8 @@ export function LivePage() {
   const stalledRecordings = recordings.filter(isStalled)
   const stalledCount = stalledRecordings.length
   const visibleRecordings = stalledOnly ? stalledRecordings : recordings
+  // Sessions running in a guild the user is not currently viewing; they would otherwise be invisible.
+  const elsewhere = live.filter((session) => session.guildId !== guildId)
   const liveRecordingSearch = (id: string) => new URLSearchParams({
     guildId: id,
     from: "live",
@@ -242,6 +248,22 @@ export function LivePage() {
             {stalledRecordings.length > 3 && (
               <li>ほか {formatNumber(stalledRecordings.length - 3)} セッション</li>
             )}
+          </ul>
+        </div>
+      )}
+      {elsewhere.length > 0 && (
+        <div className="live-banner" role="status">
+          <span className="live-dot" aria-hidden="true" />
+          他の Guild で <strong>{formatNumber(elsewhere.length)} 件</strong>録音中です
+          <ul className="live-banner-sessions">
+            {elsewhere.slice(0, 3).map((session) => (
+              <li key={session.id}>
+                <Link to={{ pathname: "/live", search: new URLSearchParams({ guildId: session.guildId }).toString() }}>
+                  {session.guildName} / {session.channelName}
+                </Link>
+              </li>
+            ))}
+            {elsewhere.length > 3 && <li>ほか {formatNumber(elsewhere.length - 3)} 件</li>}
           </ul>
         </div>
       )}

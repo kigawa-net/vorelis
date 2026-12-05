@@ -8,7 +8,7 @@ import { formatElapsed } from "./format"
 
 vi.mock("./api", async (importOriginal) => ({
   ...await importOriginal<typeof import("./api")>(),
-  api: { me: vi.fn(), channels: vi.fn(), recordings: vi.fn(), recording: vi.fn() },
+  api: { me: vi.fn(), channels: vi.fn(), recordings: vi.fn(), recording: vi.fn(), live: vi.fn() },
 }))
 
 const guilds = [{ id: "g1", discordId: "1", name: "Guild 1" }]
@@ -49,6 +49,7 @@ beforeEach(() => {
   vi.mocked(api.channels).mockResolvedValue(channels)
   vi.mocked(api.recordings).mockResolvedValue([live])
   vi.mocked(api.recording).mockResolvedValue(liveDetail)
+  vi.mocked(api.live).mockResolvedValue([])
 })
 
 afterEach(() => {
@@ -167,6 +168,17 @@ describe("Live sessions", () => {
     expect(document.title).toContain("1 停止")
     await act(async () => { await vi.advanceTimersByTimeAsync(10_000) })
     expect(document.title).toBe("Live sessions · Vorelis")
+  })
+
+  it("points at sessions running in another guild", async () => {
+    vi.mocked(api.live).mockResolvedValue([{
+      id: "r9", guildId: "g2", guildName: "Guild 2", channelId: "ch-b", channelName: "voice-b",
+      status: "RECORDING", startedAt: "2026-01-01T00:00:00Z",
+    }])
+    await open("/live")
+    expect(screen.getByText(/他の Guild で/).textContent).toContain("1 件")
+    expect(screen.getByRole("link", { name: "Guild 2 / voice-b" }).getAttribute("href"))
+      .toBe("/live?guildId=g2")
   })
 
   it("polls every 10 seconds, refreshes manually, and stops polling after unmount", async () => {

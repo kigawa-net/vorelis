@@ -93,6 +93,18 @@ class ApiRoutesTest {
     }
 
     @Test
+    fun `live overview lists only sessions in the caller guilds`() = withApi {
+        assertError(client.get("/api/v1/live"), HttpStatusCode.Unauthorized, "unauthorized")
+        val live = client.get("/api/v1/live") { bearerAuth(session) }.json<List<LiveSessionResponse>>()
+        assertEquals(1, live.size)
+        assertEquals(reads.recordingLive.id.toString(), live.single().id)
+        assertEquals(reads.guildA.id.toString(), live.single().guildId)
+        assertEquals("Guild A", live.single().guildName)
+        assertEquals("voice-a", live.single().channelName)
+        assertEquals(RecordingStatus.RECORDING, live.single().status)
+    }
+
+    @Test
     fun `search is scoped to the member guild and validates its input`() = withApi {
         val base = "/api/v1/search?guildId=${reads.guildA.id}"
         val ok = client.get("$base&q=%E4%BC%9A%E8%AD%B0%20&limit=5&offset=2") { bearerAuth(session) }
@@ -397,10 +409,16 @@ class ApiRoutesTest {
         val guildC = Guild(UUID.randomUUID(), 999u, "Guild C")
         var botJoinedUnknownGuild = false
         val channelA = Channel(UUID.randomUUID(), guildA.id, 201u, "voice-a")
-        private val channelB = Channel(UUID.randomUUID(), guildB.id, 202u, "voice-b")
+        val channelB = Channel(UUID.randomUUID(), guildB.id, 202u, "voice-b")
         private val now = Instant.parse("2026-01-01T00:00:00Z")
         val recordingA = RecordingSession(UUID.randomUUID(), guildA.id, channelA.id, RecordingStatus.COMPLETED, now, now, now)
         val recordingB = RecordingSession(UUID.randomUUID(), guildB.id, channelB.id, RecordingStatus.IDLE, now, null, null)
+        val recordingLive = RecordingSession(
+            UUID.randomUUID(), guildA.id, channelA.id, RecordingStatus.RECORDING, now, now, null,
+        )
+        val recordingLiveB = RecordingSession(
+            UUID.randomUUID(), guildB.id, channelB.id, RecordingStatus.RECORDING, now, now, null,
+        )
         val keyA = ExportKey(guildA.discordId, channelA.discordId, recordingA.id, "mix.ogg")
         val exportA = RecordingExport(UUID.randomUUID(), recordingA.id, null, "ogg", keyA.toString(), 10, now)
         val exportB = RecordingExport(UUID.randomUUID(), recordingB.id, null, "ogg", "placeholder", 10, now)
@@ -426,6 +444,11 @@ class ApiRoutesTest {
             page = limit to offset
             return listOf(recordingA, recordingB).filter { it.guildId == guildId }
         }
+
+        override fun liveSessions(guildIds: Set<UUID>, statuses: Set<RecordingStatus>, limit: Int) =
+            listOf(recordingLive, recordingLiveB)
+                .filter { it.guildId in guildIds && it.status in statuses }
+                .take(limit)
 
         override fun recording(id: UUID) = listOf(recordingA, recordingB).singleOrNull { it.id == id }
         override fun channel(id: UUID) = listOf(channelA, channelB).singleOrNull { it.id == id }
