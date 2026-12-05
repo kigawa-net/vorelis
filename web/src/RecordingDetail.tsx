@@ -20,6 +20,12 @@ const activeStatusLabels: Record<string, string> = {
   CONNECTING: "接続中",
 }
 
+/** Statuses shown while the server finalizes the file and runs the post-processing pipeline. */
+const processingStatusLabels: Record<string, string> = {
+  FINALIZING: "仕上げ中",
+  PROCESSING: "処理中",
+}
+
 type TrackProgress = { advanced: boolean | null; lastAdvancedAt: number | null }
 
 /** Returns to the list the user came from, falling back to Recordings. */
@@ -43,6 +49,9 @@ export function RecordingDetailPage() {
   const breadcrumb = sourceBreadcrumb(search)
   const revalidator = useRevalidator()
   const activeLabel = activeStatusLabels[recording.status]
+  const processingLabel = processingStatusLabels[recording.status]
+  // Both capture and post-processing are non-terminal: keep polling until the recording settles.
+  const pending = activeLabel != null || processingLabel != null
   const [now, setNow] = useState(() => Date.now())
   const [updatedAt, setUpdatedAt] = useState(() => Date.now())
   // Compare lastSeqNo between refreshes so a live recording shows which tracks still arrive.
@@ -86,11 +95,11 @@ export function RecordingDetailPage() {
   }, [activeLabel])
 
   useEffect(() => {
-    if (!activeLabel) return
+    if (!pending) return
     const poll = setInterval(() => { void revalidator.revalidate() }, 10_000)
     return () => clearInterval(poll)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeLabel, revalidator.revalidate])
+  }, [pending, revalidator.revalidate])
 
   // Prefer the Discord display name captured at recording time; fall back to the raw ID.
   const displayNames = new Map<string, string>()
@@ -116,6 +125,14 @@ export function RecordingDetailPage() {
           <span className="live-dot" aria-hidden="true" />
           <strong>{activeLabel}</strong>
           <span>経過 {formatElapsed(recording.startedAt, now)}</span>
+          <span className="live-updated">最終更新 {new Date(updatedAt).toLocaleTimeString()}</span>
+        </div>
+      )}
+      {processingLabel && (
+        <div className="live-banner processing" role="status" aria-live="polite">
+          <span className="live-dot" aria-hidden="true" />
+          <strong>{processingLabel}</strong>
+          <span>音声の書き出しと文字起こしを進めています。完了すると自動で表示されます。</span>
           <span className="live-updated">最終更新 {new Date(updatedAt).toLocaleTimeString()}</span>
         </div>
       )}
@@ -197,8 +214,9 @@ export function RecordingDetailPage() {
           </ul>
         ) : <p>エクスポートはありません。</p>}
       </section>
-      {/* Remount when the status changes so documents are fetched again once processing completes. */}
-      <RecordingDocuments key={`${recording.id}-${recording.status}`} recordingId={recording.id} live={activeLabel != null} />
+      {/* Remount when the status changes so documents are fetched again once processing completes.
+          Keep polling through finalizing/processing so transcripts appear without a reload. */}
+      <RecordingDocuments key={`${recording.id}-${recording.status}`} recordingId={recording.id} live={pending} />
     </>
   )
 }

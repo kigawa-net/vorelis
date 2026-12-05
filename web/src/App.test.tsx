@@ -269,6 +269,21 @@ describe("Recording detail", () => {
     expect(screen.getByText(/最終更新/)).toBeTruthy()
   })
 
+  it("keeps polling a recording in processing and explains the wait", async () => {
+    vi.useFakeTimers()
+    vi.mocked(api.recording).mockResolvedValue({
+      ...detail,
+      status: "PROCESSING",
+      endedAt: null,
+    })
+    open("/recordings/recording-1")
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    expect(screen.getByText("処理中")).toBeTruthy()
+    expect(screen.getByText(/完了すると自動で表示されます/)).toBeTruthy()
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000) })
+    expect(api.recording).toHaveBeenCalledTimes(2)
+  })
+
   it("shows per-track reception state and warns when a live track stops", async () => {
     vi.useFakeTimers()
     vi.mocked(api.recording).mockImplementation(async () => ({

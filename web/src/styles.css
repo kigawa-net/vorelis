@@ -359,6 +359,8 @@ td { font-variant-numeric: tabular-nums; }
 .live-banner strong { font-weight: 750; }
 .live-banner.warning { border-color: #f0c2c2; background: #fdf2f2; color: #8f2c30; }
 .live-banner.warning .live-dot { background: var(--danger); box-shadow: 0 0 0 .25rem rgba(155, 44, 49, .12); }
+.live-banner.processing { border-color: #c8d9ea; background: #f2f7fc; color: #215075; }
+.live-banner.processing .live-dot { background: #2f7cb7; box-shadow: 0 0 0 .25rem rgba(47, 124, 183, .14); }
 .live-banner-sessions {
   display: flex;
   flex-wrap: wrap;
