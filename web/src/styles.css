@@ -80,6 +80,9 @@ button.primary {
 }
 button.primary:hover:not(:disabled) { background: linear-gradient(180deg, #1b7a6a, #0d5146); }
 button.primary:disabled { background: #7d8b98; border-color: #7d8b98; }
+button.danger { color: #fff; background: linear-gradient(180deg, #a6353a, #8d272c); border-color: #7e2126; }
+button.danger:hover:not(:disabled) { background: linear-gradient(180deg, #b83c41, #962a2f); border-color: #7e2126; }
+button.danger:disabled { background: #a98f91; border-color: #9b8486; }
 
 select,
 input[type="search"],
@@ -467,6 +470,10 @@ td { font-variant-numeric: tabular-nums; }
 .detail-list li { padding: .75rem 0; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
 .detail-list li:last-child { border-bottom: 0; padding-bottom: 0; }
 .detail-list span { display: block; margin-top: .2rem; }
+.danger-zone { border-color: #f0c9cb; }
+.danger-zone > h2 { color: var(--danger); }
+.danger-note { color: var(--danger); font-weight: 650; }
+.delete-actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .75rem; }
 
 .export-header, .export-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
 .export-header { align-items: center; justify-content: space-between; gap: .75rem 1rem; }

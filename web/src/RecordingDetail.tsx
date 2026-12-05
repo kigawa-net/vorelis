@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react"
-import { Link, useLoaderData, useLocation, useRevalidator } from "react-router"
+import { Link, useLoaderData, useLocation, useNavigate, useRevalidator } from "react-router"
 import type { LoaderFunctionArgs } from "react-router"
-import { api } from "./api"
+import { api, ApiError } from "./api"
 import type { RecordingExport } from "./api"
 import { formatDuration, formatElapsed, formatNumber, formatTime } from "./format"
 import { visit } from "./navigation"
@@ -217,7 +217,69 @@ export function RecordingDetailPage() {
       {/* Remount when the status changes so documents are fetched again once processing completes.
           Keep polling through finalizing/processing so transcripts appear without a reload. */}
       <RecordingDocuments key={`${recording.id}-${recording.status}`} recordingId={recording.id} live={pending} />
+      <DeleteRecording recordingId={recording.id} channelName={recording.channel.name}
+        status={recording.status} backTo={breadcrumb.to} />
     </>
+  )
+}
+
+const deletableStatuses = new Set(["COMPLETED", "FAILED"])
+
+/** Requests asynchronous deletion. The API refuses while a recording is still being captured or processed. */
+function DeleteRecording({ recordingId, channelName, status, backTo }: {
+  recordingId: string
+  channelName: string
+  status: string
+  backTo: { pathname: string; search: string }
+}) {
+  const navigate = useNavigate()
+  const [confirming, setConfirming] = useState(false)
+  const [deleting, setDeleting] = useState(false)
+  const [message, setMessage] = useState("")
+  const deletable = deletableStatuses.has(status)
+
+  async function remove() {
+    setDeleting(true)
+    setMessage("")
+    try {
+      await api.deleteRecording(recordingId)
+      navigate(backTo, { replace: true })
+    } catch (error) {
+      const detail = error instanceof ApiError && error.status === 409
+        ? "録音中・処理中のため削除できません。完了してから削除してください。"
+        : "削除を受け付けられませんでした。時間をおいて再試行してください。"
+      setMessage(detail)
+      setConfirming(false)
+      setDeleting(false)
+    }
+  }
+
+  return (
+    <section className="panel detail-section danger-zone" aria-label="録音の削除">
+      <h2>録音の削除</h2>
+      {!deletable && (
+        <p>録音中・処理中のため削除できません。完了すると削除できるようになります。</p>
+      )}
+      {deletable && !confirming && (
+        <button type="button" className="danger" onClick={() => { setConfirming(true); setMessage("") }}>
+          この録音を削除…
+        </button>
+      )}
+      {deletable && confirming && (
+        <>
+          <p className="danger-note" role="alert">
+            「{channelName}」の音声・文字起こし・議事録・チャットを削除します。この操作は取り消せません。
+          </p>
+          <div className="delete-actions">
+            <button type="button" className="danger" disabled={deleting} onClick={() => void remove()}>
+              {deleting ? "削除を受け付けました…" : "削除する"}
+            </button>
+            <button type="button" disabled={deleting} onClick={() => setConfirming(false)}>やめる</button>
+          </div>
+        </>
+      )}
+      {message && <p className="error" role="alert">{message}</p>}
+    </section>
   )
 }
 

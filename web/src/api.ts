@@ -199,6 +199,11 @@ async function get<T>(path: string, signal: AbortSignal): Promise<T> {
   return response.ok ? response.json() : fail(response)
 }
 
+async function del<T>(path: string): Promise<T> {
+  const response = await fetch(apiBase + "/api/v1" + path, { method: "DELETE", credentials: "include" })
+  return response.ok ? response.json() : fail(response)
+}
+
 export const api = {
   settings: (signal: AbortSignal) => get<ServerSettings>("/settings", signal),
   live: (signal: AbortSignal) => get<LiveSession[]>("/live", signal),
@@ -235,6 +240,9 @@ export const api = {
   },
   recording: (id: string, signal: AbortSignal) =>
     get<RecordingDetail>(`/recordings/${encodeURIComponent(id)}`, signal),
+  /** Requests deletion; the server answers 202 and a worker removes audio and rows asynchronously. */
+  deleteRecording: (id: string) =>
+    del<{ status: string }>(`/recordings/${encodeURIComponent(id)}`),
   transcript: (id: string, signal: AbortSignal) =>
     get<Transcript>(`/recordings/${encodeURIComponent(id)}/transcript`, signal),
   summary: (id: string, signal: AbortSignal) =>

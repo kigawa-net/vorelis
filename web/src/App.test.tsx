@@ -17,6 +17,7 @@ vi.mock("./api", async (importOriginal) => ({
     transcript: vi.fn(),
     summary: vi.fn(),
     chat: vi.fn(),
+    deleteRecording: vi.fn(),
     exportContentUrl: (rid: string, eid: string, download = false) =>
       `/api/v1/recordings/${rid}/exports/${eid}/content${download ? "?download=1" : ""}`,
   },
@@ -81,6 +82,7 @@ beforeEach(() => {
   vi.mocked(api.transcript).mockResolvedValue(transcript)
   vi.mocked(api.summary).mockResolvedValue({ model: "meeting-model", markdown: "議題を確認した。", createdAt: summary.endedAt! })
   vi.mocked(api.chat).mockResolvedValue([])
+  vi.mocked(api.deleteRecording).mockResolvedValue({ status: "accepted" })
 })
 
 afterEach(() => {
@@ -330,6 +332,43 @@ describe("Recording detail", () => {
     expect(api.recording).toHaveBeenCalledTimes(2)
     expect(screen.getByText("停止")).toBeTruthy()
     expect(screen.getByRole("alert").textContent).toContain("1 トラック")
+  })
+
+  it("requests deletion after confirmation and returns to the list", async () => {
+    open("/recordings/recording-1?guildId=guild-one")
+    fireEvent.click(await screen.findByRole("button", { name: "この録音を削除…" }))
+    const confirm = screen.getByRole("alert")
+    expect(confirm.textContent).toContain("取り消せません")
+    fireEvent.click(screen.getByRole("button", { name: "削除する" }))
+    await waitFor(() => expect(api.deleteRecording).toHaveBeenCalledWith("recording-1"))
+    await waitFor(() => expect(router?.state.location.pathname).toBe("/recordings"))
+    expect(router?.state.location.search).toBe("?guildId=guild-one")
+  })
+
+  it("cancels a deletion without calling the API", async () => {
+    open("/recordings/recording-1")
+    fireEvent.click(await screen.findByRole("button", { name: "この録音を削除…" }))
+    fireEvent.click(screen.getByRole("button", { name: "やめる" }))
+    expect(screen.queryByRole("button", { name: "削除する" })).toBeNull()
+    expect(api.deleteRecording).not.toHaveBeenCalled()
+  })
+
+  it("explains why a recording still in progress cannot be deleted", async () => {
+    vi.mocked(api.recording).mockResolvedValue({ ...detail, status: "PROCESSING", endedAt: null })
+    open("/recordings/recording-1")
+    const section = await screen.findByRole("region", { name: "録音の削除" })
+    expect(section.textContent).toContain("録音中・処理中のため削除できません")
+    expect(screen.queryByRole("button", { name: "この録音を削除…" })).toBeNull()
+  })
+
+  it("reports a conflicting delete without leaving the page", async () => {
+    vi.mocked(api.deleteRecording).mockRejectedValue(new ApiError(409, "recording_in_progress", "Recording is still in progress"))
+    open("/recordings/recording-1")
+    fireEvent.click(await screen.findByRole("button", { name: "この録音を削除…" }))
+    fireEvent.click(screen.getByRole("button", { name: "削除する" }))
+    await waitFor(() => expect(screen.getAllByRole("alert").at(-1)?.textContent)
+      .toContain("録音中・処理中のため削除できません"))
+    expect(router?.state.location.pathname).toBe("/recordings/recording-1")
   })
 
   it("links back to the source list from the breadcrumb", async () => {
