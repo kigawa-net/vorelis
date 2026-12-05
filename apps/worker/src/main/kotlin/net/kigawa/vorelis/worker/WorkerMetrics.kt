@@ -35,6 +35,19 @@ class WorkerMetrics(private val registry: MeterRegistry = SimpleMeterRegistry())
         registry.cachedGauge(MetricNames.JOBS_PENDING, "Jobs waiting to run", ttl, count)
     }
 
+    /**
+     * RUNNING のまま [threshold] を超えて動いているジョブ数。
+     * LLM/STT の上流が無応答になりハンドラが返らないケースを、完了イベント無しで検知する。
+     */
+    fun registerStaleRunningJobs(ttl: Duration = Duration.ofSeconds(30), count: () -> Long) {
+        registry.cachedGauge(
+            MetricNames.JOBS_RUNNING_STALE,
+            "Jobs still RUNNING after the staleness threshold",
+            ttl,
+            count,
+        )
+    }
+
     /** 再試行されない失敗。録音のミックス・文字起こし・議事録が欠けるため、アラート対象にする。 */
     fun jobPermanentlyFailed(type: String) {
         Counter.builder(MetricNames.PERMANENT_JOB_FAILURES)

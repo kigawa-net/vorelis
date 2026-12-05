@@ -15,6 +15,7 @@ import net.kigawa.vorelis.summarization.SummaryGenerator
 import net.kigawa.vorelis.transcription.OpenAiCompatibleTranscriber
 import net.kigawa.vorelis.webhook.WebhookSender
 import org.slf4j.LoggerFactory
+import java.time.Duration
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.system.exitProcess
@@ -33,6 +34,7 @@ fun main() {
         Tracing.fromEnvironment("vorelis-worker").use { tracing ->
         MariaDbPersistence.open(config.database).use { persistence ->
             metrics.registerPendingJobs { persistence.jobs.countPending() }
+            metrics.registerStaleRunningJobs { persistence.jobs.countStaleRunning(Duration.ofMinutes(60)) }
             metrics.registerStuckProcessing { persistence.sessions.countStuckProcessing() }
             S3SegmentStorage.open(config.storage).use { storage ->
                 val stt = config.transcription
