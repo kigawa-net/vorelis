@@ -128,7 +128,7 @@ describe("Recordings", () => {
     open()
     const row = await screen.findByRole("row", { name: /音声会議/ })
     expect(within(row).getByText("3:35")).toBeTruthy()
-    expect(within(row).getByText("COMPLETED")).toBeTruthy()
+    expect(within(row).getByText("完了").getAttribute("data-status")).toBe("COMPLETED")
     expect(within(row).getByText("7")).toBeTruthy()
     expect(within(row).getByText(new Intl.DateTimeFormat(undefined, {
       dateStyle: "medium", timeStyle: "medium",
@@ -211,10 +211,18 @@ describe("Recordings", () => {
     vi.mocked(api.recordings).mockResolvedValue([{ ...summary, status: "PROCESSING", endedAt: null }])
     open("/recordings")
     await act(async () => { await vi.advanceTimersByTimeAsync(0) })
-    expect(screen.getByText("PROCESSING")).toBeTruthy()
+    const row = screen.getByRole("row", { name: /音声会議/ })
+    expect(within(row).getByText("処理中").getAttribute("data-status")).toBe("PROCESSING")
     const calls = vi.mocked(api.recordings).mock.calls.length
     await act(async () => { await vi.advanceTimersByTimeAsync(10_000) })
     expect(vi.mocked(api.recordings).mock.calls.length).toBeGreaterThan(calls)
+  })
+
+  it("shows Japanese status labels and falls back to the raw status for unknown values", async () => {
+    vi.mocked(api.recordings).mockResolvedValue([{ ...summary, status: "SOME_NEW_STATE" }])
+    open("/recordings")
+    const row = await screen.findByRole("row", { name: /音声会議/ })
+    expect(within(row).getByText("SOME_NEW_STATE").getAttribute("data-status")).toBe("SOME_NEW_STATE")
   })
 
   it("offers to clear the status filter when no recording matches", async () => {
@@ -286,8 +294,8 @@ describe("Recording detail", () => {
       endedAt: null,
     })
     open("/recordings/recording-1")
-    expect(await screen.findByText("録音中")).toBeTruthy()
-    expect(screen.getByText(/最終更新/)).toBeTruthy()
+    const banner = (await screen.findByText(/最終更新/)).closest(".live-banner") as HTMLElement
+    expect(within(banner).getByText("録音中")).toBeTruthy()
   })
 
   it("keeps polling a recording in processing and explains the wait", async () => {
@@ -299,8 +307,8 @@ describe("Recording detail", () => {
     })
     open("/recordings/recording-1")
     await act(async () => { await vi.advanceTimersByTimeAsync(0) })
-    expect(screen.getByText("処理中")).toBeTruthy()
-    expect(screen.getByText(/完了すると自動で表示されます/)).toBeTruthy()
+    const banner = screen.getByText(/完了すると自動で表示されます/).closest(".live-banner") as HTMLElement
+    expect(within(banner).getByText("処理中")).toBeTruthy()
     await act(async () => { await vi.advanceTimersByTimeAsync(10_000) })
     expect(api.recording).toHaveBeenCalledTimes(2)
   })
@@ -314,7 +322,9 @@ describe("Recording detail", () => {
     }))
     open("/recordings/recording-1")
     await act(async () => { await vi.advanceTimersByTimeAsync(0) })
-    expect(screen.getByText("録音中")).toBeTruthy()
+    const banner = screen.getByText(/最終更新/).closest(".live-banner") as HTMLElement
+    expect(within(banner).getByText("録音中")).toBeTruthy()
+    expect(screen.getByText("録音中", { selector: ".badge" }).getAttribute("data-status")).toBe("RECORDING")
     expect(screen.getByText("計測中")).toBeTruthy()
     await act(async () => { await vi.advanceTimersByTimeAsync(10_000) })
     expect(api.recording).toHaveBeenCalledTimes(2)

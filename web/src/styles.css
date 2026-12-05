@@ -342,6 +342,12 @@ td { font-variant-numeric: tabular-nums; }
 .badge[data-status="FAILED"] { background: #fde8e9; color: #a02f35; }
 .badge[data-status="RECORDING"] { background: #fff2db; color: #8a4d05; }
 .badge[data-status="RECORDING"]::before { animation: pulse 1.6s ease-in-out infinite; }
+.badge[data-status="CONNECTING"],
+.badge[data-status="RECONNECTING"] { background: #fff2db; color: #8a4d05; }
+.badge[data-status="FINALIZING"],
+.badge[data-status="PROCESSING"] { background: #eaf2fb; color: #215075; }
+.badge[data-status="FINALIZING"]::before,
+.badge[data-status="PROCESSING"]::before { animation: pulse 1.6s ease-in-out infinite; }
 @keyframes pulse { 50% { opacity: .2; transform: scale(.8); } }
 
 .live-banner {

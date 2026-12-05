@@ -61,8 +61,23 @@ function recordingSearch(guildId: string, offset: number, filterKey: FilterKey =
   return search
 }
 
+// Japanese labels for the raw API status values. Unknown values fall through unchanged so a
+// newly added server status still renders instead of disappearing.
+const statusLabels: Record<string, string> = {
+  IDLE: "待機",
+  CONNECTING: "接続中",
+  RECORDING: "録音中",
+  RECONNECTING: "再接続中",
+  FINALIZING: "仕上げ中",
+  PROCESSING: "処理中",
+  COMPLETED: "完了",
+  FAILED: "失敗",
+}
+
+/** Shows the status in Japanese while keeping the raw value in the tooltip for support/debugging. */
 export function StatusBadge({ status }: { status: string }) {
-  return <span className="badge" data-status={status}>{status}</span>
+  const label = statusLabels[status] ?? status
+  return <span className="badge" data-status={status} title={label === status ? undefined : status}>{label}</span>
 }
 
 export function Recordings() {

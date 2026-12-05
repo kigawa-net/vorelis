@@ -67,7 +67,7 @@ describe("Live sessions", () => {
     })
     expect(api.recording).toHaveBeenCalledWith("r1", expect.any(AbortSignal))
     const row = screen.getByRole("row", { name: /voice-a/ })
-    expect(within(row).getByText("RECORDING").getAttribute("data-status")).toBe("RECORDING")
+    expect(within(row).getByText("録音中").getAttribute("data-status")).toBe("RECORDING")
     expect(row.textContent).toContain("0:10")
     expect(row.textContent).toContain("3")
     expect(within(row).getByText("42")).toBeTruthy()
