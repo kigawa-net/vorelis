@@ -1,11 +1,11 @@
-import { useEffect } from "react"
+import { useEffect, useState } from "react"
 import type { ReactNode } from "react"
 import {
   Link, Navigate, NavLink, Outlet, redirect, useLocation, useNavigation,
   useRouteError, useSearchParams,
 } from "react-router"
 import type { LoaderFunctionArgs, RouteObject } from "react-router"
-import { ApiError, discordLoginUrl } from "./api"
+import { api, ApiError, discordLoginUrl } from "./api"
 import { AuditLogs, loadAuditLogs } from "./AuditLogs"
 import { ChannelsPage, loadChannels } from "./Channels"
 import { LivePage, loadLive, loadTranscripts, TranscriptsPage } from "./LiveTranscripts"
@@ -62,10 +62,32 @@ function Shell() {
   const guildId = new URLSearchParams(search).get("guildId")
   // Keep the selected Guild when switching sections so lists and search do not reset to another one.
   const navSearch = guildId ? new URLSearchParams({ guildId }).toString() : ""
+  const [liveCount, setLiveCount] = useState(0)
 
   useEffect(() => {
     const label = pathname.startsWith("/recordings/") ? "録音詳細" : pageTitles[pathname]
     document.title = label ? `${label} · Vorelis` : "Vorelis · 録音アーカイブ"
+  }, [pathname])
+
+  // Show a count next to "Live sessions" from any page. The API call is best-effort:
+  // a failure (or a session ending mid-request) must never break navigation.
+  useEffect(() => {
+    let cancelled = false
+    async function refresh() {
+      try {
+        const controller = new AbortController()
+        const sessions = await api.live(controller.signal)
+        if (!cancelled) setLiveCount(sessions.length)
+      } catch {
+        if (!cancelled) setLiveCount(0)
+      }
+    }
+    void refresh()
+    const poll = setInterval(() => { void refresh() }, 30_000)
+    return () => {
+      cancelled = true
+      clearInterval(poll)
+    }
   }, [pathname])
 
   return (
@@ -84,9 +106,15 @@ function Shell() {
           <ul className="nav-list">
             {navItems.map((item) => (
               <li key={item.to}>
-                <NavLink to={{ pathname: item.to, search: navSearch }}>
+                <NavLink to={{ pathname: item.to, search: navSearch }}
+                  aria-label={item.to === "/live" && liveCount > 0
+                    ? `${item.label}（録音中 ${liveCount} 件）`
+                    : undefined}>
                   <NavIcon name={item.icon} />
                   <span>{item.label}</span>
+                  {item.to === "/live" && liveCount > 0 && (
+                    <span className="nav-badge" aria-hidden="true">{liveCount}</span>
+                  )}
                 </NavLink>
               </li>
             ))}

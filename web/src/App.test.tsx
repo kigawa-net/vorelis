@@ -12,6 +12,7 @@ vi.mock("./api", async (importOriginal) => ({
     me: vi.fn(),
     channels: vi.fn(),
     recordings: vi.fn(),
+    live: vi.fn(),
     recording: vi.fn(),
     transcript: vi.fn(),
     summary: vi.fn(),
@@ -71,6 +72,7 @@ function open(path = "/") {
 }
 
 beforeEach(() => {
+  vi.mocked(api.live).mockResolvedValue([])
   vi.resetAllMocks()
   vi.mocked(api.me).mockResolvedValue({ userId: "user-1", guilds })
   vi.mocked(api.channels).mockResolvedValue([channel])
@@ -91,6 +93,20 @@ afterEach(() => {
 })
 
 describe("Recordings", () => {
+  it("shows the number of live sessions next to the Live sessions link", async () => {
+    vi.mocked(api.live).mockResolvedValue([{
+      id: "r1", guildId: "g1", guildName: "Guild 1", channelId: "ch-a", channelName: "voice-a",
+      status: "RECORDING", startedAt: "2026-11-27T09:00:00Z",
+    }, {
+      id: "r2", guildId: "g2", guildName: "Guild 2", channelId: "ch-b", channelName: "voice-b",
+      status: "RECORDING", startedAt: "2026-11-27T09:00:00Z",
+    }])
+    open("/")
+    const link = await screen.findByRole("link", { name: /Live sessions/ })
+    await waitFor(() => expect(link.textContent).toContain("2"))
+    expect(link.getAttribute("aria-label")).toBe("Live sessions（録音中 2 件）")
+  })
+
   it("shows elapsed time for a recording in progress", async () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date("2026-11-27T09:01:05Z"))
