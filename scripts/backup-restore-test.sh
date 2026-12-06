@@ -18,6 +18,13 @@ log() { printf '\n==> %s\n' "$*"; }
 ok() { printf '  OK   %s\n' "$*"; }
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
+# ホストに公開したポートへ curl する。
+# Forgejo の CI は dind 上で動くため、ジョブコンテナの 127.0.0.1 は
+# dind 容器自身のループバックになり、公開ポートに届かない。ホストの
+# ネットワーク名前空間を共有するコンテナ経由なら両環境で届く。
+CURL_IMAGE="${SMOKE_CURL_IMAGE:-localstack/localstack:4.9.2}"
+hcurl() { docker run --rm --network host --entrypoint curl "$CURL_IMAGE" "$@"; }
+
 cleanup() {
   local code=$?
   if [ "$code" -ne 0 ]; then
@@ -68,7 +75,7 @@ dc up -d --build mariadb localstack api
 wait_healthy mariadb mariadb
 wait_healthy localstack localstack
 deadline=$((SECONDS + WAIT_SECONDS))
-until curl -fsS "http://127.0.0.1:$API_PORT/healthz" >/dev/null 2>&1; do
+until hcurl -fsS "http://127.0.0.1:$API_PORT/healthz" >/dev/null 2>&1; do
   [ "$SECONDS" -lt "$deadline" ] || fail "api /healthz が 200 にならない"
   sleep 2
 done

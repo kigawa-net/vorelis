@@ -20,6 +20,13 @@ dc() { docker compose -p "$PROJECT" --env-file "$ENV_FILE" "$@"; }
 log() { printf '\n==> %s\n' "$*"; }
 ok() { printf '  OK   %s\n' "$*"; }
 
+# ホストに公開したポートへ curl する。
+# Forgejo の CI は dind 上で動くため、ジョブコンテナの 127.0.0.1 は
+# dind 容器自身のループバックになり、公開ポートに届かない。ホストの
+# ネットワーク名前空間を共有するコンテナ経由なら両環境で届く。
+CURL_IMAGE="${SMOKE_CURL_IMAGE:-localstack/localstack:4.9.2}"
+hcurl() { docker run --rm --network host --entrypoint curl "$CURL_IMAGE" "$@"; }
+
 cleanup() {
   local code=$?
   if [ "$code" -ne 0 ]; then
@@ -80,8 +87,8 @@ wait_for "mariadb healthy" health_of mariadb
 wait_for "localstack healthy (バケット作成済み)" health_of localstack
 
 log "d. api /healthz"
-wait_for "api /healthz が 200" curl -fsS "http://127.0.0.1:$API_PORT/healthz"
-body="$(curl -fsS "http://127.0.0.1:$API_PORT/healthz")"
+wait_for "api /healthz が 200" hcurl -fsS "http://127.0.0.1:$API_PORT/healthz"
+body="$(hcurl -fsS "http://127.0.0.1:$API_PORT/healthz")"
 echo "$body" | grep -Eq '"status"[[:space:]]*:[[:space:]]*"ok"' || fail "/healthz の本文が想定外: $body"
 ok "/healthz 本文: $body"
 
@@ -110,10 +117,12 @@ count="$(dc exec -T mariadb sh -c 'mariadb -N -B -u"$MARIADB_USER" -p"$MARIADB_P
 ok "Flyway 履歴 $count 件"
 
 log "h. web /"
-code="$(curl -sS -o /tmp/vorelis-smoke-web.$$ -w '%{http_code}' "http://127.0.0.1:$WEB_PORT/")"
-[ "$code" = 200 ] || { rm -f /tmp/vorelis-smoke-web.$$; fail "web / が $code"; }
-grep -qi '<html' /tmp/vorelis-smoke-web.$$ || { rm -f /tmp/vorelis-smoke-web.$$; fail "web / が HTML ではない"; }
-rm -f /tmp/vorelis-smoke-web.$$
+# 出力先ファイルはホスト側の一時ファイルに置く。-o は curl 実行中の
+# コンテナ内に書かれてしまうため、本文とステータスを別々に取得する。
+code="$(hcurl -sS -o /dev/null -w '%{http_code}' "http://127.0.0.1:$WEB_PORT/")"
+[ "$code" = 200 ] || fail "web / が $code"
+web_body="$(hcurl -fsS "http://127.0.0.1:$WEB_PORT/")"
+echo "$web_body" | grep -qi '<html' || fail "web / が HTML ではない"
 ok "web / 200 (HTML)"
 
 log "i. ジョブ実行（spool → S3 → DB）"
