@@ -228,6 +228,23 @@ describe("Recordings", () => {
     expect(within(row).getByText("SOME_NEW_STATE").getAttribute("data-status")).toBe("SOME_NEW_STATE")
   })
 
+  it("filters to recordings whose processing stopped and marks them in the list", async () => {
+    vi.mocked(api.recordings).mockResolvedValue([
+      { ...summary, id: "stuck-1", status: "PROCESSING", endedAt: "2026-11-27T08:00:00Z", stuck: true },
+    ])
+    open("/recordings?guildId=guild-one&status=stuck")
+    const chip = await screen.findByRole("button", { name: "処理が止まった" })
+    expect(chip.getAttribute("aria-pressed")).toBe("true")
+    expect(api.recordings).toHaveBeenLastCalledWith(
+      guilds[0].id, 21, 0, expect.any(AbortSignal), { status: undefined, stuck: true },
+    )
+    const row = screen.getByRole("row", { name: /音声会議/ })
+    expect(row.className).toBe("live-row-warning")
+    expect(within(row).getByText("停滞").getAttribute("title"))
+      .toBe("後処理のジョブが尽きています")
+    expect(within(row).getByText("処理中").getAttribute("data-status")).toBe("PROCESSING")
+  })
+
   it("offers to clear the status filter when no recording matches", async () => {
     vi.mocked(api.recordings).mockResolvedValueOnce([])
     open("/recordings?guildId=guild-one&status=failed")

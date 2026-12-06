@@ -29,6 +29,8 @@ export interface RecordingSummary {
   startedAt: string | null
   endedAt: string | null
   participantCount: number
+  /** Post-processing stopped progressing: no job left to run, so it needs operator attention. */
+  stuck?: boolean
 }
 
 export interface LiveSession {
@@ -233,11 +235,12 @@ export const api = {
     get<RecordingDetail["channel"][]>(`/guilds/${encodeURIComponent(guildId)}/channels`, signal),
   recordings: (
     guildId: string, limit: number, offset: number, signal: AbortSignal,
-    filter: { status?: string[]; hasTranscript?: boolean } = {},
+    filter: { status?: string[]; hasTranscript?: boolean; stuck?: boolean } = {},
   ) => {
     const query = new URLSearchParams({ guildId, limit: String(limit), offset: String(offset) })
     if (filter.status?.length) query.set("status", filter.status.join(","))
     if (filter.hasTranscript !== undefined) query.set("hasTranscript", String(filter.hasTranscript))
+    if (filter.stuck) query.set("stuck", "true")
     return get<RecordingSummary[]>(`/recordings?${query}`, signal)
   },
   search: (guildId: string, q: string, limit: number, offset: number, signal: AbortSignal) => {

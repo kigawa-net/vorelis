@@ -68,10 +68,12 @@ internal data class RecordingSummary(
     val startedAt: String?,
     val endedAt: String?,
     val participantCount: Long,
+    /** True when post-processing stopped progressing (no job left to run) — needs operator attention. */
+    val stuck: Boolean = false,
 ) {
-    constructor(session: RecordingSession, participantCount: Long) : this(
+    constructor(session: RecordingSession, participantCount: Long, stuck: Boolean = false) : this(
         session.id.toString(), session.channelId.toString(), session.status,
-        session.startedAt?.toString(), session.endedAt?.toString(), participantCount,
+        session.startedAt?.toString(), session.endedAt?.toString(), participantCount, stuck,
     )
 }
 

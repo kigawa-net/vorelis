@@ -432,7 +432,7 @@ Cookie、または同じセッショントークンを入れた `Authorization: 
 | `/healthz` | プロセスの稼働状況（認証不要） |
 | `/metrics` | Prometheus 形式のメトリクス。`VORELIS_METRICS_TOKEN` が未設定なら 404。設定時は `Authorization: Bearer <token>` または `X-Metrics-Token` が必要（不一致は 401） |
 | `/api/v1/me` | Discord の `userId`、サーバー管理権限のある Guild の `manageGuildIds`、登録済み所属 Guild の `guilds`（内部 UUID、Discord ID、名前）、従来の `guildIds`（内部 UUID） |
-| `/api/v1/recordings?guildId=...&limit=...&offset=...&status=...&hasTranscript=...` | 録音一覧。limit は 1–100（既定 100）、offset は 0 以上（既定 0）。任意の `status` はカンマ区切りの録音状態（例 `RECORDING,PROCESSING`、大文字小文字不問）、`hasTranscript=true\|false` は文字起こしの有無で絞り込む。不正値は `400`（[ADR 0028](docs/adr/0028-live-and-transcripts.md)） |
+| `/api/v1/recordings?guildId=...&limit=...&offset=...&status=...&hasTranscript=...&stuck=...` | 録音一覧。limit は 1–100（既定 100）、offset は 0 以上（既定 0）。任意の `status` はカンマ区切りの録音状態（例 `RECORDING,PROCESSING`、大文字小文字不問）、`hasTranscript=true\|false` は文字起こしの有無、`stuck=true\|false` は後処理が停滞した録音（終了から 15 分超で実行待ちジョブが無い `FINALIZING` / `PROCESSING`）の有無で絞り込む（[ADR 0048](docs/adr/0048-stuck-filter.md)）。不正値は `400`（[ADR 0028](docs/adr/0028-live-and-transcripts.md)） |
 | `/api/v1/search?guildId=&q=&limit=&offset=` | 文字起こしセグメントの全文検索（部分一致）。**Guild メンバーなら閲覧可**（管理権限は不要）で、非メンバーは `403`。`q` は前後の空白を除いて 1–100 文字（範囲外は `400`）、`limit` は 1–100（既定 50）、`offset` は 0 以上。`offset+limit` は上限 `VORELIS_SEARCH_MAX_RESULTS`（既定 200）で切り詰める。新しい録音順。返り値は `{ query, results: [{ recordingId, transcriptId, segmentId, startMillis, endMillis, text, userId }] }`。索引は効かない（[ADR 0025](docs/adr/0025-full-text-search.md)） |
 | `/api/v1/search/summaries?guildId=&q=&limit=&offset=` | 保存済み議事録（`summaries.text`）の全文検索（部分一致）。権限・ページング・上限は `/search` と同じ。返り値は `{ query, results: [{ recordingId, transcriptId, summaryId, excerpt, model, createdAt }] }` で、`excerpt` は一致箇所の前後を含む抜粋（最大 300 字）。全文は `GET /recordings/{id}/summary` で取得する |
 | `/api/v1/recordings/{id}` | 録音メタデータ、参加者、トラック、セグメント数、エクスポート、欠損（`gaps` / `gapSummary`、下記）、後処理ジョブの進行（`jobs`） |
@@ -450,6 +450,7 @@ Cookie、または同じセッショントークンを入れた `Authorization: 
   `trackId` は話者に結び付けられないセッションレベルの欠損で `null`。時刻は録音開始からのミリ秒。
 - `gapSummary`: `{ "count", "totalMillis", "longestMillis" }`。`totalMillis` は各欠損の長さの単純合計（重なりは統合しない）。
   欠損が無ければ `gaps` は `[]`、`gapSummary` は全て `0`。
+- `stuck`: 後処理が停滞しているか（`stuck=true` と同じ判定を一覧の各行にも付ける）。詳細は [ADR 0048](docs/adr/0048-stuck-filter.md)。
 - `jobs`: 後処理パイプライン（`FINALIZE_RECORDING` → `MIX_AUDIO` → `TRANSCRIBE_AUDIO` → `GENERATE_SUMMARY`）の
   進行状況。要素は `{ "type", "status", "attempts", "maxAttempts", "runAt", "failed" }`。`status` は
   `PENDING` / `RUNNING` / `COMPLETED` / `FAILED`、`failed` は試行上限に達した恒久失敗。ジョブが無ければ `[]`。

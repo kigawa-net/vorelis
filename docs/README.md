@@ -65,3 +65,4 @@
 | [0045](adr/0045-session-guild-refresh.md) | セッションのギルド一覧をリクエストごとに解決する |
 | [0046](adr/0046-stt-accuracy.md) | 文字起こしの精度改善（GPU + 日本語特化モデル + VAD） |
 | [0047](adr/0047-processing-progress.md) | 録音詳細に後処理の進行状況を出す |
+| [0048](adr/0048-stuck-filter.md) | 録音一覧で停滞した後処理を絞り込む |

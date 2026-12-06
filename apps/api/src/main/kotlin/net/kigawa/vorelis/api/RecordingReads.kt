@@ -27,8 +27,9 @@ internal interface RecordingReads {
             .take(limit)
     fun recordings(
         guildId: UUID, limit: Int, offset: Long, statuses: Set<RecordingStatus>?, hasTranscript: Boolean?,
+        stuck: Boolean? = null, stuckCutoff: java.time.Instant? = null,
     ): List<RecordingSession> {
-        require(statuses == null && hasTranscript == null) { "filters are not supported by this implementation" }
+        require(statuses == null && hasTranscript == null && stuck == null) { "filters are not supported by this implementation" }
         return recordings(guildId, limit, offset)
     }
     fun recording(id: UUID): RecordingSession?
@@ -44,6 +45,13 @@ internal interface RecordingReads {
     fun chatMessages(sessionId: UUID): List<ChatMessage> = emptyList()
     /** Background jobs of a recording, oldest first, so the UI can show pipeline progress. */
     fun jobs(sessionId: UUID): List<net.kigawa.vorelis.persistence.Job> = emptyList()
+    /**
+     * Subset of [sessionIds] whose post-processing will not finish on its own (still processing,
+     * ended before [cutoff], no job left to run). Used to flag stuck recordings in the list.
+     */
+    fun stuckProcessing(
+        sessionIds: List<UUID>, cutoff: java.time.Instant,
+    ): Set<UUID> = emptySet()
     fun export(sessionId: UUID, exportId: UUID): RecordingExport?
     fun search(guildIds: Set<UUID>, query: String, limit: Int, offset: Int): net.kigawa.vorelis.persistence.SearchResult
     fun searchSummaries(
@@ -64,7 +72,8 @@ internal class MariaDbRecordingReads(private val db: MariaDbPersistence) : Recor
         db.sessions.listLive(guildIds, statuses, limit)
     override fun recordings(
         guildId: UUID, limit: Int, offset: Long, statuses: Set<RecordingStatus>?, hasTranscript: Boolean?,
-    ) = db.sessions.listByGuild(guildId, limit, offset, statuses, hasTranscript)
+        stuck: Boolean?, stuckCutoff: java.time.Instant?,
+    ) = db.sessions.listByGuild(guildId, limit, offset, statuses, hasTranscript, stuck, stuckCutoff)
     override fun recording(id: UUID) = db.sessions.find(id)
     override fun channel(id: UUID) = db.channels.find(id)
     override fun participantCounts(sessionIds: List<UUID>) = db.participants.countUsersBySession(sessionIds)
@@ -76,6 +85,8 @@ internal class MariaDbRecordingReads(private val db: MariaDbPersistence) : Recor
     override fun transcript(sessionId: UUID) = db.transcripts.findBySession(sessionId)
     override fun summary(sessionId: UUID) = db.summaries.findBySession(sessionId)
     override fun chatMessages(sessionId: UUID) = db.chatMessages.listBySession(sessionId)
+    override fun stuckProcessing(sessionIds: List<UUID>, cutoff: java.time.Instant) =
+        db.sessions.stuckProcessing(sessionIds, cutoff)
     override fun jobs(sessionId: UUID) = db.jobs.listBySession(
         sessionId,
         listOf(

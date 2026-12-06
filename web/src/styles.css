@@ -403,6 +403,17 @@ td { font-variant-numeric: tabular-nums; }
 .live-track-status.receiving { color: var(--success); }
 .live-track-status.stopped { color: var(--danger); }
 .live-row-warning > *:first-child { box-shadow: inset 3px 0 0 var(--danger); }
+.stuck-badge {
+  display: inline-block;
+  margin-left: .35rem;
+  padding: .1rem .45rem;
+  border: 1px solid #f0c2c2;
+  border-radius: .35rem;
+  background: #fdf2f2;
+  color: var(--danger);
+  font-size: .7rem;
+  font-weight: 750;
+}
 .live-stall-age { color: var(--muted); font-size: .78rem; }
 
 .pagination {

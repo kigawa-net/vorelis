@@ -655,6 +655,96 @@ class MariaDbPersistenceTest {
     }
 
     @Test
+    fun `stuckProcessing picks only sessions past the cutoff with no job left to run`() {
+        val cutoff = Instant.parse("2026-11-27T09:00:00Z")
+        fun processing(endedAt: Instant?): RecordingSession {
+            val created = session(301u)
+            assertTrue(persistence.sessions.transition(created.id, RecordingStatus.IDLE, RecordingStatus.PROCESSING))
+            // The table checks that ended_at cannot precede started_at, so pin the start first.
+            endedAt?.let {
+                assertTrue(persistence.sessions.setStartedAt(created.id, it.minusSeconds(600)))
+                assertTrue(persistence.sessions.setEndedAt(created.id, it))
+            }
+            return checkNotNull(persistence.sessions.find(created.id))
+        }
+
+        val stuck = processing(cutoff.minusSeconds(600)).id
+        val tooRecent = processing(cutoff.plusSeconds(60)).id
+        val noEnd = processing(null).id
+        val withJob = processing(cutoff.minusSeconds(600)).id
+        val job = queue.enqueue(
+            JobTypes.MIX_AUDIO, JsonPrimitive(withJob.toString()), "MIX_AUDIO:$withJob", sessionId = withJob,
+        )
+
+        // The queued job keeps it alive; a recent or missing end time is not stuck yet.
+        assertEquals(setOf(stuck), persistence.sessions.stuckProcessing(listOf(stuck, tooRecent, noEnd, withJob), cutoff))
+
+        assertTrue(queue.complete(queue.claim("owner", lease).single { it.id == job.id }))
+        assertEquals(setOf(stuck, withJob), persistence.sessions.stuckProcessing(listOf(stuck, tooRecent, noEnd, withJob), cutoff))
+
+        // Sessions outside the candidate list are never reported.
+        val other = processing(cutoff.minusSeconds(600)).id
+        assertFalse(persistence.sessions.stuckProcessing(listOf(stuck), cutoff).contains(other))
+        assertEquals(emptySet<UUID>(), persistence.sessions.stuckProcessing(emptyList(), cutoff))
+    }
+
+    @Test
+    fun `listByGuild with a stuck cutoff filters like stuckProcessing and keeps paging`() {
+        val cutoff = Instant.parse("2026-11-27T09:00:00Z")
+        val guild = persistence.guilds.upsert(302u, "Guild")
+        val channel = persistence.channels.upsert(guild.id, 1302u, "Channel")
+        fun recording(status: RecordingStatus, endedAt: Instant?): UUID {
+            val id = persistence.sessions.create(guild.id, channel.id).id
+            assertTrue(persistence.sessions.transition(id, RecordingStatus.IDLE, status))
+            endedAt?.let {
+                assertTrue(persistence.sessions.setStartedAt(id, it.minusSeconds(600)))
+                assertTrue(persistence.sessions.setEndedAt(id, it))
+            }
+            return id
+        }
+
+        val stuck = recording(RecordingStatus.PROCESSING, cutoff.minusSeconds(600))
+        val tooRecent = recording(RecordingStatus.FINALIZING, cutoff.plusSeconds(60))
+        val busy = recording(RecordingStatus.PROCESSING, cutoff.minusSeconds(600))
+        queue.enqueue(JobTypes.MIX_AUDIO, JsonPrimitive(busy.toString()), "MIX_AUDIO:$busy", sessionId = busy)
+        val live = recording(RecordingStatus.RECORDING, null)
+        val completed = recording(RecordingStatus.COMPLETED, cutoff.minusSeconds(600))
+        val all = setOf(stuck, tooRecent, busy, live, completed)
+
+        // Without a cutoff the behaviour is unchanged: every session of the guild is returned.
+        assertEquals(all, persistence.sessions.listByGuild(guild.id, 10, 0, null, null).map { it.id }.toSet())
+        // With stuck=true only post-processing that ended long ago with nothing queued remains:
+        // busy still has a job, tooRecent is inside the window, live and completed are not processing.
+        assertEquals(
+            setOf(stuck),
+            persistence.sessions.listByGuild(guild.id, 10, 0, null, null, true, cutoff).map { it.id }.toSet(),
+        )
+        assertEquals(
+            setOf(stuck),
+            persistence.sessions.listByGuild(
+                guild.id, 10, 0, setOf(RecordingStatus.PROCESSING, RecordingStatus.FINALIZING), null, true, cutoff,
+            ).map { it.id }.toSet(),
+        )
+        // Widening the window makes the recently finished session qualify too.
+        assertEquals(
+            setOf(stuck, tooRecent),
+            persistence.sessions.listByGuild(
+                guild.id, 10, 0, setOf(RecordingStatus.PROCESSING, RecordingStatus.FINALIZING), null,
+                true, cutoff.plusSeconds(3600),
+            ).map { it.id }.toSet(),
+        )
+        // stuck=false is the complement and must keep sessions whose ended_at is NULL (still recording).
+        assertEquals(
+            all - stuck,
+            persistence.sessions.listByGuild(guild.id, 10, 0, null, null, false, cutoff).map { it.id }.toSet(),
+        )
+        assertEquals(
+            emptyList<RecordingSession>(),
+            persistence.sessions.listByGuild(guild.id, 10, 0, emptySet(), null, true, cutoff),
+        )
+    }
+
+    @Test
     fun `counts running jobs that exceed the staleness threshold`() {
         val session = session(246u)
         val job = queue.enqueue(

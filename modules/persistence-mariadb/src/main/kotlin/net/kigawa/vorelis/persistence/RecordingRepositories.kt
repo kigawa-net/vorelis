@@ -9,6 +9,8 @@ import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.exists
 import org.jetbrains.exposed.v1.core.not
 import org.jetbrains.exposed.v1.core.inList
+import org.jetbrains.exposed.v1.core.isNotNull
+import org.jetbrains.exposed.v1.core.greaterEq
 import org.jetbrains.exposed.v1.core.isNull
 import org.jetbrains.exposed.v1.core.innerJoin
 import org.jetbrains.exposed.v1.core.less
@@ -75,10 +77,16 @@ class RecordingSessionRepository internal constructor(private val database: Data
         }
     }
 
-    /** [statuses] null = any status; [hasTranscript] null = any, true = only sessions with a transcript, false = only without. */
+    /**
+     * [statuses] null = any status; [hasTranscript] null = any, true = only sessions with a transcript,
+     * false = only without. [stuck] null = any, true = only post-processing that stopped progressing,
+     * false = only the rest; it needs [stuckCutoff] (the age threshold).
+     */
     fun listByGuild(
         guildId: UUID, limit: Int, offset: Long, statuses: Set<RecordingStatus>?, hasTranscript: Boolean?,
+        stuck: Boolean? = null, stuckCutoff: Instant? = null,
     ): List<RecordingSession> {
+        require(stuck == null || stuckCutoff != null) { "A stuck cutoff is required to filter by it" }
         if (statuses != null && statuses.isEmpty()) return emptyList()
         return transaction(database) {
             var condition: Op<Boolean> = Sessions.guildId eq guildId
@@ -86,6 +94,24 @@ class RecordingSessionRepository internal constructor(private val database: Data
             if (hasTranscript != null) {
                 val exists = exists(Transcripts.selectAll().where { Transcripts.sessionId eq Sessions.id })
                 condition = condition and (if (hasTranscript) exists else not(exists))
+            }
+            if (stuck != null && stuckCutoff != null) {
+                // Same definition as countStuckProcessing, with a time limit so a fresh recording is not flagged.
+                val cutoff = stuckCutoff
+                val activeJob = exists(
+                    Jobs.selectAll().where {
+                        (Jobs.sessionId eq Sessions.id) and
+                            (Jobs.status inList listOf(JobStatus.PENDING, JobStatus.RUNNING))
+                    },
+                )
+                val stuckNow = (Sessions.status inList listOf(RecordingStatus.FINALIZING, RecordingStatus.PROCESSING)) and
+                    Sessions.endedAt.isNotNull() and (Sessions.endedAt less cutoff.toUtcDateTime()) and
+                    not(activeJob)
+                // Negated explicitly: with NULL ended_at the comparison is NULL, and NOT NULL would drop
+                // every recording that is still running or never started.
+                val notStuck = not(Sessions.status inList listOf(RecordingStatus.FINALIZING, RecordingStatus.PROCESSING)) or
+                    Sessions.endedAt.isNull() or (Sessions.endedAt greaterEq cutoff.toUtcDateTime()) or activeJob
+                condition = condition and (if (stuck) stuckNow else notStuck)
             }
             Sessions.selectAll().where { condition }
                 .orderBy(Sessions.startedAt to SortOrder.DESC, Sessions.id to SortOrder.DESC)
@@ -108,6 +134,30 @@ class RecordingSessionRepository internal constructor(private val database: Data
                 ),
             )
         }.count()
+    }
+
+    /**
+     * Among [sessionIds] those that will not finish on their own: still in post-processing, ended
+     * before [cutoff], and with no job left to run. Mirrors [countStuckProcessing] with a time
+     * threshold so the recording list can flag them without a query per row.
+     */
+    fun stuckProcessing(sessionIds: Collection<UUID>, cutoff: Instant): Set<UUID> {
+        if (sessionIds.isEmpty()) return emptySet()
+        return transaction(database) {
+            Sessions.select(Sessions.id).where {
+                (Sessions.id inList sessionIds) and
+                    (Sessions.status inList listOf(RecordingStatus.FINALIZING, RecordingStatus.PROCESSING)) and
+                    Sessions.endedAt.isNotNull() and (Sessions.endedAt less cutoff.toUtcDateTime()) and
+                    not(
+                        exists(
+                            Jobs.selectAll().where {
+                                (Jobs.sessionId eq Sessions.id) and
+                                    (Jobs.status inList listOf(JobStatus.PENDING, JobStatus.RUNNING))
+                            },
+                        ),
+                    )
+            }.map { it[Sessions.id] }.toSet()
+        }
     }
 
     fun transition(id: UUID, expected: RecordingStatus, next: RecordingStatus): Boolean = transaction(database) {

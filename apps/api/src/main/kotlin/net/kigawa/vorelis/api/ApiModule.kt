@@ -49,12 +49,15 @@ import net.kigawa.vorelis.persistence.RecordingStatus
 import net.kigawa.vorelis.persistence.SearchRepository
 import net.kigawa.vorelis.storage.api.ExportKey
 import java.time.Duration
+import java.time.Instant
 import java.util.UUID
 
 private val downloadLifetime = Duration.ofMinutes(5)
 private val liveStatuses = setOf(
     RecordingStatus.RECORDING, RecordingStatus.RECONNECTING, RecordingStatus.CONNECTING,
 )
+/** Post-processing older than this with no job left to run is reported as stuck (matches the Prometheus rule). */
+private val stuckProcessingMillis = Duration.ofMinutes(15)
 
 /** Reads byte ranges of a stored export so audio players can seek without downloading the whole file. */
 internal interface ExportRangeReader {
@@ -210,11 +213,26 @@ internal fun Application.apiModule(
                 val hasTranscript = query["hasTranscript"]?.let {
                     when (it.lowercase()) { "true" -> true; "false" -> false; else -> throw badRequest() }
                 }
+                val stuck = query["stuck"]?.let {
+                    when (it.lowercase()) { "true" -> true; "false" -> false; else -> throw badRequest() }
+                }
                 val summaries = withContext(Dispatchers.IO) {
-                    val recordings = if (statuses == null && hasTranscript == null) reads.recordings(guildId, limit, offset)
-                    else reads.recordings(guildId, limit, offset, statuses, hasTranscript)
+                    val cutoff = Instant.now().minus(stuckProcessingMillis)
+                    val recordings = if (statuses == null && hasTranscript == null && stuck == null) {
+                        reads.recordings(guildId, limit, offset)
+                    } else {
+                        reads.recordings(guildId, limit, offset, statuses, hasTranscript, stuck, cutoff)
+                    }
                     val counts = reads.participantCounts(recordings.map { it.id })
-                    recordings.map { RecordingSummary(it, counts[it.id] ?: 0) }
+                    // Flag the rest too, so a stuck row is visible without switching to the filter.
+                    val stuckIds = if (stuck == true) {
+                        recordings.mapTo(mutableSetOf()) { it.id }
+                    } else if (recordings.any { it.status == RecordingStatus.FINALIZING || it.status == RecordingStatus.PROCESSING }) {
+                        reads.stuckProcessing(recordings.map { it.id }, cutoff)
+                    } else {
+                        emptySet()
+                    }
+                    recordings.map { RecordingSummary(it, counts[it.id] ?: 0, it.id in stuckIds) }
                 }
                 call.respond(summaries)
             }

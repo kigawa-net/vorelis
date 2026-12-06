@@ -12,7 +12,7 @@ const activeStatuses = new Set(["RECORDING", "RECONNECTING", "CONNECTING"])
 // status and computed duration stay current without a manual reload.
 const pendingStatuses = new Set([...activeStatuses, "FINALIZING", "PROCESSING"])
 
-type RecordingFilter = { label: string; status?: string[] }
+type RecordingFilter = { label: string; status?: string[]; stuck?: boolean }
 
 // Status groups exposed as filter chips. "all" must stay first so it is the default.
 const recordingFilters = {
@@ -20,6 +20,8 @@ const recordingFilters = {
   completed: { label: "完了", status: ["COMPLETED"] },
   live: { label: "録音中", status: ["RECORDING", "RECONNECTING", "CONNECTING"] },
   processing: { label: "処理中", status: ["FINALIZING", "PROCESSING"] },
+  // Post-processing that stopped progressing: needs an operator to requeue the job.
+  stuck: { label: "処理が止まった", stuck: true },
   failed: { label: "失敗", status: ["FAILED"] },
 } satisfies Record<string, RecordingFilter>
 
@@ -45,8 +47,8 @@ export async function loadRecordings({ request }: LoaderFunctionArgs) {
 
   const [recordings, channels] = guildId
     ? await Promise.all([
-        filter.status
-          ? api.recordings(guildId, pageSize + 1, offset, request.signal, { status: filter.status })
+        filter.status || filter.stuck
+          ? api.recordings(guildId, pageSize + 1, offset, request.signal, { status: filter.status, stuck: filter.stuck })
           : api.recordings(guildId, pageSize + 1, offset, request.signal),
         api.channels(guildId, request.signal),
       ])
@@ -139,7 +141,7 @@ export function Recordings() {
               </thead>
               <tbody>
                 {page.map((recording) => (
-                  <tr key={recording.id}>
+                  <tr key={recording.id} className={recording.stuck ? "live-row-warning" : undefined}>
                     <th scope="row">
                       <Link to={{ pathname: `/recordings/${encodeURIComponent(recording.id)}`, search: recordingSearch(guildId, offset, filterKey).toString() }}>
                         {channelNames.get(recording.channelId) || "不明なチャンネル"}
@@ -151,7 +153,12 @@ export function Recordings() {
                         ? formatElapsed(recording.startedAt, now)
                         : formatDuration(recording.startedAt, recording.endedAt)}
                     </td>
-                    <td data-label="状態"><StatusBadge status={recording.status} /></td>
+                    <td data-label="状態">
+                      <StatusBadge status={recording.status} />
+                      {recording.stuck && (
+                        <span className="stuck-badge" title="後処理のジョブが尽きています">停滞</span>
+                      )}
+                    </td>
                     <td data-label="参加者数">{formatNumber(recording.participantCount)}</td>
                   </tr>
                 ))}
