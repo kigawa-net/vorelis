@@ -28,6 +28,12 @@ const processingStatusLabels: Record<string, string> = {
 
 type TrackProgress = { advanced: boolean | null; lastAdvancedAt: number | null }
 
+/**
+ * Matches the Prometheus rule `VorelisSessionsStuckProcessing`: a recording that has been in
+ * post-processing for this long with no job left to run is not progressing on its own.
+ */
+export const stuckProcessingMillis = 15 * 60_000
+
 /** Returns to the list the user came from, falling back to Recordings. */
 function sourceBreadcrumb(search: string) {
   const params = new URLSearchParams(search)
@@ -89,13 +95,19 @@ export function RecordingDetailPage() {
   }, [recording, activeLabel])
 
   const retryPending = (recording.jobs ?? []).some((job) => job.status === "PENDING" && job.attempts > 0)
+  const processingJobs = recording.jobs ?? []
+  const jobActive = processingJobs.some((job) => job.status === "PENDING" || job.status === "RUNNING")
+  const jobFailed = processingJobs.some((job) => job.failed)
+  // No job is left to run while the session still says "processing": it will not finish by itself.
+  const stuck = processingLabel != null && recording.endedAt != null && processingJobs.length > 0 &&
+    !jobActive && !jobFailed && now - Date.parse(recording.endedAt) > stuckProcessingMillis
 
   useEffect(() => {
-    // Tick for elapsed time during capture, and for the retry countdown of a pending job.
-    if (!activeLabel && !retryPending) return
+    // Tick for elapsed time during capture, the stuck threshold, and retry countdowns.
+    if (!activeLabel && !processingLabel && !retryPending) return
     const tick = setInterval(() => setNow(Date.now()), 1000)
     return () => clearInterval(tick)
-  }, [activeLabel, retryPending])
+  }, [activeLabel, processingLabel, retryPending])
 
   useEffect(() => {
     if (!pending) return
@@ -137,6 +149,16 @@ export function RecordingDetailPage() {
           <strong>{processingLabel}</strong>
           <span>音声の書き出しと文字起こしを進めています。完了すると自動で表示されます。</span>
           <span className="live-updated">最終更新 {new Date(updatedAt).toLocaleTimeString()}</span>
+        </div>
+      )}
+      {stuck && (
+        <div className="live-banner warning" role="alert">
+          <span className="live-dot" aria-hidden="true" />
+          <strong>処理が止まっています</strong>
+          <span>
+            終了から {formatNumber(Math.floor((now - Date.parse(recording.endedAt!)) / 60_000))} 分経過しましたが、
+            実行中のジョブがありません。運用手順（docs/operations/monitoring.md）の「処理中のまま止まった録音」を参照してください。
+          </span>
         </div>
       )}
       {activeLabel && stalledTrackCount > 0 && (

@@ -412,6 +412,59 @@ describe("Recording detail", () => {
     expect(within(pipeline).getByText("再試行待ち（2/5 回・5 秒後）")).toBeTruthy()
   })
 
+  it("warns when processing has finished its jobs but the session stays in processing", async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date("2026-11-27T10:00:00Z"))
+    vi.mocked(api.recording).mockResolvedValue({
+      ...detail,
+      status: "PROCESSING",
+      endedAt: "2026-11-27T09:03:35Z",
+      jobs: [{ type: "MIX_AUDIO", status: "COMPLETED", attempts: 1, maxAttempts: 5, runAt: "2026-11-27T09:03:35Z", failed: false }],
+    })
+    open("/recordings/recording-1")
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    const alert = screen.getByRole("alert")
+    expect(alert.textContent).toContain("処理が止まっています")
+    expect(alert.textContent).toContain("56 分経過")
+  })
+
+  it("does not warn while a job is still running or about to retry", async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date("2026-11-27T10:00:00Z"))
+    vi.mocked(api.recording).mockResolvedValue({
+      ...detail,
+      status: "PROCESSING",
+      endedAt: "2026-11-27T09:03:35Z",
+      jobs: [{ type: "MIX_AUDIO", status: "PENDING", attempts: 2, maxAttempts: 5, runAt: "2026-11-27T11:00:00Z", failed: false }],
+    })
+    open("/recordings/recording-1")
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    expect(screen.queryByText("処理が止まっています")).toBeNull()
+  })
+
+  it("does not warn before the 15 minute threshold or for a failed job", async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date("2026-11-27T09:10:00Z"))
+    vi.mocked(api.recording).mockResolvedValue({
+      ...detail,
+      status: "PROCESSING",
+      endedAt: "2026-11-27T09:03:35Z",
+      jobs: [{ type: "MIX_AUDIO", status: "COMPLETED", attempts: 1, maxAttempts: 5, runAt: "2026-11-27T09:03:35Z", failed: false }],
+    })
+    open("/recordings/recording-1")
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    expect(screen.queryByText("処理が止まっています")).toBeNull()
+
+    vi.mocked(api.recording).mockResolvedValue({
+      ...detail,
+      status: "PROCESSING",
+      endedAt: "2026-11-27T08:00:00Z",
+      jobs: [{ type: "MIX_AUDIO", status: "FAILED", attempts: 5, maxAttempts: 5, runAt: "2026-11-27T08:00:00Z", failed: true }],
+    })
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    expect(screen.queryByText("処理が止まっています")).toBeNull()
+  })
+
   it("shows one row per stage even when a job type ran twice", async () => {
     vi.mocked(api.recording).mockResolvedValue({
       ...detail,
