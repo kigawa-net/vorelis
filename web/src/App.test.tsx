@@ -412,6 +412,20 @@ describe("Recording detail", () => {
     expect(within(pipeline).getByText("再試行待ち（2/5 回・5 秒後）")).toBeTruthy()
   })
 
+  it("shows one row per stage even when a job type ran twice", async () => {
+    vi.mocked(api.recording).mockResolvedValue({
+      ...detail,
+      jobs: [
+        { type: "TRANSCRIBE_AUDIO", status: "COMPLETED", attempts: 1, maxAttempts: 5, runAt: summary.endedAt!, failed: false },
+        { type: "TRANSCRIBE_AUDIO", status: "PENDING", attempts: 3, maxAttempts: 5, runAt: summary.endedAt!, failed: false },
+      ],
+    })
+    open("/recordings/recording-1")
+    const pipeline = await screen.findByRole("region", { name: "処理の進行状況" })
+    expect(within(pipeline).getAllByText("文字起こし")).toHaveLength(1)
+    expect(within(pipeline).getByText(/再試行待ち（3\/5 回/)).toBeTruthy()
+  })
+
   it("omits the pipeline section when the server sends no jobs", async () => {
     open("/recordings/recording-1")
     await screen.findByRole("heading", { name: channel.name })

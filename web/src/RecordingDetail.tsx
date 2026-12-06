@@ -234,18 +234,36 @@ const jobLabels: Record<string, string> = {
   GENERATE_SUMMARY: "議事録の生成",
 }
 
+/**
+ * One row per job type: a recording can be processed more than once (retry, per-track STT), and the
+ * pipeline reads better as 確定 → ミックス → 文字起こし → 議事録. The worst state wins so a failed
+ * re-run is not hidden behind a completed one.
+ */
+function collapseJobs(jobs: RecordingJob[]): RecordingJob[] {
+  const rank = (job: RecordingJob) => job.failed ? 3
+    : job.status === "RUNNING" ? 2
+      : job.status === "PENDING" ? 1 : 0
+  const byType = new Map<string, RecordingJob>()
+  for (const job of jobs) {
+    const seen = byType.get(job.type)
+    if (seen == null || rank(job) > rank(seen)) byType.set(job.type, job)
+  }
+  return [...byType.values()]
+}
+
 /** The post-processing pipeline of one recording, so a stuck stage is visible without DB access. */
 function JobPipeline({ jobs, now }: { jobs: RecordingJob[]; now: number }) {
+  const stages = collapseJobs(jobs)
   return (
     <section className="panel detail-section" aria-label="処理の進行状況">
       <h2>処理の進行状況</h2>
       <ol className="job-list">
-        {jobs.map((job, index) => {
+        {stages.map((job) => {
           const state = job.failed ? "failed"
             : job.status === "COMPLETED" ? "done"
               : job.status === "RUNNING" ? "running" : "pending"
           return (
-            <li key={`${job.type}-${index}`} className={`job ${state}`}>
+            <li key={job.type} className={`job ${state}`}>
               <span className="job-name">{jobLabels[job.type] ?? job.type}</span>
               <span className="job-state">
                 {state === "done" ? "完了"
@@ -259,7 +277,7 @@ function JobPipeline({ jobs, now }: { jobs: RecordingJob[]; now: number }) {
           )
         })}
       </ol>
-      {jobs.some((job) => job.failed) && (
+      {stages.some((job) => job.failed) && (
         <p className="error" role="alert">
           失敗した工程があります。運用手順（docs/operations/monitoring.md）に沿ってジョブを再投入してください。
         </p>
