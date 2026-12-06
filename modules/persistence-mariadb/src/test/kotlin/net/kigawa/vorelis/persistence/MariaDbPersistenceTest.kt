@@ -655,6 +655,29 @@ class MariaDbPersistenceTest {
     }
 
     @Test
+    fun `counts running jobs that exceed the staleness threshold`() {
+        val session = session(246u)
+        val job = queue.enqueue(
+            JobTypes.GENERATE_SUMMARY, JsonPrimitive(session.id.toString()),
+            "GENERATE_SUMMARY:${session.id}:stale", sessionId = session.id,
+        )
+        val claimed = queue.claim("owner", lease).single { it.id == job.id }
+
+        // しきい値より新しい RUNNING は数えない。
+        assertEquals(0L, queue.countStaleRunning(java.time.Duration.ofMinutes(60)))
+
+        // claim 時刻を 2 時間前に巻き戻すと、RUNNING のまま停滞していると判定される。
+        execute("UPDATE processing_jobs SET started_at = UTC_TIMESTAMP(3) - INTERVAL 2 HOUR WHERE id = ${
+            "UNHEX(REPLACE('${job.id}', '-', ''))"
+        }")
+        assertEquals(1L, queue.countStaleRunning(java.time.Duration.ofMinutes(60)))
+
+        assertTrue(queue.complete(claimed))
+        assertEquals(0L, queue.countStaleRunning(java.time.Duration.ofMinutes(60)))
+        deleteTranscripts(session.id)
+    }
+
+    @Test
     fun `live segment is skipped once the session is completed`() {
         val sessionId = session(244u).id
         assertTrue(persistence.sessions.transition(sessionId, RecordingStatus.IDLE, RecordingStatus.COMPLETED))

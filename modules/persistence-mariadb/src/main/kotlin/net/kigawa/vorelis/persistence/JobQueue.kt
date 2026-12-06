@@ -13,6 +13,7 @@ import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.greaterEq
 import org.jetbrains.exposed.v1.core.inList
+import org.jetbrains.exposed.v1.core.less
 import org.jetbrains.exposed.v1.core.longLiteral
 import org.jetbrains.exposed.v1.core.plus
 import org.jetbrains.exposed.v1.javatime.JavaLocalDateTimeColumnType
@@ -119,6 +120,21 @@ class JobQueue internal constructor(private val database: Database) : JobLeaseQu
         Jobs.selectAll().where { Jobs.status eq JobStatus.PENDING }.count()
     }
 
+    /**
+     * RUNNING になってから [threshold] を超えたジョブ数。
+     * LLM/STT の上流が無応答でハンドラが返らない停滞を、完了イベント無しで検知する。
+     * 順番待ちの長さに引きずられないよう、claim 時刻（`started_at`）で判定する。
+     */
+    fun countStaleRunning(threshold: Duration): Long = transaction(database) {
+        val cutoff = CustomFunction(
+            "TIMESTAMPADD", JavaLocalDateTimeColumnType(), Microsecond,
+            longLiteral(-Math.multiplyExact(threshold.toMillis(), 1000L)), utcNow,
+        )
+        Jobs.selectAll().where {
+            (Jobs.status eq JobStatus.RUNNING) and (Jobs.startedAt less cutoff)
+        }.count()
+    }
+
     fun hasOutstanding(sessionId: UUID, type: String): Boolean = transaction(database) {
         !Jobs.select(Jobs.id).where {
             (Jobs.sessionId eq sessionId) and (Jobs.type eq type) and
@@ -163,6 +179,7 @@ class JobQueue internal constructor(private val database: Database) : JobLeaseQu
                         it[status] = JobStatus.FAILED
                         it[Jobs.owner] = null
                         it[leaseUntil] = null
+                        it[startedAt] = null
                         it[lastError] = "Lease expired on the final attempt"
                     }
                 }
@@ -174,6 +191,7 @@ class JobQueue internal constructor(private val database: Database) : JobLeaseQu
                         it[Jobs.owner] = owner
                         it.update(leaseUntil, leaseEnd)
                         it.update(attempts, attempts + 1)
+                        it.update(startedAt, utcNow)
                     }
                     val byId = Jobs.selectAll().where { Jobs.id inList available }
                         .associateBy({ it[Jobs.id] }, { it.toJob() })
@@ -203,6 +221,7 @@ class JobQueue internal constructor(private val database: Database) : JobLeaseQu
             it[status] = JobStatus.COMPLETED
             it[owner] = null
             it[leaseUntil] = null
+            it[startedAt] = null
             it[lastError] = null
         } == 1
     }
@@ -217,6 +236,7 @@ class JobQueue internal constructor(private val database: Database) : JobLeaseQu
             it[status] = if (retry) JobStatus.PENDING else JobStatus.FAILED
             it[owner] = null
             it[leaseUntil] = null
+            it[startedAt] = null
             it[lastError] = error
             if (retry) {
                 val delaySeconds = minOf(3600L, 5L shl (job.attempts - 1).coerceAtMost(10))
@@ -231,6 +251,7 @@ class JobQueue internal constructor(private val database: Database) : JobLeaseQu
             it[status] = JobStatus.FAILED
             it[owner] = null
             it[leaseUntil] = null
+            it[startedAt] = null
             it[lastError] = error
         } == 1
     }
