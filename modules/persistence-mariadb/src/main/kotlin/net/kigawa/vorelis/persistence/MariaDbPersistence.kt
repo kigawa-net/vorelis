@@ -39,6 +39,11 @@ class DatabaseConfig(
         // shared per-user cap. Cap each pool so the four pods stay well under it together.
         maximumPoolSize = this@DatabaseConfig.maxPoolSize
         minimumIdle = this@DatabaseConfig.minIdle.coerceAtMost(this@DatabaseConfig.maxPoolSize)
+        // Failover で primary が変わると、既存のプール接続は旧 primary
+        //（read-only のレプリカ）に張り付いたまま残る。検証クエリは通るため
+        // 検証では検出できず、書き込みだけが 1290 で失敗し続ける。
+        // 既定の 30 分では復旧が遅すぎるので短命にして回転させる。
+        maxLifetime = 60_000
     }
 
     companion object {
