@@ -6,6 +6,8 @@ import {
 } from "react-router"
 import type { LoaderFunctionArgs, RouteObject } from "react-router"
 import { api, ApiError, discordLoginUrl } from "./api"
+import type { StuckSession } from "./api"
+import { formatNumber } from "./format"
 import { AuditLogs, loadAuditLogs } from "./AuditLogs"
 import { ChannelsPage, loadChannels } from "./Channels"
 import { LivePage, loadLive, loadTranscripts, TranscriptsPage } from "./LiveTranscripts"
@@ -63,24 +65,26 @@ function Shell() {
   // Keep the selected Guild when switching sections so lists and search do not reset to another one.
   const navSearch = guildId ? new URLSearchParams({ guildId }).toString() : ""
   const [liveCount, setLiveCount] = useState(0)
+  const [stuckSessions, setStuckSessions] = useState<StuckSession[]>([])
 
   useEffect(() => {
     const label = pathname.startsWith("/recordings/") ? "録音詳細" : pageTitles[pathname]
     document.title = label ? `${label} · Vorelis` : "Vorelis · 録音アーカイブ"
   }, [pathname])
 
-  // Show a count next to "Live sessions" from any page. The API call is best-effort:
-  // a failure (or a session ending mid-request) must never break navigation.
+  // Counts next to "Live sessions" and the stall banner are best-effort: a failure (or a session
+  // ending mid-request) must never break navigation.
   useEffect(() => {
     let cancelled = false
     async function refresh() {
-      try {
-        const controller = new AbortController()
-        const sessions = await api.live(controller.signal)
-        if (!cancelled) setLiveCount(sessions.length)
-      } catch {
-        if (!cancelled) setLiveCount(0)
-      }
+      const controller = new AbortController()
+      const [live, stuck] = await Promise.allSettled([
+        api.live(controller.signal),
+        api.stuck(controller.signal),
+      ])
+      if (cancelled) return
+      setLiveCount(live.status === "fulfilled" && Array.isArray(live.value) ? live.value.length : 0)
+      setStuckSessions(stuck.status === "fulfilled" && Array.isArray(stuck.value) ? stuck.value : [])
     }
     void refresh()
     const poll = setInterval(() => { void refresh() }, 30_000)
@@ -130,6 +134,19 @@ function Shell() {
             </>
           )}
         </div>
+        {stuckSessions.length > 0 && (
+          <div className="live-banner warning" role="alert">
+            <span className="live-dot" aria-hidden="true" />
+            <strong>処理が止まった録音が {formatNumber(stuckSessions.length)} 件</strong>
+            <span>後処理が進んでいません。録音を再投入するか、原因を確認してください。</span>
+            <Link to={{
+              pathname: "/recordings",
+              search: new URLSearchParams({
+                guildId: stuckSessions[0].guildId, status: "stuck",
+              }).toString(),
+            }}>該当を開く</Link>
+          </div>
+        )}
         <Outlet />
       </main>
     </div>

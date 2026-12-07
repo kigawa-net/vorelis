@@ -134,6 +134,7 @@ Allowed Roles の設定例（ロール `111…` または `222…` を持つ人�
 ## Web 管理画面
 
 - `/live`（Live sessions）: 録音中・接続中のセッションを 10 秒ごとに自動更新で表示（経過時間は 1 秒ごと、手動更新あり）
+- 停滞バナー: どのページでも後処理が止まった録音があれば画面上部に警告を出し、「該当を開く」で `?status=stuck` の録音一覧へ移動する（30 秒ごとに `/api/v1/stuck` と `/api/v1/live` を確認。失敗しても表示は消えるだけでナビゲーションは壊れない）
 - `/transcripts`（Transcripts）: 文字起こしのある録音の一覧と録音詳細へのリンク
 - `/settings`（Settings）: バージョン・保持期間・文字起こし・議事録・Webhook・メトリクス・録音パラメータの**読み取り専用**表示。値は環境変数で設定し、画面からは変更できない（API プロセスの環境変数を表示。[ADR 0032](docs/adr/0032-settings-view.md)）
 
@@ -433,6 +434,7 @@ Cookie、または同じセッショントークンを入れた `Authorization: 
 | `/metrics` | Prometheus 形式のメトリクス。`VORELIS_METRICS_TOKEN` が未設定なら 404。設定時は `Authorization: Bearer <token>` または `X-Metrics-Token` が必要（不一致は 401） |
 | `/api/v1/me` | Discord の `userId`、サーバー管理権限のある Guild の `manageGuildIds`、登録済み所属 Guild の `guilds`（内部 UUID、Discord ID、名前）、従来の `guildIds`（内部 UUID） |
 | `/api/v1/recordings?guildId=...&limit=...&offset=...&status=...&hasTranscript=...&stuck=...` | 録音一覧。limit は 1–100（既定 100）、offset は 0 以上（既定 0）。任意の `status` はカンマ区切りの録音状態（例 `RECORDING,PROCESSING`、大文字小文字不問）、`hasTranscript=true\|false` は文字起こしの有無、`stuck=true\|false` は後処理が停滞した録音（終了から 15 分超で実行待ちジョブが無い `FINALIZING` / `PROCESSING`）の有無で絞り込む（[ADR 0048](docs/adr/0048-stuck-filter.md)）。不正値は `400`（[ADR 0028](docs/adr/0028-live-and-transcripts.md)） |
+| `/api/v1/stuck` | セッション所属 Guild を横断した後処理の停滞一覧（最古の終了順、最大 100 件）。停滞の定義は `/recordings?stuck=true` と同じ（[ADR 0048](docs/adr/0048-stuck-filter.md)）。各項目は `id` / `guildId` / `guildName` / `channelId` / `channelName` / `status` / `endedAt`。Web は全ページ共通のバナー（「処理が止まった録音が N 件」）に使う |
 | `/api/v1/search?guildId=&q=&limit=&offset=` | 文字起こしセグメントの全文検索（部分一致）。**Guild メンバーなら閲覧可**（管理権限は不要）で、非メンバーは `403`。`q` は前後の空白を除いて 1–100 文字（範囲外は `400`）、`limit` は 1–100（既定 50）、`offset` は 0 以上。`offset+limit` は上限 `VORELIS_SEARCH_MAX_RESULTS`（既定 200）で切り詰める。新しい録音順。返り値は `{ query, results: [{ recordingId, transcriptId, segmentId, startMillis, endMillis, text, userId }] }`。索引は効かない（[ADR 0025](docs/adr/0025-full-text-search.md)） |
 | `/api/v1/search/summaries?guildId=&q=&limit=&offset=` | 保存済み議事録（`summaries.text`）の全文検索（部分一致）。権限・ページング・上限は `/search` と同じ。返り値は `{ query, results: [{ recordingId, transcriptId, summaryId, excerpt, model, createdAt }] }` で、`excerpt` は一致箇所の前後を含む抜粋（最大 300 字）。全文は `GET /recordings/{id}/summary` で取得する |
 | `/api/v1/recordings/{id}` | 録音メタデータ、参加者、トラック、セグメント数、エクスポート、欠損（`gaps` / `gapSummary`、下記）、後処理ジョブの進行（`jobs`） |

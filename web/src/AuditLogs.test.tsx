@@ -8,7 +8,7 @@ import { detailEntries, detailSummary } from "./auditDetails"
 
 vi.mock("./api", async (importOriginal) => ({
   ...await importOriginal<typeof import("./api")>(),
-  api: { me: vi.fn(), auditLogs: vi.fn(), live: vi.fn() },
+  api: { me: vi.fn(), auditLogs: vi.fn(), live: vi.fn(), stuck: vi.fn() },
 }))
 
 const guilds = [
@@ -30,8 +30,9 @@ function open(path = "/audit-logs") {
 }
 
 beforeEach(() => {
-  vi.mocked(api.live).mockResolvedValue([])
   vi.resetAllMocks()
+  vi.mocked(api.live).mockResolvedValue([])
+  vi.mocked(api.stuck).mockResolvedValue([])
   vi.mocked(api.me).mockResolvedValue({ userId: "u", guilds, manageGuildIds: ["guild-two"] })
   vi.mocked(api.auditLogs).mockResolvedValue([entry])
 })

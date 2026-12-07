@@ -7,7 +7,7 @@ import { routes } from "./App"
 
 vi.mock("./api", async (importOriginal) => ({
   ...await importOriginal<typeof import("./api")>(),
-  api: { settings: vi.fn(), live: vi.fn() },
+  api: { settings: vi.fn(), live: vi.fn(), stuck: vi.fn() },
 }))
 
 const full: ServerSettings = {
@@ -39,6 +39,7 @@ const card = (name: string) => within(screen.getByRole("article", { name }))
 beforeEach(() => {
   vi.resetAllMocks()
   vi.mocked(api.live).mockResolvedValue([])
+  vi.mocked(api.stuck).mockResolvedValue([])
 })
 afterEach(() => {
   cleanup()

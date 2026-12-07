@@ -43,6 +43,17 @@ export interface LiveSession {
   startedAt: string | null
 }
 
+/** Post-processing that stopped progressing; the sidebar uses it to flag stalled recordings. */
+export interface StuckSession {
+  id: string
+  guildId: string
+  guildName: string
+  channelId: string
+  channelName: string
+  status: string
+  endedAt: string | null
+}
+
 export interface RecordingExport {
   id: string
   trackId: string | null
@@ -224,6 +235,7 @@ async function del<T>(path: string): Promise<T> {
 export const api = {
   settings: (signal: AbortSignal) => get<ServerSettings>("/settings", signal),
   live: (signal: AbortSignal) => get<LiveSession[]>("/live", signal),
+  stuck: (signal: AbortSignal) => get<StuckSession[]>("/stuck", signal),
   me: (signal: AbortSignal) => get<{ userId: string; guilds: Guild[]; manageGuildIds?: string[] }>("/me", signal),
   auditLogs: (guildId: string, { limit, offset, action, from, to }: AuditLogQuery, signal: AbortSignal) => {
     const query = new URLSearchParams({ limit: String(limit), offset: String(offset) })

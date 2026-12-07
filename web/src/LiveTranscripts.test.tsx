@@ -8,7 +8,7 @@ import { formatElapsed } from "./format"
 
 vi.mock("./api", async (importOriginal) => ({
   ...await importOriginal<typeof import("./api")>(),
-  api: { me: vi.fn(), channels: vi.fn(), recordings: vi.fn(), recording: vi.fn(), live: vi.fn() },
+  api: { me: vi.fn(), channels: vi.fn(), recordings: vi.fn(), recording: vi.fn(), live: vi.fn(), stuck: vi.fn() },
 }))
 
 const guilds = [{ id: "g1", discordId: "1", name: "Guild 1" }]
@@ -50,6 +50,7 @@ beforeEach(() => {
   vi.mocked(api.recordings).mockResolvedValue([live])
   vi.mocked(api.recording).mockResolvedValue(liveDetail)
   vi.mocked(api.live).mockResolvedValue([])
+  vi.mocked(api.stuck).mockResolvedValue([])
 })
 
 afterEach(() => {

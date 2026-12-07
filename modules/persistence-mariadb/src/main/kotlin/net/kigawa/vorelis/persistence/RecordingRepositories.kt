@@ -96,26 +96,25 @@ class RecordingSessionRepository internal constructor(private val database: Data
                 condition = condition and (if (hasTranscript) exists else not(exists))
             }
             if (stuck != null && stuckCutoff != null) {
-                // Same definition as countStuckProcessing, with a time limit so a fresh recording is not flagged.
-                val cutoff = stuckCutoff
-                val activeJob = exists(
-                    Jobs.selectAll().where {
-                        (Jobs.sessionId eq Sessions.id) and
-                            (Jobs.status inList listOf(JobStatus.PENDING, JobStatus.RUNNING))
-                    },
-                )
-                val stuckNow = (Sessions.status inList listOf(RecordingStatus.FINALIZING, RecordingStatus.PROCESSING)) and
-                    Sessions.endedAt.isNotNull() and (Sessions.endedAt less cutoff.toUtcDateTime()) and
-                    not(activeJob)
-                // Negated explicitly: with NULL ended_at the comparison is NULL, and NOT NULL would drop
-                // every recording that is still running or never started.
-                val notStuck = not(Sessions.status inList listOf(RecordingStatus.FINALIZING, RecordingStatus.PROCESSING)) or
-                    Sessions.endedAt.isNull() or (Sessions.endedAt greaterEq cutoff.toUtcDateTime()) or activeJob
-                condition = condition and (if (stuck) stuckNow else notStuck)
+                condition = condition and (if (stuck) stuckCondition(stuckCutoff) else notStuckCondition(stuckCutoff))
             }
             Sessions.selectAll().where { condition }
                 .orderBy(Sessions.startedAt to SortOrder.DESC, Sessions.id to SortOrder.DESC)
                 .limit(limit).offset(offset).map { it.toSession() }
+        }
+    }
+
+    /**
+     * Stuck post-processing across every guild the caller belongs to, oldest end first. Used by the
+     * cross-guild overview so a stalled recording is visible without opening each guild's list.
+     */
+    fun listStuck(guildIds: Set<UUID>, cutoff: Instant, limit: Int): List<RecordingSession> {
+        if (guildIds.isEmpty()) return emptyList()
+        return transaction(database) {
+            Sessions.selectAll()
+                .where { (Sessions.guildId inList guildIds) and stuckCondition(cutoff) }
+                .orderBy(Sessions.endedAt to SortOrder.ASC, Sessions.id to SortOrder.ASC)
+                .limit(limit).map { it.toSession() }
         }
     }
 
@@ -411,6 +410,28 @@ class GapRepository internal constructor(private val database: Database) {
         }
     }
 }
+
+/**
+ * Post-processing that ended before [cutoff] and has no job left to run: it will not finish by
+ * itself. Same definition as `countStuckProcessing`, with the age limit so a recording that just
+ * stopped is not flagged while its jobs are still being queued.
+ */
+private fun stuckCondition(cutoff: Instant): Op<Boolean> =
+    (Sessions.status inList listOf(RecordingStatus.FINALIZING, RecordingStatus.PROCESSING)) and
+        Sessions.endedAt.isNotNull() and (Sessions.endedAt less cutoff.toUtcDateTime()) and
+        not(activeJobCondition())
+
+/** The complement of [stuckCondition]; written out because NOT NULL would drop running recordings. */
+private fun notStuckCondition(cutoff: Instant): Op<Boolean> =
+    not(Sessions.status inList listOf(RecordingStatus.FINALIZING, RecordingStatus.PROCESSING)) or
+        Sessions.endedAt.isNull() or (Sessions.endedAt greaterEq cutoff.toUtcDateTime()) or activeJobCondition()
+
+private fun activeJobCondition() = exists(
+    Jobs.selectAll().where {
+        (Jobs.sessionId eq Sessions.id) and
+            (Jobs.status inList listOf(JobStatus.PENDING, JobStatus.RUNNING))
+    },
+)
 
 internal fun Instant.toUtcDateTime(): LocalDateTime =
     LocalDateTime.ofInstant(truncatedTo(ChronoUnit.MILLIS), ZoneOffset.UTC)

@@ -745,6 +745,47 @@ class MariaDbPersistenceTest {
     }
 
     @Test
+    fun `listStuck spans guilds, keeps only stalled post-processing, and orders by end time`() {
+        val cutoff = Instant.parse("2026-11-27T09:00:00Z")
+        val guildA = persistence.guilds.upsert(303u, "Guild A")
+        val guildB = persistence.guilds.upsert(304u, "Guild B")
+        val other = persistence.guilds.upsert(305u, "Other")
+        val channelA = persistence.channels.upsert(guildA.id, 1303u, "Channel A")
+        val channelB = persistence.channels.upsert(guildB.id, 1304u, "Channel B")
+        val channelOther = persistence.channels.upsert(other.id, 1305u, "Channel Other")
+        fun recording(guild: UUID, channel: UUID, status: RecordingStatus, endedAt: Instant?): UUID {
+            val id = persistence.sessions.create(guild, channel).id
+            assertTrue(persistence.sessions.transition(id, RecordingStatus.IDLE, status))
+            endedAt?.let {
+                assertTrue(persistence.sessions.setStartedAt(id, it.minusSeconds(600)))
+                assertTrue(persistence.sessions.setEndedAt(id, it))
+            }
+            return id
+        }
+
+        // Oldest end first across the requested guilds.
+        val oldest = recording(guildA.id, channelA.id, RecordingStatus.PROCESSING, cutoff.minusSeconds(1200))
+        val newer = recording(guildB.id, channelB.id, RecordingStatus.FINALIZING, cutoff.minusSeconds(600))
+        // Not qualifying: inside the window, still running, finished, or busy with a job.
+        val tooRecent = recording(guildA.id, channelA.id, RecordingStatus.PROCESSING, cutoff.plusSeconds(60))
+        val noEnd = recording(guildA.id, channelA.id, RecordingStatus.FINALIZING, null)
+        val completed = recording(guildA.id, channelA.id, RecordingStatus.COMPLETED, cutoff.minusSeconds(1200))
+        val busy = recording(guildB.id, channelB.id, RecordingStatus.PROCESSING, cutoff.minusSeconds(1200))
+        queue.enqueue(JobTypes.MIX_AUDIO, JsonPrimitive(busy.toString()), "MIX_AUDIO:$busy", sessionId = busy)
+        // Another guild's stuck recording is invisible unless its id is passed in.
+        val elsewhere = recording(other.id, channelOther.id, RecordingStatus.PROCESSING, cutoff.minusSeconds(1800))
+
+        val wanted = setOf(guildA.id, guildB.id)
+        assertEquals(listOf(oldest, newer), persistence.sessions.listStuck(wanted, cutoff, 10).map { it.id })
+        assertEquals(listOf(oldest), persistence.sessions.listStuck(wanted, cutoff, 1).map { it.id })
+        assertEquals(
+            listOf(elsewhere),
+            persistence.sessions.listStuck(setOf(other.id), cutoff, 10).map { it.id },
+        )
+        assertEquals(emptyList<RecordingSession>(), persistence.sessions.listStuck(emptySet(), cutoff, 10))
+    }
+
+    @Test
     fun `counts running jobs that exceed the staleness threshold`() {
         val session = session(246u)
         val job = queue.enqueue(

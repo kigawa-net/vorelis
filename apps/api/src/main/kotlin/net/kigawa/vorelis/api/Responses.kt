@@ -60,6 +60,18 @@ internal data class LiveSessionResponse(
     val startedAt: String?,
 )
 
+/** A recording in another guild whose post-processing stopped; surfaces in the sidebar and banners. */
+@Serializable
+internal data class StuckSessionResponse(
+    val id: String,
+    val guildId: String,
+    val guildName: String,
+    val channelId: String,
+    val channelName: String,
+    val status: RecordingStatus,
+    val endedAt: String?,
+)
+
 @Serializable
 internal data class RecordingSummary(
     val id: String,

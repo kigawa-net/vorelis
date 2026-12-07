@@ -13,6 +13,7 @@ vi.mock("./api", async (importOriginal) => ({
     channels: vi.fn(),
     recordings: vi.fn(),
     live: vi.fn(),
+    stuck: vi.fn(),
     recording: vi.fn(),
     transcript: vi.fn(),
     summary: vi.fn(),
@@ -75,8 +76,9 @@ function open(path = "/") {
 }
 
 beforeEach(() => {
-  vi.mocked(api.live).mockResolvedValue([])
   vi.resetAllMocks()
+  vi.mocked(api.live).mockResolvedValue([])
+  vi.mocked(api.stuck).mockResolvedValue([])
   vi.mocked(api.me).mockResolvedValue({ userId: "user-1", guilds })
   vi.mocked(api.channels).mockResolvedValue([channel])
   vi.mocked(api.recordings).mockResolvedValue([summary])
@@ -110,6 +112,25 @@ describe("Recordings", () => {
     const link = await screen.findByRole("link", { name: /Live sessions/ })
     await waitFor(() => expect(link.textContent).toContain("2"))
     expect(link.getAttribute("aria-label")).toBe("Live sessions（録音中 2 件）")
+  })
+
+  it("warns about stalled recordings from any page and links to the filtered list", async () => {
+    vi.mocked(api.stuck).mockResolvedValue([{
+      id: "r9", guildId: "guild-two", guildName: "Guild 2", channelId: "ch-b", channelName: "voice-b",
+      status: "PROCESSING", endedAt: "2026-11-27T08:00:00Z",
+    }])
+    open("/live")
+    const banner = (await screen.findByText(/処理が止まった録音が/)).closest(".live-banner") as HTMLElement
+    expect(banner.getAttribute("role")).toBe("alert")
+    expect(within(banner).getByRole("link", { name: "該当を開く" }).getAttribute("href"))
+      .toBe("/recordings?guildId=guild-two&status=stuck")
+  })
+
+  it("keeps navigation working when the stalled overview cannot be loaded", async () => {
+    vi.mocked(api.stuck).mockRejectedValue(new ApiError(500, "request_failed", "Server error"))
+    open("/")
+    expect(await screen.findByRole("heading", { name: "Recordings" })).toBeTruthy()
+    expect(screen.queryByText(/処理が止まった録音が/)).toBeNull()
   })
 
   it("shows elapsed time for a recording in progress", async () => {

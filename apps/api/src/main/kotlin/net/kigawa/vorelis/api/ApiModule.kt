@@ -205,6 +205,26 @@ internal fun Application.apiModule(
                 }
                 call.respond(live)
             }
+            // Cross-guild view of stalled post-processing, so a stuck recording is visible without
+            // opening each guild's list (the per-guild filter lives on /recordings?stuck=true).
+            authenticatedGet(reads, "/stuck", tokens, cookies, audit) { session ->
+                val guildIds = session.guildIds.mapTo(mutableSetOf(), UUID::fromString)
+                val stuck = withContext(Dispatchers.IO) {
+                    val cutoff = Instant.now().minus(stuckProcessingMillis)
+                    val guilds = reads.guildsByIds(guildIds).associateBy { it.id }
+                    reads.stuckSessions(guildIds, cutoff, 100).mapNotNull { recording ->
+                        val guild = guilds[recording.guildId] ?: return@mapNotNull null
+                        val channel = reads.channel(recording.channelId)
+                            ?.takeIf { it.guildId == recording.guildId } ?: return@mapNotNull null
+                        StuckSessionResponse(
+                            recording.id.toString(), guild.id.toString(), guild.name,
+                            channel.id.toString(), channel.name, recording.status,
+                            recording.endedAt?.toString(),
+                        )
+                    }
+                }
+                call.respond(stuck)
+            }
             authenticatedGet(reads, "/recordings", tokens, cookies, audit) { session ->
                 val query = call.request.queryParameters
                 val guildId = parseUuid(query["guildId"])

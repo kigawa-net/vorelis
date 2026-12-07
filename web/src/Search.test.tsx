@@ -8,7 +8,8 @@ import { routes } from "./App"
 vi.mock("./api", async (importOriginal) => ({
   ...await importOriginal<typeof import("./api")>(),
   api: { me: vi.fn(), channels: vi.fn(), recordings: vi.fn(),
-    live: vi.fn(), search: vi.fn(), searchSummaries: vi.fn() },
+    live: vi.fn(),
+    stuck: vi.fn(), search: vi.fn(), searchSummaries: vi.fn() },
 }))
 
 const guilds = [
@@ -49,8 +50,9 @@ function searchPath(q: string, guildId = "guild-one") {
 }
 
 beforeEach(() => {
-  vi.mocked(api.live).mockResolvedValue([])
   vi.resetAllMocks()
+  vi.mocked(api.live).mockResolvedValue([])
+  vi.mocked(api.stuck).mockResolvedValue([])
   vi.mocked(api.me).mockResolvedValue({ userId: "user-1", guilds })
   vi.mocked(api.channels).mockResolvedValue([channel])
   vi.mocked(api.recordings).mockResolvedValue([summary])

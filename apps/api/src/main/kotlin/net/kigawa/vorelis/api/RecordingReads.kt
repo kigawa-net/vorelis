@@ -25,6 +25,10 @@ internal interface RecordingReads {
         guildIds.flatMap { recordings(it, limit, 0, statuses, null) }
             .sortedByDescending { it.startedAt ?: java.time.Instant.EPOCH }
             .take(limit)
+    /** Cross-guild post-processing that stopped progressing, oldest end first. */
+    fun stuckSessions(
+        guildIds: Set<UUID>, cutoff: java.time.Instant, limit: Int,
+    ): List<RecordingSession> = emptyList()
     fun recordings(
         guildId: UUID, limit: Int, offset: Long, statuses: Set<RecordingStatus>?, hasTranscript: Boolean?,
         stuck: Boolean? = null, stuckCutoff: java.time.Instant? = null,
@@ -70,6 +74,8 @@ internal class MariaDbRecordingReads(private val db: MariaDbPersistence) : Recor
     override fun recordings(guildId: UUID, limit: Int, offset: Long) = db.sessions.listByGuild(guildId, limit, offset)
     override fun liveSessions(guildIds: Set<UUID>, statuses: Set<RecordingStatus>, limit: Int) =
         db.sessions.listLive(guildIds, statuses, limit)
+    override fun stuckSessions(guildIds: Set<UUID>, cutoff: java.time.Instant, limit: Int) =
+        db.sessions.listStuck(guildIds, cutoff, limit)
     override fun recordings(
         guildId: UUID, limit: Int, offset: Long, statuses: Set<RecordingStatus>?, hasTranscript: Boolean?,
         stuck: Boolean?, stuckCutoff: java.time.Instant?,
