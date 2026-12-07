@@ -38,6 +38,12 @@ internal class SegmentRecorder(
     private val consent: ConsentGate = ConsentGate.ALLOW_ALL,
     private val gaps: PacketGapSink? = null,
     private val gapMinMillis: Long = DEFAULT_GAP_MIN_MILLIS,
+    /**
+     * Receives the unwrapped sequence number of every in-order packet. The gap sink must be present
+     * for tracks to resolve, so without one nothing is reported. Production always passes a sink.
+     * Kept before [sink] so existing trailing-lambda callers keep working.
+     */
+    private val progress: SequenceProgress? = null,
     private val sink: SegmentSink,
 ) {
     private val log = LoggerFactory.getLogger(SegmentRecorder::class.java)
@@ -80,6 +86,9 @@ internal class SegmentRecorder(
 
     private val sequences = SequenceTracker()
     private val gapStates = mutableMapOf<Stream, GapState>()
+    /** 16-bit RTP wraps per stream, so the reported sequence stays monotonic across them. */
+    private val progressBase = mutableMapOf<Stream, Long>()
+    private val progressLastRaw = mutableMapOf<Stream, Int>()
 
     init {
         require(segmentMillis > 0)
@@ -101,6 +110,7 @@ internal class SegmentRecorder(
         }
         val observation = sequences.observe(packet.userId, packet.ssrc, packet.sequence)
         if (observation.duplicate || observation.outOfOrder) return
+        reportProgress(stream, state.trackId, packet.sequence)
         val now = packet.sessionMillis
         val previous = state.lastMillis
         state.lastMillis = now
@@ -120,6 +130,30 @@ internal class SegmentRecorder(
             state.pendingStart = start
             state.pendingEnd = end
             state.hasPending = true
+        }
+    }
+
+    /**
+     * Forwards the packet's sequence to [progress], unwrapped so it stays monotonic across 16-bit
+     * RTP wraps. A throwing hook must never break ingestion, so failures are logged once and dropped.
+     */
+    private var progressFailed = false
+
+    private fun reportProgress(stream: Stream, trackId: UUID?, raw: Int) {
+        val hook = progress ?: return
+        val id = trackId ?: return
+        val lastRaw = progressLastRaw[stream]
+        if (lastRaw != null && raw < lastRaw && lastRaw - raw > 0x7fff) {
+            progressBase[stream] = (progressBase[stream] ?: 0L) + 0x10000L
+        }
+        progressLastRaw[stream] = raw
+        try {
+            hook.advanced(id, (progressBase[stream] ?: 0L) + raw)
+        } catch (failure: Exception) {
+            if (!progressFailed) {
+                progressFailed = true
+                log.warn("Could not report sequence progress ({})", failure.javaClass.simpleName)
+            }
         }
     }
 

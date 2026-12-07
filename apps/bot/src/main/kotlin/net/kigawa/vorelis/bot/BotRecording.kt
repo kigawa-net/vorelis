@@ -49,14 +49,22 @@ internal fun prepareRecording(
             persistence.gaps.recordTrackGap(session.id, trackId, startMillis, endMillis, PACKET_LOSS_GAP)
         }
     }
-    val recorder = SegmentRecorder(guildId, channelId, session.id, segmentMillis, consent, gapSink, gapMinMillis, AsyncSegmentSink({ segment ->
-        tracer.traceSegmentWrite(segment) {
-            val trackId = trackFor(segment.key.userId, segment.ssrc)
-            spoolAndEnqueue(segment, spool, trackId, metrics) { idempotencyKey, payload ->
-                persistence.jobs.enqueue(JobTypes.UPLOAD_SEGMENT, payload, idempotencyKey, sessionId = session.id)
+    // Reports the newest sequence per track so the web live page can tell receiving tracks apart
+    // from stalled ones. Throttled and failure-isolated so a slow database never stalls ingestion.
+    val progress = ThrottledSequenceProgress(write = { trackId, seqNo ->
+        persistence.tracks.updateLastSequence(trackId, seqNo)
+    })
+    val recorder = SegmentRecorder(
+        guildId, channelId, session.id, segmentMillis, consent, gapSink, gapMinMillis, progress,
+        AsyncSegmentSink({ segment ->
+            tracer.traceSegmentWrite(segment) {
+                val trackId = trackFor(segment.key.userId, segment.ssrc)
+                spoolAndEnqueue(segment, spool, trackId, metrics) { idempotencyKey, payload ->
+                    persistence.jobs.enqueue(JobTypes.UPLOAD_SEGMENT, payload, idempotencyKey, sessionId = session.id)
+                }
             }
-        }
-    }, sinkCapacity))
+        }, sinkCapacity),
+    )
     val recordGap = { startMillis: Long, endMillis: Long ->
         persistence.gaps.recordSessionGap(session.id, startMillis, endMillis, VOICE_DISCONNECTED_GAP)
         Unit
