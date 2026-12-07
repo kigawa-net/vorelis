@@ -61,6 +61,15 @@ groups:
           summary: 処理中のまま止まった録音がある
           description: PROCESSING なのに PENDING/RUNNING のジョブが無いセッションがある。recording_sessions と processing_jobs を確認し、必要なら MIX_AUDIO を再投入する。
 
+      - alert: VorelisOrphanedRecording
+        expr: max(vorelis_sessions_orphaned) > 0
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: 保持者のいない録音中セッションがある
+          description: RECORDING なのにチャンネルリースを持つ bot がいない。プロセス消失で取り残された可能性。Web の Live sessions で停止＋保持なしを確認し、recording_sessions と recording_leases を突き合わせる。UI からの削除はできない（409）ので、無害な残骸は残すか手動で DB を直す。
+
       - alert: VorelisJobRunningTooLong
         expr: max(vorelis_jobs_running_stale) > 0
         for: 15m

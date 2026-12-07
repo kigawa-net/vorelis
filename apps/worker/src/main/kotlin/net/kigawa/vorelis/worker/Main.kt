@@ -8,6 +8,7 @@ import net.kigawa.vorelis.metrics.MetricsServerConfig
 import net.kigawa.vorelis.metrics.newPrometheusRegistry
 import net.kigawa.vorelis.observability.Tracing
 import net.kigawa.vorelis.persistence.MariaDbPersistence
+import net.kigawa.vorelis.persistence.RecordingStatus
 import net.kigawa.vorelis.storage.local.LocalSpool
 import net.kigawa.vorelis.storage.s3.S3SegmentStorage
 import net.kigawa.vorelis.summarization.OpenAiCompatibleChatClient
@@ -16,6 +17,7 @@ import net.kigawa.vorelis.transcription.OpenAiCompatibleTranscriber
 import net.kigawa.vorelis.webhook.WebhookSender
 import org.slf4j.LoggerFactory
 import java.time.Duration
+import java.time.Instant
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.system.exitProcess
@@ -36,6 +38,12 @@ fun main() {
             metrics.registerPendingJobs { persistence.jobs.countPending() }
             metrics.registerStaleRunningJobs { persistence.jobs.countStaleRunning(Duration.ofMinutes(60)) }
             metrics.registerStuckProcessing { persistence.sessions.countStuckProcessing() }
+            metrics.registerOrphanedSessions {
+                persistence.sessions.countOrphanedSessions(
+                    setOf(RecordingStatus.RECORDING, RecordingStatus.RECONNECTING, RecordingStatus.CONNECTING),
+                    Instant.now(),
+                )
+            }
             S3SegmentStorage.open(config.storage).use { storage ->
                 val stt = config.transcription
                 stt?.let(::OpenAiCompatibleTranscriber).use { transcriber ->

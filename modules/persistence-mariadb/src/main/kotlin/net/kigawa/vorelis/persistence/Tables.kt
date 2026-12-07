@@ -156,9 +156,10 @@ internal object RecordingConsents : Table("recording_consents") {
     val sessionId = javaUUID("session_id")
 }
 
-/** Only the session link is needed here: the lease row must go before its session. */
+/** Only the session link was needed here; the expiry below powers the orphaned-live check. */
 internal object RecordingLeases : Table("recording_leases") {
     val sessionId = javaUUID("session_id")
+    val leaseUntil = datetime("lease_until")
 }
 
 internal object RecordingPolicies : UuidTable("recording_policies") {

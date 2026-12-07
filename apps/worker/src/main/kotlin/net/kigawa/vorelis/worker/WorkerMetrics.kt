@@ -55,6 +55,16 @@ class WorkerMetrics(private val registry: MeterRegistry = SimpleMeterRegistry())
             .tag("type", tag(type)).register(registry).increment()
     }
 
+    /** 録音中のまま、チャンネルリースを持つ bot がいないセッション数。死んだ recorder の置き土産を検知する。 */
+    fun registerOrphanedSessions(ttl: Duration = Duration.ofSeconds(30), count: () -> Long) {
+        registry.cachedGauge(
+            MetricNames.SESSIONS_ORPHANED,
+            "Live sessions with no bot holding their channel lease",
+            ttl,
+            count,
+        )
+    }
+
     /** PROCESSING のまま処理ジョブが無いセッション数。クラッシュや lease 喪失の取りこぼしを検知する。 */
     fun registerStuckProcessing(ttl: Duration = Duration.ofSeconds(30), count: () -> Long) {
         registry.cachedGauge(

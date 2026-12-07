@@ -159,6 +159,33 @@ class RecordingSessionRepository internal constructor(private val database: Data
         }
     }
 
+    /**
+     * Among [sessionIds] those no bot process owns: still marked live, but with no recording lease
+     * whose expiry is still in the future. A dead or evicted recorder leaves exactly this behind,
+     * and unlike a silent voice channel it will never resume on its own.
+     */
+    fun orphanedSessions(sessionIds: Collection<UUID>, cutoff: Instant): Set<UUID> {
+        if (sessionIds.isEmpty()) return emptySet()
+        return transaction(database) {
+            Sessions.select(Sessions.id).where {
+                (Sessions.id inList sessionIds) and (Sessions.status inList liveSessionStatuses) and
+                    not(liveLeaseCondition(cutoff))
+            }.map { it[Sessions.id] }.toSet()
+        }
+    }
+
+    /**
+     * Live sessions no bot process owns, for the `vorelis.sessions.orphaned` gauge. [cutoff] is
+     * normally now: a live holder renews every few seconds against a tens-of-seconds TTL, so any
+     * expiry older than minutes means the process is gone (the alert's `for:` absorbs flakes).
+     */
+    fun countOrphanedSessions(statuses: Set<RecordingStatus>, cutoff: Instant): Long = transaction(database) {
+        if (statuses.isEmpty()) return@transaction 0L
+        Sessions.selectAll().where {
+            (Sessions.status inList statuses) and not(liveLeaseCondition(cutoff))
+        }.count()
+    }
+
     fun transition(id: UUID, expected: RecordingStatus, next: RecordingStatus): Boolean = transaction(database) {
         Sessions.update({ (Sessions.id eq id) and (Sessions.status eq expected) }) {
             it[status] = next
@@ -430,6 +457,18 @@ private fun activeJobCondition() = exists(
     Jobs.selectAll().where {
         (Jobs.sessionId eq Sessions.id) and
             (Jobs.status inList listOf(JobStatus.PENDING, JobStatus.RUNNING))
+    },
+)
+
+/** Statuses the live overview polls: a session in one of these should have a bot behind it. */
+private val liveSessionStatuses =
+    listOf(RecordingStatus.RECORDING, RecordingStatus.RECONNECTING, RecordingStatus.CONNECTING)
+
+/** True while some bot process holds this session's channel lease (expiry still in the future). */
+private fun liveLeaseCondition(cutoff: Instant): Op<Boolean> = exists(
+    RecordingLeases.selectAll().where {
+        (RecordingLeases.sessionId eq Sessions.id) and
+            (RecordingLeases.leaseUntil greaterEq cutoff.toUtcDateTime())
     },
 )
 

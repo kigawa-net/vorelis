@@ -50,6 +50,7 @@ internal data class GuildResponse(val id: String, val discordId: String, val nam
 }
 
 @Serializable
+/** [orphaned] is true when no bot process holds the session's channel lease: it will never resume. */
 internal data class LiveSessionResponse(
     val id: String,
     val guildId: String,
@@ -58,6 +59,7 @@ internal data class LiveSessionResponse(
     val channelName: String,
     val status: RecordingStatus,
     val startedAt: String?,
+    val orphaned: Boolean = false,
 )
 
 /** A recording in another guild whose post-processing stopped; surfaces in the sidebar and banners. */
@@ -82,10 +84,14 @@ internal data class RecordingSummary(
     val participantCount: Long,
     /** True when post-processing stopped progressing (no job left to run) — needs operator attention. */
     val stuck: Boolean = false,
+    /** True when still marked live but no bot process holds the channel lease — will never resume. */
+    val orphaned: Boolean = false,
 ) {
-    constructor(session: RecordingSession, participantCount: Long, stuck: Boolean = false) : this(
+    constructor(
+        session: RecordingSession, participantCount: Long, stuck: Boolean = false, orphaned: Boolean = false,
+    ) : this(
         session.id.toString(), session.channelId.toString(), session.status,
-        session.startedAt?.toString(), session.endedAt?.toString(), participantCount, stuck,
+        session.startedAt?.toString(), session.endedAt?.toString(), participantCount, stuck, orphaned,
     )
 }
 

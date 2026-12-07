@@ -26,6 +26,7 @@ object MetricNames {
     const val JOBS_PENDING = "vorelis.jobs.pending"
     const val JOBS_RUNNING_STALE = "vorelis.jobs.running.stale"
     const val SESSIONS_STUCK_PROCESSING = "vorelis.sessions.stuck.processing"
+    const val SESSIONS_ORPHANED = "vorelis.sessions.orphaned"
     const val JOBS = "vorelis.jobs"
     const val PERMANENT_JOB_FAILURES = "vorelis.jobs.permanent.failures"
     const val JOB_DURATION = "vorelis.job.duration"

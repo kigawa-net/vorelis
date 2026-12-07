@@ -209,14 +209,16 @@ internal fun Application.apiModule(
                 val guildIds = session.guildIds.mapTo(mutableSetOf(), UUID::fromString)
                 val live = withContext(Dispatchers.IO) {
                     val guilds = reads.guildsByIds(guildIds).associateBy { it.id }
-                    reads.liveSessions(guildIds, liveStatuses, 100).mapNotNull { recording ->
+                    val recordings = reads.liveSessions(guildIds, liveStatuses, 100)
+                    val orphanedIds = reads.orphanedSessions(recordings.map { it.id }, Instant.now())
+                    recordings.mapNotNull { recording ->
                         val guild = guilds[recording.guildId] ?: return@mapNotNull null
                         val channel = reads.channel(recording.channelId)
                             ?.takeIf { it.guildId == recording.guildId } ?: return@mapNotNull null
                         LiveSessionResponse(
                             recording.id.toString(), guild.id.toString(), guild.name,
                             channel.id.toString(), channel.name, recording.status,
-                            recording.startedAt?.toString(),
+                            recording.startedAt?.toString(), recording.id in orphanedIds,
                         )
                     }
                 }
@@ -271,7 +273,18 @@ internal fun Application.apiModule(
                     } else {
                         emptySet()
                     }
-                    recordings.map { RecordingSummary(it, counts[it.id] ?: 0, it.id in stuckIds) }
+                    // Same for live rows whose recorder is gone: they read as stalled either way,
+                    // but only the orphaned ones will never resume on their own.
+                    val orphanedIds = if (recordings.any { it.status in liveStatuses }) {
+                        reads.orphanedSessions(
+                            recordings.filter { it.status in liveStatuses }.map { it.id }, Instant.now(),
+                        )
+                    } else {
+                        emptySet()
+                    }
+                    recordings.map {
+                        RecordingSummary(it, counts[it.id] ?: 0, it.id in stuckIds, it.id in orphanedIds)
+                    }
                 }
                 call.respond(summaries)
             }

@@ -110,6 +110,16 @@ class WorkerMetricsTest {
     }
 
     @Test
+    fun `orphaned sessions gauge is cached between reads`() {
+        var calls = 0
+        WorkerMetrics(registry).registerOrphanedSessions(Duration.ofMinutes(1)) { ++calls * 3L }
+        val gauge = registry.get("vorelis.sessions.orphaned").gauge()
+        assertEquals(3.0, gauge.value())
+        assertEquals(3.0, gauge.value())
+        assertEquals(1, calls)
+    }
+
+    @Test
     fun `pending jobs gauge is cached between reads`() {
         var calls = 0
         WorkerMetrics(registry).registerPendingJobs(Duration.ofMinutes(1)) { ++calls * 5L }

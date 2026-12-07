@@ -56,6 +56,13 @@ internal interface RecordingReads {
     fun stuckProcessing(
         sessionIds: List<UUID>, cutoff: java.time.Instant,
     ): Set<UUID> = emptySet()
+    /**
+     * Subset of [sessionIds] still marked live that no bot process owns (no channel lease alive
+     * past [cutoff]). Used to tell dead recorders apart from merely silent channels.
+     */
+    fun orphanedSessions(
+        sessionIds: List<UUID>, cutoff: java.time.Instant,
+    ): Set<UUID> = emptySet()
     fun export(sessionId: UUID, exportId: UUID): RecordingExport?
     fun search(guildIds: Set<UUID>, query: String, limit: Int, offset: Int): net.kigawa.vorelis.persistence.SearchResult
     fun searchSummaries(
@@ -93,6 +100,8 @@ internal class MariaDbRecordingReads(private val db: MariaDbPersistence) : Recor
     override fun chatMessages(sessionId: UUID) = db.chatMessages.listBySession(sessionId)
     override fun stuckProcessing(sessionIds: List<UUID>, cutoff: java.time.Instant) =
         db.sessions.stuckProcessing(sessionIds, cutoff)
+    override fun orphanedSessions(sessionIds: List<UUID>, cutoff: java.time.Instant) =
+        db.sessions.orphanedSessions(sessionIds, cutoff)
     override fun jobs(sessionId: UUID) = db.jobs.listBySession(
         sessionId,
         listOf(

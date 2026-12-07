@@ -199,6 +199,7 @@ export function LivePage() {
   }
   const stalledRecordings = recordings.filter(isStalled)
   const stalledCount = stalledRecordings.length
+  const orphanedCount = recordings.filter((recording) => recording.orphaned).length
   const visibleRecordings = stalledOnly ? stalledRecordings : recordings
   // Sessions running in a guild the user is not currently viewing; they would otherwise be invisible.
   const elsewhere = live.filter((session) => session.guildId !== guildId)
@@ -231,6 +232,9 @@ export function LivePage() {
         <div className="live-banner warning" role="alert">
           <span className="live-dot" aria-hidden="true" />
           <strong>{formatNumber(stalledCount)} セッション</strong>で音声の受信が止まっています
+          {orphanedCount > 0 && (
+            <span>ボットが保持していない録音が {formatNumber(orphanedCount)} 件あります（自然回復しません）</span>
+          )}
           <ul className="live-banner-sessions">
             {stalledRecordings.slice(0, 3).map((recording) => {
               const summary = trackSummary(recording.id)
@@ -248,6 +252,7 @@ export function LivePage() {
                   {stoppedSeconds != null
                     ? `（停止 ${formatNumber(stoppedSeconds)} 秒前から）`
                     : "（停止中）"}
+                  {recording.orphaned ? "（保持なし）" : ""}
                 </li>
               )
             })}
@@ -267,6 +272,7 @@ export function LivePage() {
                 <Link to={{ pathname: "/live", search: new URLSearchParams({ guildId: session.guildId }).toString() }}>
                   {session.guildName} / {session.channelName}
                 </Link>
+                {session.orphaned ? "（保持なし）" : ""}
               </li>
             ))}
             {elsewhere.length > 3 && <li>ほか {formatNumber(elsewhere.length - 3)} 件</li>}
@@ -331,6 +337,9 @@ export function LivePage() {
                                   )}
                                 </>
                               )}
+                          {recording.orphaned && (
+                            <span className="live-stall-age">（保持なし）</span>
+                          )}
                         </td>
                         <td data-label="欠損">{detail ? `${formatNumber(detail.gapSummary.count)} 件` : "—"}</td>
                         <td data-label="内訳">

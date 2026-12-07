@@ -189,6 +189,17 @@ describe("Live sessions", () => {
     expect(document.title).toBe("⚠ 1 停止・2 処理停止 · Live sessions · Vorelis")
   })
 
+  it("marks sessions with no bot holding them as unrecoverable", async () => {
+    vi.mocked(api.recordings).mockResolvedValue([{ ...live, orphaned: true }])
+    await open("/live")
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000) })
+    const row = screen.getByRole("row", { name: /voice-a/ })
+    expect(row.textContent).toContain("保持なし")
+    const alert = screen.getByRole("alert")
+    expect(alert.textContent).toContain("ボットが保持していない録音が 1 件あります")
+    expect(within(alert).getByText(/保持なし/).textContent).toContain("（保持なし）")
+  })
+
   it("points at sessions running in another guild", async () => {
     vi.mocked(api.live).mockResolvedValue([{
       id: "r9", guildId: "g2", guildName: "Guild 2", channelId: "ch-b", channelName: "voice-b",

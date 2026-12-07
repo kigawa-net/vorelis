@@ -786,6 +786,54 @@ class MariaDbPersistenceTest {
     }
 
     @Test
+    fun `orphanedSessions picks live sessions with no live lease and counts them`() {
+        val liveStatuses = setOf(RecordingStatus.RECORDING, RecordingStatus.RECONNECTING, RecordingStatus.CONNECTING)
+        val now = databaseNow()
+        // Other tests leave live rows behind, so assert on relative growth, not absolute totals.
+        val orphanedBefore = persistence.sessions.countOrphanedSessions(liveStatuses, now)
+        val completedBefore = persistence.sessions.countOrphanedSessions(setOf(RecordingStatus.COMPLETED), now)
+        val guild = persistence.guilds.upsert(306u, "Guild")
+        var nextChannel = 1306uL
+        fun live(status: RecordingStatus): Pair<UUID, UUID> {
+            val channel = persistence.channels.upsert(guild.id, nextChannel++, "Channel")
+            val id = persistence.sessions.create(guild.id, channel.id).id
+            assertTrue(persistence.sessions.transition(id, RecordingStatus.IDLE, status))
+            return id to channel.id
+        }
+        fun expireLease(sessionId: UUID) {
+            execute(
+                "UPDATE recording_leases SET lease_until = UTC_TIMESTAMP(3) - INTERVAL 1 HOUR " +
+                    "WHERE session_id = UNHEX(REPLACE('$sessionId', '-', ''))",
+            )
+        }
+
+        val (held, heldChannel) = live(RecordingStatus.RECORDING)
+        assertTrue(persistence.leases.acquire(guild.id, heldChannel, held, "owner", lease))
+        val (expired, expiredChannel) = live(RecordingStatus.RECONNECTING)
+        assertTrue(persistence.leases.acquire(guild.id, expiredChannel, expired, "owner", lease))
+        expireLease(expired)
+        val (noLease, _) = live(RecordingStatus.CONNECTING)
+        // A completed session keeps its stale lease row in production: status still excludes it.
+        val (completed, completedChannel) = live(RecordingStatus.COMPLETED)
+        assertTrue(persistence.leases.acquire(guild.id, completedChannel, completed, "owner", lease))
+        expireLease(completed)
+
+        assertEquals(
+            setOf(expired, noLease),
+            persistence.sessions.orphanedSessions(listOf(held, expired, noLease, completed), now),
+        )
+        assertEquals(emptySet<UUID>(), persistence.sessions.orphanedSessions(emptyList(), now))
+        assertEquals(orphanedBefore + 2, persistence.sessions.countOrphanedSessions(liveStatuses, now))
+        // The COMPLETED fixture documents that status filtering is the caller's job:
+        // the metric only ever passes live statuses.
+        assertEquals(
+            completedBefore + 1,
+            persistence.sessions.countOrphanedSessions(setOf(RecordingStatus.COMPLETED), now),
+        )
+        assertEquals(0L, persistence.sessions.countOrphanedSessions(emptySet(), now))
+    }
+
+    @Test
     fun `counts running jobs that exceed the staleness threshold`() {
         val session = session(246u)
         val job = queue.enqueue(

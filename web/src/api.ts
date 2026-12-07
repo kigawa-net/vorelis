@@ -31,6 +31,8 @@ export interface RecordingSummary {
   participantCount: number
   /** Post-processing stopped progressing: no job left to run, so it needs operator attention. */
   stuck?: boolean
+  /** Still marked live but no bot process holds the channel lease: it will never resume. */
+  orphaned?: boolean
 }
 
 export interface LiveSession {
@@ -41,6 +43,8 @@ export interface LiveSession {
   channelName: string
   status: string
   startedAt: string | null
+  /** Still marked live but no bot process holds the channel lease: it will never resume. */
+  orphaned?: boolean
 }
 
 /** Post-processing that stopped progressing; the sidebar uses it to flag stalled recordings. */
