@@ -41,6 +41,12 @@ spec:
           env:
             - name: VORELIS_API_UPSTREAM
               value: {{ $apiUpstream | quote }}
+            # /grafana/ の proxy 先。Docker の組み込み DNS（127.0.0.11）とは違うため
+            # k8s ではクラスタ DNS の IP と FQDN を渡す。未配備なら /grafana/ だけ 502。
+            - name: VORELIS_GRAFANA_UPSTREAM
+              value: {{ .Values.web.grafanaUpstream | default (printf "grafana-vorelis.%s.svc.cluster.local:3000" .Release.Namespace) | quote }}
+            - name: VORELIS_NGINX_RESOLVER
+              value: {{ .Values.web.nginxResolver | default "10.96.0.10" | quote }}
           ports:
             - name: http
               containerPort: 8080

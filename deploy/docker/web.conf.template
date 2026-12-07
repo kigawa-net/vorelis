@@ -1,3 +1,14 @@
+# /grafana/ の proxy 先はリクエストごとに名前解決する。Grafana の Service が
+# 存在しなくても web は起動できるようにするため（設定時の解決だと起動失敗になる）。
+# 短縮名は nginx のリゾルバが searchドメインを参照しないため、k8s では FQDN を渡す。
+resolver ${VORELIS_NGINX_RESOLVER} valid=30s;
+
+# Grafana のライブ（WebSocket）配信のための Upgrade 継承。
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+
 server {
     listen 8080;
     root /usr/share/nginx/html;
@@ -8,6 +19,10 @@ server {
 
     # The API can issue multiple cookie chunks in one response.
     large_client_header_buffers 4 32k;
+
+    # リダイレクトは相対パスで返す。絶対化すると TLS終端の裏側で http:// と
+    # listenポート（8080）付きの URL になるため。
+    absolute_redirect off;
 
     location ~ ^/(?:api(?:/|$)|healthz$) {
         proxy_pass http://${VORELIS_API_UPSTREAM};
@@ -22,6 +37,62 @@ server {
         proxy_connect_timeout 5s;
         proxy_next_upstream error timeout http_502 http_503;
         proxy_next_upstream_tries 2;
+    }
+
+    # Grafana（vorelis 専用）。認可は API への auth_request サブリクエストで行い、
+    # 許可されたときだけ X-WEBAUTH-USER を Grafana の auth proxy に渡す。
+    location = /grafana {
+        return 301 /grafana/;
+    }
+
+    # auth_request のサブリクエストは GET固定・Cookie 継承でこの internalロケーションを叩く。
+    location = /_grafana_auth {
+        internal;
+        proxy_pass http://${VORELIS_API_UPSTREAM}/api/v1/grafana/auth;
+        proxy_set_header Host $http_host;
+        proxy_pass_request_body off;
+        proxy_set_header Content-Length "";
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_connect_timeout 5s;
+    }
+
+    location /grafana/ {
+        auth_request /_grafana_auth;
+        auth_request_set $grafana_user $upstream_http_x_webauth_user;
+        # 未ログインはログインへ回し、権限なしだけ403 を返す。
+        error_page 401 = @grafana_login;
+        error_page 403 = @grafana_forbidden;
+
+        set $vorelis_grafana ${VORELIS_GRAFANA_UPSTREAM};
+        proxy_pass http://$vorelis_grafana;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-WEBAUTH-USER $grafana_user;
+        proxy_hide_header X-WEBAUTH-USER;
+        # このロケーションで add_header を使うと server の継承が消えるので全部出し直す。
+        # CSP は Grafana がインラインのスタイル/スクリプトを使うためアプリ用より緩くする。
+        proxy_hide_header Content-Security-Policy;
+        proxy_hide_header Referrer-Policy;
+        proxy_hide_header X-Content-Type-Options;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+        proxy_connect_timeout 5s;
+
+        add_header X-Content-Type-Options nosniff always;
+        add_header Referrer-Policy no-referrer always;
+        add_header Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:; media-src 'self' data:; base-uri 'self'; object-src 'none'; frame-ancestors 'self'" always;
+    }
+
+    location @grafana_login {
+        # $uri はクエリを持たない。ログイン後の戻り先にダッシュボードの絞り込みは
+        # 引き継がれないが、相対パス以外を受け付けない safeRedirect と衝突しないこと。
+        return 302 /api/v1/auth/discord/login?redirect=$uri;
+    }
+
+    location @grafana_forbidden {
+        default_type text/plain;
+        return 403 "Grafana ダッシュボードはギルド管理者のみ利用できます";
     }
 
     location /assets/ {
