@@ -66,5 +66,5 @@
 | [0046](adr/0046-stt-accuracy.md) | 文字起こしの精度改善（GPU + 日本語特化モデル + VAD） |
 | [0047](adr/0047-processing-progress.md) | 録音詳細に後処理の進行状況を出す |
 | [0048](adr/0048-stuck-filter.md) | 録音一覧で停滞した後処理を絞り込む |
-| [0049](adr/0049-grafana-dashboard-access.md) | ダッシュボードの閲覧を Discord の管理権限で制御する |
 | [0049](adr/0049-requeue-processing.md) | 停滞した後処理を画面から再投入する |
+| [0050](adr/0050-grafana-dashboard-access.md) | ダッシュボードの閲覧を Discord の管理権限で制御する |
