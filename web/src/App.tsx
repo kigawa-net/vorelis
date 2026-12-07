@@ -88,10 +88,15 @@ function Shell() {
     }
   }, [])
 
+  // /live は Live 画面が停止数をタイトルに出すので、Shell 側は触らない。
   useEffect(() => {
+    if (pathname === "/live") return
     const label = pathname.startsWith("/recordings/") ? "録音詳細" : pageTitles[pathname]
-    document.title = label ? `${label} · Vorelis` : "Vorelis · 録音アーカイブ"
-  }, [pathname])
+    const base = label ? `${label} · Vorelis` : "Vorelis · 録音アーカイブ"
+    document.title = stuckSessions.length > 0
+      ? `⚠ ${formatNumber(stuckSessions.length)} 停止 · ${base}`
+      : base
+  }, [pathname, stuckSessions.length])
 
   // Counts next to "Live sessions" and the stall banner are best-effort: a failure (or a session
   // ending mid-request) must never break navigation.
@@ -115,6 +120,17 @@ function Shell() {
     }
   }, [pathname])
 
+  // Guild 別の件数（初出順）。停滞が複数 Guild にまたがっても 1 件目だけに誘導しない。
+  const stuckByGuild = (() => {
+    const groups = new Map<string, { guildId: string; guildName: string; count: number }>()
+    for (const session of stuckSessions) {
+      const existing = groups.get(session.guildId)
+      if (existing) existing.count += 1
+      else groups.set(session.guildId, { guildId: session.guildId, guildName: session.guildName, count: 1 })
+    }
+    return [...groups.values()]
+  })()
+
   return (
     <div className="shell">
       <a className="skip-link" href="#main-content">本文へスキップ</a>
@@ -134,11 +150,16 @@ function Shell() {
                 <NavLink to={{ pathname: item.to, search: navSearch }}
                   aria-label={item.to === "/live" && liveCount > 0
                     ? `${item.label}（録音中 ${liveCount} 件）`
-                    : undefined}>
+                    : item.to === "/recordings" && stuckSessions.length > 0
+                      ? `${item.label}（処理停止 ${stuckSessions.length} 件）`
+                      : undefined}>
                   <NavIcon name={item.icon} />
                   <span>{item.label}</span>
                   {item.to === "/live" && liveCount > 0 && (
                     <span className="nav-badge" aria-hidden="true">{liveCount}</span>
+                  )}
+                  {item.to === "/recordings" && stuckSessions.length > 0 && (
+                    <span className="nav-badge" aria-hidden="true">{formatNumber(stuckSessions.length)}</span>
                   )}
                 </NavLink>
               </li>
@@ -168,12 +189,21 @@ function Shell() {
             <span className="live-dot" aria-hidden="true" />
             <strong>処理が止まった録音が {formatNumber(stuckSessions.length)} 件</strong>
             <span>後処理が進んでいません。録音を再投入するか、原因を確認してください。</span>
-            <Link to={{
-              pathname: "/recordings",
-              search: new URLSearchParams({
-                guildId: stuckSessions[0].guildId, status: "stuck",
-              }).toString(),
-            }}>該当を開く</Link>
+            <ul className="live-banner-sessions">
+              {stuckByGuild.slice(0, 3).map(({ guildId, guildName, count }) => (
+                <li key={guildId}>
+                  <Link to={{
+                    pathname: "/recordings",
+                    search: new URLSearchParams({ guildId, status: "stuck" }).toString(),
+                  }}>
+                    {guildName}（{formatNumber(count)} 件）
+                  </Link>
+                </li>
+              ))}
+              {stuckByGuild.length > 3 && (
+                <li>ほか {formatNumber(stuckByGuild.length - 3)} Guild</li>
+              )}
+            </ul>
           </div>
         )}
         <Outlet />

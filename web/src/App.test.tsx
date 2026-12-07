@@ -115,15 +115,31 @@ describe("Recordings", () => {
   })
 
   it("warns about stalled recordings from any page and links to the filtered list", async () => {
-    vi.mocked(api.stuck).mockResolvedValue([{
-      id: "r9", guildId: "guild-two", guildName: "Guild 2", channelId: "ch-b", channelName: "voice-b",
-      status: "PROCESSING", endedAt: "2026-11-27T08:00:00Z",
-    }])
-    open("/live")
+    vi.mocked(api.stuck).mockResolvedValue([
+      {
+        id: "r9", guildId: "guild-two", guildName: "Guild 2", channelId: "ch-b", channelName: "voice-b",
+        status: "PROCESSING", endedAt: "2026-11-27T08:00:00Z",
+      },
+      {
+        id: "r10", guildId: "guild-two", guildName: "Guild 2", channelId: "ch-c", channelName: "voice-c",
+        status: "FINALIZING", endedAt: "2026-11-27T07:00:00Z",
+      },
+      {
+        id: "r11", guildId: "guild-one", guildName: "Guild 1", channelId: "ch-a", channelName: "voice-a",
+        status: "PROCESSING", endedAt: "2026-11-27T06:00:00Z",
+      },
+    ])
+    open("/transcripts")
     const banner = (await screen.findByText(/処理が止まった録音が/)).closest(".live-banner") as HTMLElement
     expect(banner.getAttribute("role")).toBe("alert")
-    expect(within(banner).getByRole("link", { name: "該当を開く" }).getAttribute("href"))
+    expect(within(banner).getByRole("link", { name: "Guild 2（2 件）" }).getAttribute("href"))
       .toBe("/recordings?guildId=guild-two&status=stuck")
+    expect(within(banner).getByRole("link", { name: "Guild 1（1 件）" }).getAttribute("href"))
+      .toBe("/recordings?guildId=guild-one&status=stuck")
+    // Sidebar and tab title also flag the stall.
+    const recordingsLink = await screen.findByRole("link", { name: /Recordings/ })
+    expect(recordingsLink.getAttribute("aria-label")).toBe("Recordings（処理停止 3 件）")
+    await waitFor(() => expect(document.title).toContain("3 停止"))
   })
 
   it("keeps navigation working when the stalled overview cannot be loaded", async () => {
