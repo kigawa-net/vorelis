@@ -94,7 +94,7 @@ function Shell() {
     const label = pathname.startsWith("/recordings/") ? "録音詳細" : pageTitles[pathname]
     const base = label ? `${label} · Vorelis` : "Vorelis · 録音アーカイブ"
     document.title = stuckSessions.length > 0
-      ? `⚠ ${formatNumber(stuckSessions.length)} 停止 · ${base}`
+      ? `⚠ ${formatNumber(stuckSessions.length)} 処理停止 · ${base}`
       : base
   }, [pathname, stuckSessions.length])
 

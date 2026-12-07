@@ -139,7 +139,7 @@ describe("Recordings", () => {
     // Sidebar and tab title also flag the stall.
     const recordingsLink = await screen.findByRole("link", { name: /Recordings/ })
     expect(recordingsLink.getAttribute("aria-label")).toBe("Recordings（処理停止 3 件）")
-    await waitFor(() => expect(document.title).toContain("3 停止"))
+    await waitFor(() => expect(document.title).toContain("3 処理停止"))
   })
 
   it("keeps navigation working when the stalled overview cannot be loaded", async () => {

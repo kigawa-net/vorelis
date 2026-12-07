@@ -171,6 +171,24 @@ describe("Live sessions", () => {
     expect(document.title).toBe("Live sessions · Vorelis")
   })
 
+  it("surfaces stuck post-processing in the tab title, combined with reception stalls", async () => {
+    vi.mocked(api.stuck).mockResolvedValue([
+      {
+        id: "r9", guildId: "g1", guildName: "Guild 1", channelId: "ch-a", channelName: "voice-a",
+        status: "PROCESSING", endedAt: "2026-01-01T00:00:00Z",
+      },
+      {
+        id: "r10", guildId: "g1", guildName: "Guild 1", channelId: "ch-a", channelName: "voice-a",
+        status: "FINALIZING", endedAt: "2026-01-01T00:00:00Z",
+      },
+    ])
+    await open("/live")
+    expect(document.title).toBe("⚠ 2 処理停止 · Live sessions · Vorelis")
+    // A reception stall appears alongside, with its own term.
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000) })
+    expect(document.title).toBe("⚠ 1 停止・2 処理停止 · Live sessions · Vorelis")
+  })
+
   it("points at sessions running in another guild", async () => {
     vi.mocked(api.live).mockResolvedValue([{
       id: "r9", guildId: "g2", guildName: "Guild 2", channelId: "ch-b", channelName: "voice-b",

@@ -47,14 +47,16 @@ export const loadLive = async ({ request }: LoaderFunctionArgs) => {
   const stalledOnly = new URL(request.url).searchParams.get("stalled") === "1"
   // The list endpoint is summary-only; fetch details for the (few) active sessions so the page can
   // show live progress (segments, tracks, gaps). A session may finish between the two calls.
-  const [details, live] = await Promise.all([
+  const [details, live, stuck] = await Promise.all([
     Promise.all(
       list.recordings.map((recording) => api.recording(recording.id, request.signal).catch(() => null)),
     ),
-    // The overview of other guilds is a nicety; never fail the page because of it.
+    // The overviews of other guilds and stalled post-processing are a nicety;
+    // never fail the page because of them.
     api.live(request.signal).catch(() => []),
+    api.stuck(request.signal).catch(() => []),
   ])
-  return { ...list, details, live, stalledOnly }
+  return { ...list, details, live, stuck, stalledOnly }
 }
 export const loadTranscripts = ({ request }: LoaderFunctionArgs) =>
   loadList(request, { hasTranscript: true }, transcriptPageSize + 1, transcriptPageSize)
@@ -101,7 +103,7 @@ function GuildPicker({ guilds, guildId, keep = [] }: {
 }
 
 export function LivePage() {
-  const { guilds, guildId, recordings, channels, details, stalledOnly, live } = useLoaderData<typeof loadLive>()
+  const { guilds, guildId, recordings, channels, details, stalledOnly, live, stuck } = useLoaderData<typeof loadLive>()
   const [, setSearchParams] = useSearchParams()
   const revalidator = useRevalidator()
   const [now, setNow] = useState(() => Date.now())
@@ -206,12 +208,16 @@ export function LivePage() {
     ...(stalledOnly ? { stalled: "1" } : {}),
   }).toString()
 
-  // Surface stalls in the tab title so they are visible while another tab is in front.
+  // Surface stalls and stuck post-processing in the tab title so they are visible while another
+  // tab is in front. "停止" is a stalled live reception on this page; "処理停止" is post-processing
+  // that stopped progressing (same term as the Shell banner on other pages).
+  const stuckCount = stuck.length
   useEffect(() => {
-    document.title = stalledCount > 0
-      ? `⚠ ${formatNumber(stalledCount)} 停止 · Live sessions · Vorelis`
-      : "Live sessions · Vorelis"
-  }, [stalledCount])
+    const stalled = stalledCount > 0 ? `${formatNumber(stalledCount)} 停止` : null
+    const processing = stuckCount > 0 ? `${formatNumber(stuckCount)} 処理停止` : null
+    const warning = [stalled, processing].filter((part) => part != null).join("・")
+    document.title = warning ? `⚠ ${warning} · Live sessions · Vorelis` : "Live sessions · Vorelis"
+  }, [stalledCount, stuckCount])
 
   return (
     <>
