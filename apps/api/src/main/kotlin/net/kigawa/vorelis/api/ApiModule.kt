@@ -27,6 +27,7 @@ import io.ktor.server.routing.Route
 import io.ktor.server.routing.RoutingContext
 import io.ktor.server.routing.delete
 import io.ktor.server.routing.get
+import io.ktor.server.routing.post
 import io.ktor.server.routing.put
 import io.ktor.server.request.receiveText
 import kotlinx.serialization.json.JsonPrimitive
@@ -96,6 +97,7 @@ internal fun Application.apiModule(
     rateLimiter: RateLimiter = RateLimiter(),
     trustedProxyHops: Int = 0,
     deletions: RecordingDeletionQueue = RecordingDeletionQueue.Unconfigured,
+    requeues: RecordingRequeue = RecordingRequeue.Unconfigured,
     policies: PolicyStore = PolicyStore.Unconfigured,
     settings: SettingsResponse = SettingsResponse.fromEnvironment(emptyMap()),
     tracer: io.opentelemetry.api.trace.Tracer? = null,
@@ -291,6 +293,28 @@ internal fun Application.apiModule(
                         buildJsonObject { put("recordingId", id.toString()) })
                 }
                 call.respond(HttpStatusCode.Accepted, DeletionAcceptedResponse("accepted"))
+            }
+            // Stalled or permanently failed post-processing is otherwise only fixable by hand in processing_jobs.
+            authenticatedPost(reads, "/recordings/{id}/requeue", tokens, cookies, audit) { session ->
+                requireSameOrigin(call, web)
+                val id = parseUuid(call.parameters["id"])
+                val queued = withContext(Dispatchers.IO) {
+                    val recording = reads.authorizedRecording(id, session)
+                    val queued = requeues.request(id, recording.status, reads.jobs(id))
+                    if (queued.isEmpty()) {
+                        throw ApiFailure(
+                            HttpStatusCode.Conflict, "nothing_to_requeue",
+                            "No stalled or failed job to requeue for this recording",
+                        )
+                    }
+                    audit.record(recording.guildId, session.userId.toULongOrNull(), AuditActions.RECORDING_REQUEUED,
+                        buildJsonObject {
+                            put("recordingId", id.toString())
+                            put("jobTypes", queued.joinToString(","))
+                        })
+                    queued
+                }
+                call.respond(HttpStatusCode.Accepted, RequeueAcceptedResponse("accepted", queued))
             }
             authenticatedGet(reads, "/recordings/{id}/transcript", tokens, cookies, audit) { session ->
                 val id = parseUuid(call.parameters["id"])
@@ -495,6 +519,17 @@ private fun Route.authenticatedDelete(
     handler: suspend RoutingContext.(SessionClaims) -> Unit,
 ) {
     delete(path) { authenticated(reads, path, tokens, cookies, audit, handler) }
+}
+
+private fun Route.authenticatedPost(
+    reads: RecordingReads,
+    path: String,
+    tokens: SessionTokens,
+    cookies: AuthCookies,
+    audit: SafeAuditSink,
+    handler: suspend RoutingContext.(SessionClaims) -> Unit,
+) {
+    post(path) { authenticated(reads, path, tokens, cookies, audit, handler) }
 }
 
 private suspend fun RoutingContext.authenticated(

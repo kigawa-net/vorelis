@@ -18,6 +18,7 @@ vi.mock("./api", async (importOriginal) => ({
     summary: vi.fn(),
     chat: vi.fn(),
     deleteRecording: vi.fn(),
+    requeueRecording: vi.fn(),
     exportContentUrl: (rid: string, eid: string, download = false) =>
       `/api/v1/recordings/${rid}/exports/${eid}/content${download ? "?download=1" : ""}`,
   },
@@ -84,6 +85,7 @@ beforeEach(() => {
   vi.mocked(api.summary).mockResolvedValue({ model: "meeting-model", markdown: "議題を確認した。", createdAt: summary.endedAt! })
   vi.mocked(api.chat).mockResolvedValue([])
   vi.mocked(api.deleteRecording).mockResolvedValue({ status: "accepted" })
+  vi.mocked(api.requeueRecording).mockResolvedValue({ status: "accepted", queued: ["MIX_AUDIO"] })
 })
 
 afterEach(() => {
@@ -494,6 +496,50 @@ describe("Recording detail", () => {
     const pipeline = await screen.findByRole("region", { name: "処理の進行状況" })
     expect(within(pipeline).getAllByText("文字起こし")).toHaveLength(1)
     expect(within(pipeline).getByText(/再試行待ち（3\/5 回/)).toBeTruthy()
+  })
+
+  it("offers to requeue a failed stage and reports what was queued", async () => {
+    vi.mocked(api.recording).mockResolvedValue({
+      ...detail,
+      status: "PROCESSING",
+      endedAt: null,
+      jobs: [{ type: "MIX_AUDIO", status: "FAILED", attempts: 5, maxAttempts: 5, runAt: summary.endedAt!, failed: true }],
+    })
+    open("/recordings/recording-1")
+    const bar = await screen.findByRole("group", { name: "処理の再投入" })
+    const button = within(bar).getByRole("button", { name: "処理を再投入" })
+    fireEvent.click(button)
+    await waitFor(() => expect(api.requeueRecording).toHaveBeenCalledWith("recording-1"))
+    expect((await within(bar).findByRole("status")).textContent).toBe("再投入しました（音声のミックス）")
+    expect(button.hasAttribute("disabled")).toBe(false)
+  })
+
+  it("reports a conflict instead of requeueing when there is nothing to do", async () => {
+    vi.mocked(api.requeueRecording).mockRejectedValue(new ApiError(409, "nothing_to_requeue", "Nothing to requeue"))
+    vi.mocked(api.recording).mockResolvedValue({
+      ...detail,
+      status: "PROCESSING",
+      endedAt: null,
+      jobs: [{ type: "MIX_AUDIO", status: "FAILED", attempts: 5, maxAttempts: 5, runAt: summary.endedAt!, failed: true }],
+    })
+    open("/recordings/recording-1")
+    fireEvent.click(await screen.findByRole("button", { name: "処理を再投入" }))
+    const bar = await screen.findByRole("group", { name: "処理の再投入" })
+    await waitFor(() => expect(within(bar).getByRole("status").textContent)
+      .toContain("再投入できるジョブがありません"))
+    expect(router?.state.location.pathname).toBe("/recordings/recording-1")
+  })
+
+  it("does not offer a requeue while a job is still running", async () => {
+    vi.mocked(api.recording).mockResolvedValue({
+      ...detail,
+      status: "PROCESSING",
+      endedAt: null,
+      jobs: [{ type: "MIX_AUDIO", status: "RUNNING", attempts: 1, maxAttempts: 5, runAt: summary.endedAt!, failed: false }],
+    })
+    open("/recordings/recording-1")
+    await screen.findByRole("region", { name: "処理の進行状況" })
+    expect(screen.queryByRole("group", { name: "処理の再投入" })).toBeNull()
   })
 
   it("omits the pipeline section when the server sends no jobs", async () => {

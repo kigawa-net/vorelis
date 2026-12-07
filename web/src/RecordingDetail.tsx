@@ -124,6 +124,26 @@ export function RecordingDetailPage() {
     trackNames.set(track.id, track.displayName || `ユーザー ${track.userId}`)
   }
 
+  const canRequeue = stuck || jobFailed
+  const [requeueing, setRequeueing] = useState(false)
+  const [requeueMessage, setRequeueMessage] = useState("")
+
+  async function requeue() {
+    setRequeueing(true)
+    setRequeueMessage("")
+    try {
+      const result = await api.requeueRecording(recording.id)
+      setRequeueMessage(`再投入しました（${result.queued.map((type) => jobLabels[type] ?? type).join("、")}）`)
+      await revalidator.revalidate()
+    } catch (error) {
+      setRequeueMessage(error instanceof ApiError && error.status === 409
+        ? "再投入できるジョブがありません。処理が進んでいるか、失敗した工程が無い可能性があります。"
+        : "再投入に失敗しました。時間をおいて再試行してください。")
+    } finally {
+      setRequeueing(false)
+    }
+  }
+
   const stalledTrackCount = activeLabel
     ? recording.tracks.filter((track) => trackProgress.get(track.id)?.advanced === false).length
     : 0
@@ -159,6 +179,16 @@ export function RecordingDetailPage() {
             終了から {formatNumber(Math.floor((now - Date.parse(recording.endedAt!)) / 60_000))} 分経過しましたが、
             実行中のジョブがありません。運用手順（docs/operations/monitoring.md）の「処理中のまま止まった録音」を参照してください。
           </span>
+        </div>
+      )}
+      {(canRequeue || requeueMessage) && (
+        <div className="requeue-bar" role="group" aria-label="処理の再投入">
+          {canRequeue && (
+            <button type="button" className="primary" disabled={requeueing} onClick={() => void requeue()}>
+              {requeueing ? "再投入中…" : "処理を再投入"}
+            </button>
+          )}
+          <span role="status">{requeueMessage}</span>
         </div>
       )}
       {activeLabel && stalledTrackCount > 0 && (
@@ -301,7 +331,7 @@ function JobPipeline({ jobs, now }: { jobs: RecordingJob[]; now: number }) {
       </ol>
       {stages.some((job) => job.failed) && (
         <p className="error" role="alert">
-          失敗した工程があります。運用手順（docs/operations/monitoring.md）に沿ってジョブを再投入してください。
+          失敗した工程があります。上の「処理を再投入」から再実行するか、運用手順（docs/operations/monitoring.md）を参照してください。
         </p>
       )}
     </section>

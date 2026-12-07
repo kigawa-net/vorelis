@@ -45,7 +45,7 @@ fun main() {
                         apiModule(
                             config.web, authorization, tokens, oauth, MariaDbRecordingReads(db), metrics,
                             RepositoryAuditSink(db.auditLogs), RateLimiter(config.rateLimit), config.rateLimit.trustedProxyHops,
-                            JobRecordingDeletionQueue(db.jobs), MariaDbPolicyStore(db),
+                            JobRecordingDeletionQueue(db.jobs), JobRecordingRequeue(db.jobs), MariaDbPolicyStore(db),
                             SettingsResponse.fromEnvironment(System.getenv(), SettingsResponse.currentVersion()),
                             tracer = tracing.tracer, signDownload = storage::presignedGetUrl, loadExport = storage::get,
                             exportRange = object : ExportRangeReader {

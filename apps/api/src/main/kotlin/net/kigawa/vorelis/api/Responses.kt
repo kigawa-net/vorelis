@@ -106,7 +106,8 @@ internal data class JobResponse(
 ) {
     constructor(job: net.kigawa.vorelis.persistence.Job) : this(
         job.type, job.status.name, job.attempts, job.maxAttempts, job.runAt.toString(),
-        job.status == net.kigawa.vorelis.persistence.JobStatus.FAILED && job.attempts >= job.maxAttempts,
+        // FAILED is terminal either way: failPermanently() ends a job before the attempt limit too.
+        job.status == net.kigawa.vorelis.persistence.JobStatus.FAILED,
     )
 }
 
@@ -172,6 +173,9 @@ internal data class ExportResponse(
 
 @Serializable
 internal data class DeletionAcceptedResponse(val status: String)
+
+@Serializable
+internal data class RequeueAcceptedResponse(val status: String, val queued: List<String>)
 
 @Serializable
 internal data class DownloadResponse(val url: String, val expiresInSeconds: Long)

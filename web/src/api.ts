@@ -206,6 +206,11 @@ async function put<T>(path: string, body: unknown): Promise<T> {
   return response.ok ? response.json() : fail(response)
 }
 
+async function post<T>(path: string): Promise<T> {
+  const response = await fetch(apiBase + "/api/v1" + path, { method: "POST", credentials: "include" })
+  return response.ok ? response.json() : fail(response)
+}
+
 async function get<T>(path: string, signal: AbortSignal): Promise<T> {
   const response = await fetch(apiBase + "/api/v1" + path, { credentials: "include", signal })
   return response.ok ? response.json() : fail(response)
@@ -256,6 +261,9 @@ export const api = {
   /** Requests deletion; the server answers 202 and a worker removes audio and rows asynchronously. */
   deleteRecording: (id: string) =>
     del<{ status: string }>(`/recordings/${encodeURIComponent(id)}`),
+  /** Puts a stalled or failed post-processing job back on the queue; 409 when there is nothing to requeue. */
+  requeueRecording: (id: string) =>
+    post<{ status: string; queued: string[] }>(`/recordings/${encodeURIComponent(id)}/requeue`),
   transcript: (id: string, signal: AbortSignal) =>
     get<Transcript>(`/recordings/${encodeURIComponent(id)}/transcript`, signal),
   summary: (id: string, signal: AbortSignal) =>

@@ -55,9 +55,9 @@ scrape_configs:
 | `VorelisVoiceConnectionLost` | セッションあり・VC 接続なし（5 分） | bot の状態を確認。再接続の上限に達した可能性 |
 | `VorelisJobBacklog` | 待機ジョブ > 50（10 分） | ワーカー不足か失敗の滞留。種別ごとの失敗を確認 |
 | `VorelisJobFailures` | 種別ごとの失敗 > 0.1/s（10 分） | `last_error` と依存サービスを確認 |
-| `VorelisJobPermanentlyFailed` | 恒久失敗 > 0（1 時間） | 再試行で直らない失敗。録音の出力が欠けるため `last_error` を確認して原因を直す |
+| `VorelisJobPermanentlyFailed` | 恒久失敗 > 0（1 時間） | 再試行で直らない失敗。録音の出力が欠けるため `last_error` を確認して原因を直す。原因が直ったら録音詳細の「処理を再投入」で再実行する |
 | `VorelisJobPermanentlyFailed{type="MIX_AUDIO"}` | ミックスだけが極端に短い | 話者ごとの無音区間が詰められ、録音の一部しか保存されない（ADR 0002）。`RecordingTruncatedException` は再試行で直らないので、保存は行わず FAILED にする |
-| `VorelisSessionsStuckProcessing` | PROCESSING で処理ジョブ無し > 0（15 分） | ワーカー停止や lease 喪失で取り残されたセッション。Web の録音一覧で「処理が止まった」を選び、録音詳細の「処理の進行状況」で止まった工程を確認して MIX_AUDIO を再投入する |
+| `VorelisSessionsStuckProcessing` | PROCESSING で処理ジョブ無し > 0（15 分） | ワーカー停止や lease 喪失で取り残されたセッション。Web の録音一覧で「処理が止まった」を選び、録音詳細の「処理を再投入」ボタンを押す（[ADR 0049](../adr/0049-requeue-processing.md)）。直らなければ `processing_jobs` を確認する |
 | `VorelisJobRunningTooLong` | 1 時間超 RUNNING のジョブ > 0（15 分） | LLM/STT の上流が無応答でハンドラが返っていない。LiteLLM(vLLM)・STT の稼働と `last_error` / `attempts` を確認。上流復旧後に再試行で完了するが、必要なら新キーで再投入する（同一キーは再実行されない） |
 | `VorelisUploadFailures` | 失敗 > 0.2/s（10 分） | バケット・認証・エンドポイント・ネットワーク。スプールは消えないのでデータは残る |
 | `VorelisJobDurationSlow` | p95 > 300 秒（15 分） | ffmpeg・STT の待ち・DB 遅延 |

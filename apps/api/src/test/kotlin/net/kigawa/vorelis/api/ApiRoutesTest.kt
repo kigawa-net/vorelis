@@ -253,9 +253,11 @@ class ApiRoutesTest {
         assertEquals(listOf(ExportResponse(reads.exportA)), detail.exports)
         assertEquals(reads.gapsA.map(::GapResponse), detail.gaps)
         assertEquals(GapSummaryResponse(2, 2_040, 2_000), detail.gapSummary)
-        assertEquals(listOf("MIX_AUDIO"), detail.jobs.map { it.type })
-        assertEquals("COMPLETED", detail.jobs.single().status)
-        assertEquals(false, detail.jobs.single().failed)
+        assertEquals(listOf("MIX_AUDIO", "GENERATE_SUMMARY"), detail.jobs.map { it.type })
+        assertEquals("COMPLETED", detail.jobs[0].status)
+        assertEquals(false, detail.jobs[0].failed)
+        assertEquals("FAILED", detail.jobs[1].status)
+        assertEquals(true, detail.jobs[1].failed)
         assertEquals(null, detail.gaps[1].trackId)
         // Additive fields: the raw JSON carries them under stable names, and a session without gaps has an empty summary.
         val raw = client.get(a) { bearerAuth(session) }.bodyAsText()
@@ -472,6 +474,11 @@ class ApiRoutesTest {
             Job(
                 UUID.randomUUID(), JobTypes.MIX_AUDIO, kotlinx.serialization.json.JsonPrimitive("payload"), "k",
                 JobStatus.COMPLETED, now, null, null, 1, 5, null, recordingA.id,
+            ),
+            // failPermanently() ends a job before the attempt limit, so FAILED alone must read as failed.
+            Job(
+                UUID.randomUUID(), JobTypes.GENERATE_SUMMARY, kotlinx.serialization.json.JsonPrimitive("payload"), "k2",
+                JobStatus.FAILED, now, null, null, 1, 5, "boom", recordingA.id,
             ),
         ) else emptyList()
         override fun transcript(sessionId: UUID) = null
