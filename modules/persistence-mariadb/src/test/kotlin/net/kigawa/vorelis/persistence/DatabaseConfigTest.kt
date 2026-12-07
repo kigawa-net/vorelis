@@ -18,6 +18,8 @@ class DatabaseConfigTest {
         val hikari = config.hikariConfig()
         assertEquals(5, hikari.maximumPoolSize)
         assertEquals(2, hikari.minimumIdle)
+        // Failover 後に旧 primary へ張り付いた接続を速やかに捨てる。
+        assertEquals(60_000, hikari.maxLifetime)
     }
 
     @Test

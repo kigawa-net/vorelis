@@ -19,7 +19,7 @@ class OpusPackToOggTest {
 
         val result = OpusPackToOgg.convert(listOf(second, first), output)
 
-        assertEquals(OpusPackToOgg.Result(3, 0, 0, 500), result)
+        assertEquals(OpusPackToOgg.Result(3, 0, 0, 500, listOf(500L, 540L, 580L)), result)
         val audio = readOggPages(Files.readAllBytes(output)).drop(2)
         assertEquals(listOf(1, 2, 3), audio.map { it.payload[1].toInt() })
         assertEquals(listOf(960L, 1920L, 2880L), audio.map { it.granule })
@@ -32,12 +32,25 @@ class OpusPackToOggTest {
 
         val result = OpusPackToOgg.convert(listOf(pack), output, preserveGaps = true)
 
-        assertEquals(OpusPackToOgg.Result(2, 0, 0, 0), result)
+        assertEquals(OpusPackToOgg.Result(2, 0, 0, 0, listOf(0L, 20L, 40L, 60L, 80L, 100L)), result)
         val audio = readOggPages(Files.readAllBytes(output)).drop(2)
         // 0 ms and 100 ms packets plus four 20 ms silence packets at 20..80 ms.
         assertEquals(6, audio.size)
         assertEquals(listOf(960L, 1920L, 2880L, 3840L, 4800L, 5760L), audio.map { it.granule })
         assertEquals(listOf(0, 0xff, 0xff, 0xff, 0xff, 1), audio.map { it.payload[1].toInt() and 0xff })
+    }
+
+    @Test
+    fun `dense mode without gaps maps frame times back to session times`() {
+        val pack = writePack("input.opuspack", taggedPacket(1, 100, 1), taggedPacket(1, 0, 0))
+        val output = directory.resolve("out.ogg")
+
+        val result = OpusPackToOgg.convert(listOf(pack), output)
+
+        assertEquals(OpusPackToOgg.Result(2, 0, 0, 0, listOf(0L, 100L)), result)
+        val audio = readOggPages(Files.readAllBytes(output)).drop(2)
+        assertEquals(2, audio.size)
+        assertEquals(listOf(960L, 1920L), audio.map { it.granule })
     }
 
     @Test
@@ -63,7 +76,7 @@ class OpusPackToOggTest {
 
         val result = OpusPackToOgg.convert(listOf(pack), output)
 
-        assertEquals(OpusPackToOgg.Result(2, 1, 1, 0), result)
+        assertEquals(OpusPackToOgg.Result(2, 1, 1, 0, listOf(0L, 40L)), result)
         assertEquals(2, result.skippedRecords)
         val audio = readOggPages(Files.readAllBytes(output)).drop(2)
         assertEquals(listOf(0, 2), audio.map { it.payload[1].toInt() })
