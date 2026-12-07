@@ -207,6 +207,19 @@ describe("Recordings", () => {
     expect(screen.getByRole("link", { name: "Search" }).getAttribute("href")).toBe("/search?guildId=guild-two")
   })
 
+  it("hides the Dashboard link from users without manage permission", async () => {
+    open("/recordings")
+    await screen.findByRole("row", { name: /音声会議/ })
+    expect(screen.queryByRole("link", { name: "Dashboard" })).toBeNull()
+  })
+
+  it("links guild managers to the Grafana dashboard", async () => {
+    vi.mocked(api.me).mockResolvedValue({ userId: "user-1", guilds, manageGuildIds: [guilds[0].id] })
+    open("/recordings")
+    const link = await screen.findByRole("link", { name: "Dashboard" })
+    expect(link.getAttribute("href")).toBe("/grafana/")
+  })
+
   it("filters recordings by status and keeps the filter in the URL", async () => {
     open("/recordings?guildId=guild-one&status=failed")
     const failed = await screen.findByRole("button", { name: "失敗" })

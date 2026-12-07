@@ -146,7 +146,9 @@ internal fun Application.apiModule(
     val cookies = AuthCookies(web.secureCookies)
     intercept(ApplicationCallPipeline.Plugins) {
         val path = call.request.path()
-        if (path == "/healthz" || path == "/metrics") return@intercept
+        // /grafana/auth は nginx の auth_request が Grafana の全リクエストごとに呼ぶ内部判定。
+        // 1 リクエスト 1 回の HMAC 検証（権限ありの場合のみ DB 1 クエリ）なので上限対象外にする。
+        if (path == "/healthz" || path == "/metrics" || path == "/api/v1/grafana/auth") return@intercept
         val session = readSession(call, tokens, cookies)
         val decision = if (session != null) {
             rateLimiter.checkUser(session.userId)
@@ -179,6 +181,21 @@ internal fun Application.apiModule(
         }
         route("/api/v1") {
             discordAuthRoutes(web, authorization, tokens, oauth, reads, cookies, audit)
+            // nginx auth_request が /grafana/ の毎リクエストで叩く内部判定（GET・Cookie のみ）。
+            // 204 のときだけ X-WEBAUTH-USER を返し、nginx がそれを Grafana の auth proxy へ渡す。
+            // 許可条件は「Bot を知る Guild のいずれかで MANAGE_GUILD/ADMINISTRATOR を持つ」。
+            get("/grafana/auth") {
+                val token = readSession(call, tokens, cookies) ?: throw ApiFailure(
+                    HttpStatusCode.Unauthorized, "unauthorized", "A valid session is required",
+                )
+                val session = resolveMembership(reads, token)
+                if (session.manageGuildIds.isEmpty()) {
+                    audit.denied(session, "/api/v1/grafana/auth", Denial("grafana_not_manage"))
+                    throw ApiFailure(HttpStatusCode.Forbidden, "forbidden", "Access denied")
+                }
+                call.response.header("X-WEBAUTH-USER", session.userId)
+                call.respond(HttpStatusCode.NoContent)
+            }
             authenticatedGet(reads, "/me", tokens, cookies, audit) { session ->
                 val guilds = withContext(Dispatchers.IO) {
                     reads.guildsByIds(session.guildIds.mapTo(mutableSetOf(), UUID::fromString))
