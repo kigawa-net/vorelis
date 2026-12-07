@@ -44,6 +44,9 @@ web:
   enabled: false
   image: vorelis-web:local
   replicas: 1
+  # /grafana/ の proxy 先と nginx のリゾルバ。空なら chart が release の namespace から推定する。
+  grafanaUpstream: ""
+  nginxResolver: ""
   ingress:
     enabled: false
     className: ""

@@ -80,6 +80,20 @@ class ApiRoutesTest {
     }
 
     @Test
+    fun `grafana auth gate admits only guild managers and names the caller`() = withApi {
+        assertError(client.get("/api/v1/grafana/auth"), HttpStatusCode.Unauthorized, "unauthorized")
+        val allowed = client.get("/api/v1/grafana/auth") { bearerAuth(session) }
+        assertEquals(HttpStatusCode.NoContent, allowed.status)
+        assertEquals("42", allowed.headers["X-WEBAUTH-USER"])
+        val member = tokens.issue("42", setOf(reads.guildA.id.toString()))
+        assertError(
+            client.get("/api/v1/grafana/auth") { bearerAuth(member) },
+            HttpStatusCode.Forbidden,
+            "forbidden",
+        )
+    }
+
+    @Test
     fun `lists paginate and reject unauthorized guilds or malformed input`() = withApi {
         val response = client.get("/api/v1/recordings?guildId=${reads.guildA.id}&limit=7&offset=3") { bearerAuth(session) }
         assertEquals(HttpStatusCode.OK, response.status)

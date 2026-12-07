@@ -15,7 +15,7 @@ import { loadSearch, SearchPage } from "./Search"
 import { loadSettings, SettingsPage } from "./Settings"
 import { loginPath, visit } from "./navigation"
 
-type IconName = "recordings" | "live" | "transcripts" | "search" | "channels" | "audit" | "settings"
+type IconName = "recordings" | "live" | "transcripts" | "search" | "channels" | "audit" | "settings" | "dashboards"
 
 const navItems: { to: string; label: string; icon: IconName }[] = [
   { to: "/recordings", label: "Recordings", icon: "recordings" },
@@ -35,6 +35,7 @@ const iconPaths: Record<IconName, ReactNode> = {
   channels: <path d="M9 4 7 20M17 4l-2 16M4 9h16M3 15h16" />,
   audit: <><path d="M12 3l7 3v5c0 4.5-2.8 8-7 10-4.2-2-7-5.5-7-10V6z" /><path d="m9 12 2 2 4-4" /></>,
   settings: <><circle cx="12" cy="12" r="3" /><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9 17 7M7 17l-2.1 2.1" /></>,
+  dashboards: <><path d="M3 3v18h18" /><path d="M7 16v-5M12 16V7M17 16V9" /></>,
 }
 
 function NavIcon({ name }: { name: IconName }) {
@@ -63,6 +64,26 @@ function Shell() {
   // Keep the selected Guild when switching sections so lists and search do not reset to another one.
   const navSearch = guildId ? new URLSearchParams({ guildId }).toString() : ""
   const [liveCount, setLiveCount] = useState(0)
+  // Dashboard（Grafana）は Guild 管理者のみ開ける。権限の判定は API 側でも行うので、
+  // ここではナビに出すかどうかだけを見る（失敗してもナビ全体は壊さない）。
+  const [canManage, setCanManage] = useState(false)
+
+  useEffect(() => {
+    let cancelled = false
+    const controller = new AbortController()
+    void (async () => {
+      try {
+        const me = await api.me(controller.signal)
+        if (!cancelled) setCanManage((me.manageGuildIds ?? []).length > 0)
+      } catch {
+        if (!cancelled) setCanManage(false)
+      }
+    })()
+    return () => {
+      cancelled = true
+      controller.abort()
+    }
+  }, [])
 
   useEffect(() => {
     const label = pathname.startsWith("/recordings/") ? "録音詳細" : pageTitles[pathname]
@@ -118,6 +139,14 @@ function Shell() {
                 </NavLink>
               </li>
             ))}
+            {canManage && (
+              <li>
+                <a href="/grafana/">
+                  <NavIcon name="dashboards" />
+                  <span>Dashboard</span>
+                </a>
+              </li>
+            )}
           </ul>
         </nav>
       </aside>
