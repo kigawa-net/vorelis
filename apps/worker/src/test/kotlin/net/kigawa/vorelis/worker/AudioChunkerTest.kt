@@ -102,6 +102,23 @@ class AudioChunkerTest {
         assertTrue(chunks.sumOf { it.durationMillis } in 4_900L..5_100L)
     }
 
+    @Test
+    fun `dense track times map back onto the session timeline`() {
+        // 2 パケット (0 ms, 100 ms) を詰めた密な音声。20 ms 単位で対応する。
+        val mapping = listOf(0L, 100L)
+
+        assertEquals(0L, denseToSession(0, mapping))
+        assertEquals(10L, denseToSession(10, mapping))
+        assertEquals(100L, denseToSession(20, mapping))
+        assertEquals(115L, denseToSession(35, mapping))
+        // 範囲外は両端に丸める。
+        assertEquals(0L, denseToSession(-5, mapping))
+        assertEquals(119L, denseToSession(39, mapping))
+        assertEquals(100L, denseToSession(10_000, mapping))
+        // 写像が無ければ恒等写像。
+        assertEquals(42L, denseToSession(42, emptyList()))
+    }
+
     private fun isAvailable(command: String): Boolean = try {
         runCommand(command, "-version")
         true

@@ -122,7 +122,6 @@ class TranscribeAudioHandler(
             logger.warn("Track {} of session {} has no segments; skipping transcription", trackId, sessionId)
             return
         }
-        val offset = segments.first().startMillis
 
         val temp = Files.createTempDirectory("vorelis-stt-track-")
         try {
@@ -131,17 +130,21 @@ class TranscribeAudioHandler(
                 Files.write(temp.resolve("$index.opuspack"), storage.get(ObjectKey.parse(segment.objectKey)))
             }
             val ogg = temp.resolve("track.ogg")
-            val written = runInterruptible { OpusPackToOgg.convert(packs, ogg, preserveGaps = true).writtenRecords }
-            if (written == 0) {
+            // 話者の発話だけを詰めた密な音声にする。無音の多いままだとチャンク転写で
+            // 後半が打ち切られ、取りこぼしになる（2026-12-07 実測: mixed 78.6% に対し
+            // per-track 65.8%）。密な音声の時刻は denseToSessionMillis で戻す。
+            val conversion = runInterruptible { OpusPackToOgg.convert(packs, ogg) }
+            if (conversion.writtenRecords == 0) {
                 logger.warn("Track {} of session {} has no audio packets; skipping transcription", trackId, sessionId)
                 return
             }
             val result = transcribeAudio(Files.readAllBytes(ogg), "track.ogg")
             coroutineContext.ensureActive()
+            val denseTimeline = conversion.denseToSessionMillis
             val completed = persistence.saveTrackTranscript(
                 sessionId, track.userId, result.language ?: language, model,
                 result.segments.map {
-                    TranscriptSegment(it.startMillis + offset, it.endMillis + offset, it.text, track.userId)
+                    TranscriptSegment(denseToSession(it.startMillis, denseTimeline), denseToSession(it.endMillis, denseTimeline), it.text, track.userId)
                 },
                 speakers, summaryEnabled,
             )
@@ -160,4 +163,15 @@ private fun Job.trackIdOrNull(): UUID? = try {
     (payload as? JsonObject)?.get("trackId")?.jsonPrimitive?.content?.let(UUID::fromString)
 } catch (_: IllegalArgumentException) {
     throw InvalidJobPayloadException()
+}
+
+/**
+ * 密なトラック音声の時刻をセッション時刻へ戻す。[mapping] は出力の i 番目の
+ * 20 ms フレームに対応するセッション時刻。空のときはフォールバックで 0 始まりとみなす。
+ */
+internal fun denseToSession(denseMillis: Long, mapping: List<Long>): Long {
+    if (mapping.isEmpty()) return denseMillis
+    val clamped = denseMillis.coerceAtLeast(0)
+    val index = (clamped / 20).coerceIn(0L, (mapping.size - 1).toLong()).toInt()
+    return mapping[index] + (clamped % 20)
 }
