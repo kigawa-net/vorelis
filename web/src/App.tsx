@@ -6,7 +6,7 @@ import {
 } from "react-router"
 import type { LoaderFunctionArgs, RouteObject } from "react-router"
 import { api, ApiError, discordLoginUrl } from "./api"
-import type { StuckSession } from "./api"
+import type { LiveSession, StuckSession } from "./api"
 import { formatNumber } from "./format"
 import { AuditLogs, loadAuditLogs } from "./AuditLogs"
 import { ChannelsPage, loadChannels } from "./Channels"
@@ -67,6 +67,7 @@ function Shell() {
   const navSearch = guildId ? new URLSearchParams({ guildId }).toString() : ""
   const [liveCount, setLiveCount] = useState(0)
   const [stuckSessions, setStuckSessions] = useState<StuckSession[]>([])
+  const [orphanedLive, setOrphanedLive] = useState<LiveSession[]>([])
   // Dashboard（Grafana）は Guild 管理者のみ開ける。権限の判定は API 側でも行うので、
   // ここではナビに出すかどうかだけを見る（失敗してもナビ全体は壊さない）。
   const [canManage, setCanManage] = useState(false)
@@ -88,15 +89,16 @@ function Shell() {
     }
   }, [])
 
-  // /live は Live 画面が停止数をタイトルに出すので、Shell 側は触らない。
+  // /live は Live 画面がタイトルを出すので、Shell 側は触らない。
   useEffect(() => {
     if (pathname === "/live") return
     const label = pathname.startsWith("/recordings/") ? "録音詳細" : pageTitles[pathname]
     const base = label ? `${label} · Vorelis` : "Vorelis · 録音アーカイブ"
-    document.title = stuckSessions.length > 0
-      ? `⚠ ${formatNumber(stuckSessions.length)} 処理停止 · ${base}`
-      : base
-  }, [pathname, stuckSessions.length])
+    const stuck = stuckSessions.length > 0 ? `${formatNumber(stuckSessions.length)} 処理停止` : null
+    const orphaned = orphanedLive.length > 0 ? `${formatNumber(orphanedLive.length)} 保持なし` : null
+    const warning = [stuck, orphaned].filter((part) => part != null).join("・")
+    document.title = warning ? `⚠ ${warning} · ${base}` : base
+  }, [pathname, stuckSessions.length, orphanedLive.length])
 
   // Counts next to "Live sessions" and the stall banner are best-effort: a failure (or a session
   // ending mid-request) must never break navigation.
@@ -109,7 +111,9 @@ function Shell() {
         api.stuck(controller.signal),
       ])
       if (cancelled) return
-      setLiveCount(live.status === "fulfilled" && Array.isArray(live.value) ? live.value.length : 0)
+      const sessions = live.status === "fulfilled" && Array.isArray(live.value) ? live.value : []
+      setLiveCount(sessions.length)
+      setOrphanedLive(sessions.filter((session) => session.orphaned))
       setStuckSessions(stuck.status === "fulfilled" && Array.isArray(stuck.value) ? stuck.value : [])
     }
     void refresh()
@@ -124,6 +128,16 @@ function Shell() {
   const stuckByGuild = (() => {
     const groups = new Map<string, { guildId: string; guildName: string; count: number }>()
     for (const session of stuckSessions) {
+      const existing = groups.get(session.guildId)
+      if (existing) existing.count += 1
+      else groups.set(session.guildId, { guildId: session.guildId, guildName: session.guildName, count: 1 })
+    }
+    return [...groups.values()]
+  })()
+
+  const orphanedByGuild = (() => {
+    const groups = new Map<string, { guildId: string; guildName: string; count: number }>()
+    for (const session of orphanedLive) {
       const existing = groups.get(session.guildId)
       if (existing) existing.count += 1
       else groups.set(session.guildId, { guildId: session.guildId, guildName: session.guildName, count: 1 })
@@ -202,6 +216,28 @@ function Shell() {
               ))}
               {stuckByGuild.length > 3 && (
                 <li>ほか {formatNumber(stuckByGuild.length - 3)} Guild</li>
+              )}
+            </ul>
+          </div>
+        )}
+        {orphanedLive.length > 0 && (
+          <div className="live-banner warning" role="alert">
+            <span className="live-dot" aria-hidden="true" />
+            <strong>保持者のいない録音中セッションが {formatNumber(orphanedLive.length)} 件</strong>
+            <span>ボットが保持しておらず、自然回復しません。Live sessions で停止＋保持なしを確認してください。</span>
+            <ul className="live-banner-sessions">
+              {orphanedByGuild.slice(0, 3).map(({ guildId, guildName, count }) => (
+                <li key={guildId}>
+                  <Link to={{
+                    pathname: "/live",
+                    search: new URLSearchParams({ guildId }).toString(),
+                  }}>
+                    {guildName}（{formatNumber(count)} 件）
+                  </Link>
+                </li>
+              ))}
+              {orphanedByGuild.length > 3 && (
+                <li>ほか {formatNumber(orphanedByGuild.length - 3)} Guild</li>
               )}
             </ul>
           </div>

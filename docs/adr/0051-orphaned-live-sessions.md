@@ -37,6 +37,9 @@ bot プロセスの消失・追い出しでは `RecordingControl.shutdown()` が
   `orphaned: boolean`（既定 `false`）を追加。live 行のみ判定する。
 - Web: Live 一覧の受信状況に「保持なし」、停止バナーに内数を出す。
   タイトルは停止表示がすでに出るので変えない。
+  全ページ共通の Shell バナーにも「保持者のいない録音中セッション」を出し、
+  Guild 別リンクで `/live` へ誘導する（`api.live` の既存ポーリングを再利用し、
+  タブタイトルには `⚠ N 保持なし` を付ける）。
 
 ## Consequences
 

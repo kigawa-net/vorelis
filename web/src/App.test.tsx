@@ -142,6 +142,45 @@ describe("Recordings", () => {
     await waitFor(() => expect(document.title).toContain("3 処理停止"))
   })
 
+  it("warns about orphaned live sessions from any page and links to the live list", async () => {
+    vi.mocked(api.live).mockResolvedValue([
+      {
+        id: "r1", guildId: "guild-one", guildName: "Guild 1", channelId: "ch-a", channelName: "voice-a",
+        status: "RECORDING", startedAt: "2026-11-27T09:00:00Z", orphaned: true,
+      },
+      {
+        id: "r2", guildId: "guild-two", guildName: "Guild 2", channelId: "ch-b", channelName: "voice-b",
+        status: "RECORDING", startedAt: "2026-11-27T09:00:00Z", orphaned: true,
+      },
+      {
+        id: "r3", guildId: "guild-two", guildName: "Guild 2", channelId: "ch-c", channelName: "voice-c",
+        status: "RECORDING", startedAt: "2026-11-27T09:00:00Z", orphaned: false,
+      },
+    ])
+    open("/transcripts")
+    const banner = (await screen.findByText(/保持者のいない録音中セッションが/)).closest(".live-banner") as HTMLElement
+    expect(banner.getAttribute("role")).toBe("alert")
+    expect(banner.textContent).toContain("2 件")
+    expect(within(banner).getByRole("link", { name: "Guild 1（1 件）" }).getAttribute("href"))
+      .toBe("/live?guildId=guild-one")
+    expect(within(banner).getByRole("link", { name: "Guild 2（1 件）" }).getAttribute("href"))
+      .toBe("/live?guildId=guild-two")
+    await waitFor(() => expect(document.title).toContain("2 保持なし"))
+  })
+
+  it("combines stuck and orphaned counts in the tab title", async () => {
+    vi.mocked(api.stuck).mockResolvedValue([{
+      id: "r9", guildId: "guild-two", guildName: "Guild 2", channelId: "ch-b", channelName: "voice-b",
+      status: "PROCESSING", endedAt: "2026-11-27T08:00:00Z",
+    }])
+    vi.mocked(api.live).mockResolvedValue([{
+      id: "r1", guildId: "guild-one", guildName: "Guild 1", channelId: "ch-a", channelName: "voice-a",
+      status: "RECORDING", startedAt: "2026-11-27T09:00:00Z", orphaned: true,
+    }])
+    open("/")
+    await waitFor(() => expect(document.title).toContain("1 処理停止・1 保持なし"))
+  })
+
   it("keeps navigation working when the stalled overview cannot be loaded", async () => {
     vi.mocked(api.stuck).mockRejectedValue(new ApiError(500, "request_failed", "Server error"))
     open("/")
