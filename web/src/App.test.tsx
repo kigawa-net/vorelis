@@ -20,6 +20,7 @@ vi.mock("./api", async (importOriginal) => ({
     chat: vi.fn(),
     deleteRecording: vi.fn(),
     requeueRecording: vi.fn(),
+    finishRecording: vi.fn(),
     exportContentUrl: (rid: string, eid: string, download = false) =>
       `/api/v1/recordings/${rid}/exports/${eid}/content${download ? "?download=1" : ""}`,
   },
@@ -88,6 +89,7 @@ beforeEach(() => {
   vi.mocked(api.chat).mockResolvedValue([])
   vi.mocked(api.deleteRecording).mockResolvedValue({ status: "accepted" })
   vi.mocked(api.requeueRecording).mockResolvedValue({ status: "accepted", queued: ["MIX_AUDIO"] })
+  vi.mocked(api.finishRecording).mockResolvedValue({ status: "accepted" })
 })
 
 afterEach(() => {
@@ -763,5 +765,36 @@ describe("Recording detail", () => {
     vi.mocked(api.recording).mockRejectedValue(new ApiError(404, "not_found", "Resource not found"))
     open("/recordings/missing")
     expect((await screen.findByRole("alert")).textContent).toContain("見つかりません")
+  })
+
+  it("offers to start post-processing for an orphaned live session", async () => {
+    vi.mocked(api.recording).mockResolvedValue({ ...detail, status: "RECORDING", orphaned: true })
+    open("/recordings/recording-1")
+    const banner = await screen.findByText("保持者がいません")
+    expect(banner.closest(".live-banner")?.getAttribute("role")).toBe("alert")
+    const bar = await screen.findByRole("group", { name: "後処理の開始" })
+    const button = within(bar).getByRole("button", { name: "後処理を開始" })
+    fireEvent.click(button)
+    await waitFor(() => expect(api.finishRecording).toHaveBeenCalledWith("recording-1"))
+    expect((await within(bar).findByRole("status")).textContent).toContain("後処理を開始しました")
+    expect(button.hasAttribute("disabled")).toBe(false)
+  })
+
+  it("reports a conflict when the orphaned session already moved on", async () => {
+    vi.mocked(api.finishRecording).mockRejectedValue(new ApiError(409, "not_orphaned", "No longer orphaned"))
+    vi.mocked(api.recording).mockResolvedValue({ ...detail, status: "RECORDING", orphaned: true })
+    open("/recordings/recording-1")
+    fireEvent.click(await screen.findByRole("button", { name: "後処理を開始" }))
+    const bar = await screen.findByRole("group", { name: "後処理の開始" })
+    await waitFor(() => expect(within(bar).getByRole("status").textContent)
+      .toContain("ボットが復帰したか"))
+  })
+
+  it("does not offer post-processing while a lease holder exists", async () => {
+    vi.mocked(api.recording).mockResolvedValue({ ...detail, status: "RECORDING", orphaned: false })
+    open("/recordings/recording-1")
+    await screen.findByRole("heading", { name: channel.name })
+    expect(screen.queryByRole("group", { name: "後処理の開始" })).toBeNull()
+    expect(screen.queryByText("保持者がいません")).toBeNull()
   })
 })

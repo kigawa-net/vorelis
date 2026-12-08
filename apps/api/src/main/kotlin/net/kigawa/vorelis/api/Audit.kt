@@ -15,6 +15,7 @@ internal object AuditActions {
     const val EXPORT_DOWNLOAD = "export.download"
     const val RECORDING_DELETE_REQUESTED = "recording.delete_requested"
     const val RECORDING_REQUEUED = "recording.requeued"
+    const val RECORDING_FINISH_REQUESTED = "recording.finish_requested"
     const val POLICY_UPDATE = "policy.update"
     const val ACCESS_DENIED = "access.denied"
 }

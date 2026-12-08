@@ -110,6 +110,8 @@ internal data class RecordingDetail(
     val gapSummary: GapSummaryResponse,
     /** Post-processing pipeline (finalize → mix → transcribe → summary) for progress display. */
     val jobs: List<JobResponse> = emptyList(),
+    /** Still marked live but no bot process holds the channel lease: it will never resume. */
+    val orphaned: Boolean = false,
 )
 
 /** One background job of a recording, reduced to what the UI needs. Errors are summarised, not dumped. */
@@ -194,6 +196,9 @@ internal data class DeletionAcceptedResponse(val status: String)
 
 @Serializable
 internal data class RequeueAcceptedResponse(val status: String, val queued: List<String>)
+
+@Serializable
+internal data class FinishAcceptedResponse(val status: String)
 
 @Serializable
 internal data class DownloadResponse(val url: String, val expiresInSeconds: Long)

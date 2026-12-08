@@ -46,6 +46,7 @@ import net.kigawa.vorelis.auth.SessionTokens
 import net.kigawa.vorelis.metrics.isAuthorizedMetricsRequest
 import net.kigawa.vorelis.persistence.summarize
 import net.kigawa.vorelis.persistence.RecordingSession
+import net.kigawa.vorelis.persistence.JobStatus
 import net.kigawa.vorelis.persistence.RecordingStatus
 import net.kigawa.vorelis.persistence.SearchRepository
 import net.kigawa.vorelis.storage.api.ExportKey
@@ -319,13 +320,16 @@ internal fun Application.apiModule(
                     val channel = reads.channel(recording.channelId)?.takeIf { it.guildId == recording.guildId }
                         ?: throw notFound()
                     val gaps = reads.gaps(id)
+                    // Live rows show 保持なし so the detail can offer 後処理を開始 (same rule as the list).
+                    val orphaned = recording.status in liveStatuses &&
+                        id in reads.orphanedSessions(listOf(id), Instant.now())
                     RecordingDetail(
                         id.toString(), ChannelResponse(channel), recording.status,
                         recording.startedAt?.toString(), recording.endedAt?.toString(),
                         reads.participants(id).map(::ParticipantResponse), reads.tracks(id).map(::TrackResponse),
                         reads.segmentCount(id), reads.exports(id).map(::ExportResponse),
                         gaps.map(::GapResponse), GapSummaryResponse(gaps.summarize()),
-                        reads.jobs(id).map(::JobResponse),
+                        reads.jobs(id).map(::JobResponse), orphaned,
                     )
                 }
                 call.respond(detail)
@@ -365,6 +369,38 @@ internal fun Application.apiModule(
                     queued
                 }
                 call.respond(HttpStatusCode.Accepted, RequeueAcceptedResponse("accepted", queued))
+            }
+            // An orphaned live session never finishes on its own (no bot holds the lease): move it
+            // into post-processing by hand. The orphan check is re-done here so a revived bot wins.
+            authenticatedPost(reads, "/recordings/{id}/finish", tokens, cookies, audit) { session ->
+                requireSameOrigin(call, web)
+                val id = parseUuid(call.parameters["id"])
+                withContext(Dispatchers.IO) {
+                    val recording = reads.authorizedRecording(id, session)
+                    if (recording.status !in liveStatuses ||
+                        id !in reads.orphanedSessions(listOf(id), Instant.now())
+                    ) {
+                        throw ApiFailure(
+                            HttpStatusCode.Conflict, "not_orphaned",
+                            "Only a live session with no lease holder can be finished by hand",
+                        )
+                    }
+                    if (reads.jobs(id).any { it.status == JobStatus.PENDING || it.status == JobStatus.RUNNING }) {
+                        throw ApiFailure(
+                            HttpStatusCode.Conflict, "jobs_running",
+                            "Jobs are still running for this recording",
+                        )
+                    }
+                    if (!reads.finishOrphaned(id, Instant.now(), recording.status)) {
+                        throw ApiFailure(
+                            HttpStatusCode.Conflict, "not_orphaned",
+                            "The recording already left the live state",
+                        )
+                    }
+                    audit.record(recording.guildId, session.userId.toULongOrNull(), AuditActions.RECORDING_FINISH_REQUESTED,
+                        buildJsonObject { put("recordingId", id.toString()) })
+                }
+                call.respond(HttpStatusCode.Accepted, FinishAcceptedResponse("accepted"))
             }
             authenticatedGet(reads, "/recordings/{id}/transcript", tokens, cookies, audit) { session ->
                 val id = parseUuid(call.parameters["id"])

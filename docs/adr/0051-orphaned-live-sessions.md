@@ -36,6 +36,9 @@ bot プロセスの消失・追い出しでは `RecordingControl.shutdown()` が
 - API: `GET /live` の `LiveSessionResponse` と `GET /recordings` の `RecordingSummary` に
   `orphaned: boolean`（既定 `false`）を追加。live 行のみ判定する。
 - Web: Live 一覧の受信状況に「保持なし」、停止バナーに内数を出す。
+  録音詳細にも `orphaned` を返し、`RECORDING`＋保持なしのとき「保持者がいません」と
+  「後処理を開始」ボタンを出す（`POST /recordings/{id}/finish`）。
+  ボタンは再投入とは別枠（`aria-label="後処理の開始"`）。
   タイトルは停止表示がすでに出るので変えない。
   全ページ共通の Shell バナーにも「保持者のいない録音中セッション」を出し、
   Guild 別リンクで `/live` へ誘導する（`api.live` の既存ポーリングを再利用し、
@@ -44,7 +47,10 @@ bot プロセスの消失・追い出しでは `RecordingControl.shutdown()` が
 ## Consequences
 
 - ゾンビは「停止」だけでなく「保持なし」として区別でき、自然回復しないことが伝わる。
-- 復旧手段は別途必要: UI の削除は `COMPLETED` / `FAILED` のみ（409）で、
-  orphaned の `RECORDING` は消せない。強制終了 API は本 ADR の範囲外。
+- 復旧手段: `POST /recordings/{id}/finish` が orphaned の `RECORDING` を手動で
+  `FINALIZING` に進め、finalize ジョブを投入する（冪等: 同時実行は片方だけ成功し、
+  もう片方は `409 not_orphaned`）。受付条件は live 状態＋リクエスト時点の orphan 再判定＋
+  PENDING/RUNNING ジョブなし（`409 not_orphaned` / `409 jobs_running`）。
+  監査は `recording.finish_requested`。UI の削除は `COMPLETED` / `FAILED` のみのまま（409）。
 - リース行は正常終了時に消えるが、死んだプロセスは残骸を残すことがある
   （`COMPLETED` にリース行が残る例を実測）。判定は行の有無ではなく `lease_until` で行う。

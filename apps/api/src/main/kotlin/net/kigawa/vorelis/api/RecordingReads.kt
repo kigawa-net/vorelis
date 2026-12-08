@@ -63,6 +63,12 @@ internal interface RecordingReads {
     fun orphanedSessions(
         sessionIds: List<UUID>, cutoff: java.time.Instant,
     ): Set<UUID> = emptySet()
+    /**
+     * Moves an orphaned live session into post-processing (RECORDING → FINALIZING plus the
+     * finalize job). Returns false when the status already moved (a bot revived it, or a second
+     * operator finished it first) so the caller reports a conflict instead of double-enqueueing.
+     */
+    fun finishOrphaned(sessionId: UUID, endedAt: java.time.Instant, from: RecordingStatus): Boolean = false
     fun export(sessionId: UUID, exportId: UUID): RecordingExport?
     fun search(guildIds: Set<UUID>, query: String, limit: Int, offset: Int): net.kigawa.vorelis.persistence.SearchResult
     fun searchSummaries(
@@ -102,6 +108,8 @@ internal class MariaDbRecordingReads(private val db: MariaDbPersistence) : Recor
         db.sessions.stuckProcessing(sessionIds, cutoff)
     override fun orphanedSessions(sessionIds: List<UUID>, cutoff: java.time.Instant) =
         db.sessions.orphanedSessions(sessionIds, cutoff)
+    override fun finishOrphaned(sessionId: UUID, endedAt: java.time.Instant, from: RecordingStatus) =
+        db.finalizeRecording(sessionId, endedAt, maxAttempts = 12, from = from)
     override fun jobs(sessionId: UUID) = db.jobs.listBySession(
         sessionId,
         listOf(

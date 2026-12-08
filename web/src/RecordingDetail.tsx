@@ -128,6 +128,27 @@ export function RecordingDetailPage() {
   const [requeueing, setRequeueing] = useState(false)
   const [requeueMessage, setRequeueMessage] = useState("")
 
+  // Orphaned live sessions never leave RECORDING on their own (no bot holds the lease).
+  const canFinish = activeLabel != null && recording.orphaned === true
+  const [finishing, setFinishing] = useState(false)
+  const [finishMessage, setFinishMessage] = useState("")
+
+  async function finish() {
+    setFinishing(true)
+    setFinishMessage("")
+    try {
+      await api.finishRecording(recording.id)
+      setFinishMessage("後処理を開始しました。仕上げが終わると自動で表示されます。")
+      await revalidator.revalidate()
+    } catch (error) {
+      setFinishMessage(error instanceof ApiError && error.status === 409
+        ? "後処理を開始できません。ボットが復帰したか、ジョブが動いている可能性があります。"
+        : "後処理の開始に失敗しました。時間をおいて再試行してください。")
+    } finally {
+      setFinishing(false)
+    }
+  }
+
   async function requeue() {
     setRequeueing(true)
     setRequeueMessage("")
@@ -161,6 +182,23 @@ export function RecordingDetailPage() {
           <strong>{activeLabel}</strong>
           <span>経過 {formatElapsed(recording.startedAt, now)}</span>
           <span className="live-updated">最終更新 {new Date(updatedAt).toLocaleTimeString()}</span>
+        </div>
+      )}
+      {canFinish && (
+        <div className="live-banner warning" role="alert">
+          <span className="live-dot" aria-hidden="true" />
+          <strong>保持者がいません</strong>
+          <span>ボットがこの録音を保持しておらず、自然回復しません。後処理を開始すると仕上げに進みます。</span>
+        </div>
+      )}
+      {(canFinish || finishMessage) && (
+        <div className="requeue-bar" role="group" aria-label="後処理の開始">
+          {canFinish && (
+            <button type="button" className="primary" disabled={finishing} onClick={() => void finish()}>
+              {finishing ? "開始中…" : "後処理を開始"}
+            </button>
+          )}
+          <span role="status">{finishMessage}</span>
         </div>
       )}
       {processingLabel && (

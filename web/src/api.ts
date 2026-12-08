@@ -280,6 +280,9 @@ export const api = {
   /** Puts a stalled or failed post-processing job back on the queue; 409 when there is nothing to requeue. */
   requeueRecording: (id: string) =>
     post<{ status: string; queued: string[] }>(`/recordings/${encodeURIComponent(id)}/requeue`),
+  /** Starts post-processing for an orphaned live session (no lease holder); 409 when not orphaned or jobs run. */
+  finishRecording: (id: string) =>
+    post<{ status: string }>(`/recordings/${encodeURIComponent(id)}/finish`),
   transcript: (id: string, signal: AbortSignal) =>
     get<Transcript>(`/recordings/${encodeURIComponent(id)}/transcript`, signal),
   summary: (id: string, signal: AbortSignal) =>
