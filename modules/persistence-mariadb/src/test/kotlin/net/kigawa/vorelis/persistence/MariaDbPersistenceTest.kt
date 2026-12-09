@@ -652,6 +652,16 @@ class MariaDbPersistenceTest {
 
         assertTrue(queue.failPermanently(claimed, "boom"))
         assertEquals(before + 1, persistence.sessions.countStuckProcessing())
+
+        // FINALIZING with no job left is stuck too (a permanently failed finalize job strands it).
+        val finalizing = session(246u)
+        assertTrue(persistence.sessions.transition(finalizing.id, RecordingStatus.IDLE, RecordingStatus.FINALIZING))
+        assertEquals(before + 2, persistence.sessions.countStuckProcessing())
+        queue.enqueue(
+            JobTypes.FINALIZE_RECORDING, JsonPrimitive(finalizing.id.toString()),
+            "FINALIZE_RECORDING:${finalizing.id}", sessionId = finalizing.id,
+        )
+        assertEquals(before + 1, persistence.sessions.countStuckProcessing())
     }
 
     @Test

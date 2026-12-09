@@ -119,12 +119,14 @@ class RecordingSessionRepository internal constructor(private val database: Data
     }
 
     /**
-     * PROCESSING のまま、そのセッションを処理する PENDING/RUNNING ジョブが無い件数。
-     * ワーカーの停止や lease 喪失でセッションだけ残った状態を検知する。
+     * FINALIZING/PROCESSING のまま、そのセッションを処理する PENDING/RUNNING ジョブが無い件数。
+     * ワーカーの停止や finalize 失敗でセッションだけ残った状態を検知する（API の stuck と同じ定義）。
+     * FINALIZING への遷移は常に finalize ジョブの投入と同一トランザクションなので、
+     * 健全な録音がここに数えられることはない。
      */
     fun countStuckProcessing(): Long = transaction(database) {
         Sessions.selectAll().where {
-            (Sessions.status eq RecordingStatus.PROCESSING) and not(
+            (Sessions.status inList listOf(RecordingStatus.FINALIZING, RecordingStatus.PROCESSING)) and not(
                 exists(
                     Jobs.selectAll().where {
                         (Jobs.sessionId eq Sessions.id) and

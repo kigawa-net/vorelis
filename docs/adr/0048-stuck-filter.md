@@ -6,7 +6,7 @@
 
 ## 背景
 
-`VorelisSessionsStuckProcessing`（PROCESSING のまま処理ジョブが無い）は Prometheus では検知できるが、
+`VorelisSessionsStuckProcessing`（後処理のまま処理ジョブが無い。2026-12-09 に `FINALIZING` も数えるよう修正し、下の定義と一致させた）は Prometheus では検知できるが、
 「どの録音が止まっているか」は `processing_jobs` を DB で見るまで分からなかった。
 録音詳細の「処理が止まった」警告（ADR 0047 の後続）は 1 件ずつ開く必要があり、
 複数あると探しづらい。
