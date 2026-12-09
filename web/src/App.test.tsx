@@ -633,6 +633,19 @@ describe("Recording detail", () => {
     expect(screen.queryByRole("group", { name: "処理の再投入" })).toBeNull()
   })
 
+  it("does not offer a requeue for a failed session even when its jobs failed", async () => {
+    vi.mocked(api.recording).mockResolvedValue({
+      ...detail,
+      status: "FAILED",
+      endedAt: summary.endedAt,
+      jobs: [{ type: "MIX_AUDIO", status: "FAILED", attempts: 5, maxAttempts: 5, runAt: summary.endedAt!, failed: true }],
+    })
+    open("/recordings/recording-1")
+    await screen.findByRole("heading", { name: channel.name })
+    // The API answers 409 nothing_to_requeue for FAILED, so the button must not appear.
+    expect(screen.queryByRole("group", { name: "処理の再投入" })).toBeNull()
+  })
+
   it("omits the pipeline section when the server sends no jobs", async () => {
     open("/recordings/recording-1")
     await screen.findByRole("heading", { name: channel.name })

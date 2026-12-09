@@ -124,7 +124,10 @@ export function RecordingDetailPage() {
     trackNames.set(track.id, track.displayName || `ユーザー ${track.userId}`)
   }
 
-  const canRequeue = stuck || jobFailed
+  // The API only requeues post-processing or completed recordings (409 otherwise): a FAILED
+  // session with failed jobs can never be requeued, so do not offer the button there.
+  const canRequeue = (stuck || jobFailed) &&
+    (recording.status === "FINALIZING" || recording.status === "PROCESSING" || recording.status === "COMPLETED")
   const [requeueing, setRequeueing] = useState(false)
   const [requeueMessage, setRequeueMessage] = useState("")
 
