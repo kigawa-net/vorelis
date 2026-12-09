@@ -65,11 +65,11 @@ class WorkerMetrics(private val registry: MeterRegistry = SimpleMeterRegistry())
         )
     }
 
-    /** PROCESSING のまま処理ジョブが無いセッション数。クラッシュや lease 喪失の取りこぼしを検知する。 */
+    /** FINALIZING/PROCESSING のまま処理ジョブが無いセッション数。クラッシュや finalize 失敗の取りこぼしを検知する。 */
     fun registerStuckProcessing(ttl: Duration = Duration.ofSeconds(30), count: () -> Long) {
         registry.cachedGauge(
             MetricNames.SESSIONS_STUCK_PROCESSING,
-            "Sessions left in PROCESSING without a queued job",
+            "Sessions left in FINALIZING or PROCESSING without a queued job",
             ttl,
             count,
         )
