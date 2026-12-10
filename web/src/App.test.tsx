@@ -302,6 +302,18 @@ describe("Recordings", () => {
     )
   })
 
+  it("filters silent recordings and flags them in the list", async () => {
+    vi.mocked(api.recordings).mockResolvedValue([{ ...summary, silent: true }])
+    open("/recordings?guildId=guild-one")
+    const row = await screen.findByRole("row", { name: /音声会議/ })
+    expect(within(row).getByText("無音").getAttribute("title")).toContain("セグメント")
+    fireEvent.click(screen.getByRole("button", { name: "無音" }))
+    await waitFor(() => expect(router?.state.location.search).toBe("?guildId=guild-one&status=silent"))
+    expect(api.recordings).toHaveBeenLastCalledWith(
+      guilds[0].id, 21, 0, expect.any(AbortSignal), { status: undefined, stuck: undefined, silent: true },
+    )
+  })
+
   it("refetches the list while a recording is still processing", async () => {
     vi.useFakeTimers()
     vi.mocked(api.recordings).mockResolvedValue([{ ...summary, status: "PROCESSING", endedAt: null }])
@@ -398,6 +410,14 @@ describe("Recording detail", () => {
     expect(segments.getByText("Action item を決めます。")).toBeTruthy()
     fireEvent.change(search, { target: { value: "該当なし" } })
     expect(screen.getByText("一致するセグメントはありません。").getAttribute("role")).toBe("status")
+  })
+
+  it("warns when a completed recording stored no audio", async () => {
+    vi.mocked(api.recording).mockResolvedValue({ ...detail, silent: true })
+    open("/recordings/recording-1")
+    const banner = (await screen.findByText("音声が残っていません")).closest(".live-banner") as HTMLElement
+    expect(banner.getAttribute("role")).toBe("alert")
+    expect(banner.textContent).toContain("セグメントが1件も保存されませんでした")
   })
 
   it("shows a live banner for an in-progress recording", async () => {

@@ -65,6 +65,16 @@ class WorkerMetrics(private val registry: MeterRegistry = SimpleMeterRegistry())
         )
     }
 
+    /** 完了済みなのに音声セグメントが無く、トラックはあるセッション数。取りこぼしは自然回復しない。 */
+    fun registerSilentSessions(ttl: Duration = Duration.ofSeconds(30), count: () -> Long) {
+        registry.cachedGauge(
+            MetricNames.SESSIONS_SILENT,
+            "Completed sessions with received tracks but no stored audio",
+            ttl,
+            count,
+        )
+    }
+
     /** FINALIZING/PROCESSING のまま処理ジョブが無いセッション数。クラッシュや finalize 失敗の取りこぼしを検知する。 */
     fun registerStuckProcessing(ttl: Duration = Duration.ofSeconds(30), count: () -> Long) {
         registry.cachedGauge(

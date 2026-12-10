@@ -31,11 +31,14 @@ internal interface RecordingReads {
     ): List<RecordingSession> = emptyList()
     fun recordings(
         guildId: UUID, limit: Int, offset: Long, statuses: Set<RecordingStatus>?, hasTranscript: Boolean?,
-        stuck: Boolean? = null, stuckCutoff: java.time.Instant? = null,
+        stuck: Boolean? = null, stuckCutoff: java.time.Instant? = null, silent: Boolean? = null,
     ): List<RecordingSession> {
-        require(statuses == null && hasTranscript == null && stuck == null) { "filters are not supported by this implementation" }
+        require(statuses == null && hasTranscript == null && stuck == null && silent == null) { "filters are not supported by this implementation" }
         return recordings(guildId, limit, offset)
     }
+    /** Per-session segment/track counts, so the list can flag silent recordings without N queries. */
+    fun segmentCounts(sessionIds: List<UUID>): Map<UUID, Long> = emptyMap()
+    fun trackCounts(sessionIds: List<UUID>): Map<UUID, Long> = emptyMap()
     fun recording(id: UUID): RecordingSession?
     fun channel(id: UUID): Channel?
     fun participantCounts(sessionIds: List<UUID>): Map<UUID, Long>
@@ -91,8 +94,10 @@ internal class MariaDbRecordingReads(private val db: MariaDbPersistence) : Recor
         db.sessions.listStuck(guildIds, cutoff, limit)
     override fun recordings(
         guildId: UUID, limit: Int, offset: Long, statuses: Set<RecordingStatus>?, hasTranscript: Boolean?,
-        stuck: Boolean?, stuckCutoff: java.time.Instant?,
-    ) = db.sessions.listByGuild(guildId, limit, offset, statuses, hasTranscript, stuck, stuckCutoff)
+        stuck: Boolean?, stuckCutoff: java.time.Instant?, silent: Boolean?,
+    ) = db.sessions.listByGuild(guildId, limit, offset, statuses, hasTranscript, stuck, stuckCutoff, silent)
+    override fun segmentCounts(sessionIds: List<UUID>) = db.segments.countBySessions(sessionIds)
+    override fun trackCounts(sessionIds: List<UUID>) = db.tracks.countBySessions(sessionIds)
     override fun recording(id: UUID) = db.sessions.find(id)
     override fun channel(id: UUID) = db.channels.find(id)
     override fun participantCounts(sessionIds: List<UUID>) = db.participants.countUsersBySession(sessionIds)

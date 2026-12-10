@@ -4,6 +4,7 @@ import org.jetbrains.exposed.v1.core.Op
 import org.jetbrains.exposed.v1.core.ResultRow
 import org.jetbrains.exposed.v1.core.SortOrder
 import org.jetbrains.exposed.v1.core.and
+import org.jetbrains.exposed.v1.core.count
 import org.jetbrains.exposed.v1.core.countDistinct
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.exists
@@ -84,7 +85,7 @@ class RecordingSessionRepository internal constructor(private val database: Data
      */
     fun listByGuild(
         guildId: UUID, limit: Int, offset: Long, statuses: Set<RecordingStatus>?, hasTranscript: Boolean?,
-        stuck: Boolean? = null, stuckCutoff: Instant? = null,
+        stuck: Boolean? = null, stuckCutoff: Instant? = null, silent: Boolean? = null,
     ): List<RecordingSession> {
         require(stuck == null || stuckCutoff != null) { "A stuck cutoff is required to filter by it" }
         if (statuses != null && statuses.isEmpty()) return emptyList()
@@ -97,6 +98,9 @@ class RecordingSessionRepository internal constructor(private val database: Data
             }
             if (stuck != null && stuckCutoff != null) {
                 condition = condition and (if (stuck) stuckCondition(stuckCutoff) else notStuckCondition(stuckCutoff))
+            }
+            if (silent != null) {
+                condition = condition and (if (silent) silentCondition() else not(silentCondition()))
             }
             Sessions.selectAll().where { condition }
                 .orderBy(Sessions.startedAt to SortOrder.DESC, Sessions.id to SortOrder.DESC)
@@ -124,6 +128,19 @@ class RecordingSessionRepository internal constructor(private val database: Data
      * FINALIZING への遷移は常に finalize ジョブの投入と同一トランザクションなので、
      * 健全な録音がここに数えられることはない。
      */
+    /**
+     * COMPLETED なのにセグメントが 1 件も無い件数。トラックがある（＝パケットは届いた）のに
+     * 音声が残っていない録音で、取りこぼしは自然回復しない。空チャンネルでの無音録音は
+     * トラックが無いのでここには数えない。
+     */
+    fun countSilentSessions(): Long = transaction(database) {
+        Sessions.selectAll().where {
+            (Sessions.status eq RecordingStatus.COMPLETED) and
+                exists(Tracks.selectAll().where { Tracks.sessionId eq Sessions.id }) and
+                not(exists(Segments.selectAll().where { Segments.sessionId eq Sessions.id }))
+        }.count()
+    }
+
     fun countStuckProcessing(): Long = transaction(database) {
         Sessions.selectAll().where {
             (Sessions.status inList listOf(RecordingStatus.FINALIZING, RecordingStatus.PROCESSING)) and not(
@@ -265,6 +282,17 @@ class TrackRepository internal constructor(private val database: Database) {
             .orderBy(Tracks.id to SortOrder.ASC).map { it.toTrack() }
     }
 
+    fun countBySessions(sessionIds: List<UUID>): Map<UUID, Long> {
+        if (sessionIds.isEmpty()) return emptyMap()
+        return transaction(database) {
+            val count = Tracks.id.count()
+            Tracks.select(Tracks.sessionId, count)
+                .where { Tracks.sessionId inList sessionIds }
+                .groupBy(Tracks.sessionId)
+                .associate { it[Tracks.sessionId] to it[count] }
+        }
+    }
+
     fun upsert(sessionId: UUID, userId: ULong, ssrc: UInt, displayName: String? = null): RecordingTrack =
         transaction(database) {
             Tracks.upsert(
@@ -327,6 +355,17 @@ data class StoredSegment(
 class SegmentRepository internal constructor(private val database: Database) {
     fun countBySession(sessionId: UUID): Long = transaction(database) {
         Segments.selectAll().where { Segments.sessionId eq sessionId }.count()
+    }
+
+    fun countBySessions(sessionIds: List<UUID>): Map<UUID, Long> {
+        if (sessionIds.isEmpty()) return emptyMap()
+        return transaction(database) {
+            val count = Segments.id.count()
+            Segments.select(Segments.sessionId, count)
+                .where { Segments.sessionId inList sessionIds }
+                .groupBy(Segments.sessionId)
+                .associate { it[Segments.sessionId] to it[count] }
+        }
     }
 
     fun listBySession(sessionId: UUID): List<StoredSegment> = transaction(database) {
@@ -449,6 +488,16 @@ private fun stuckCondition(cutoff: Instant): Op<Boolean> =
     (Sessions.status inList listOf(RecordingStatus.FINALIZING, RecordingStatus.PROCESSING)) and
         Sessions.endedAt.isNotNull() and (Sessions.endedAt less cutoff.toUtcDateTime()) and
         not(activeJobCondition())
+
+/**
+ * COMPLETED なのにセグメントが無く、トラックはある行。パケットは届いたのに音声が
+ * 残っていない取りこぼしで、自然回復しない（[countSilentSessions] と同じ定義）。
+ * 使う列は nullable でないため、補集合は単なる NOT でよい。
+ */
+private fun silentCondition(): Op<Boolean> =
+    (Sessions.status eq RecordingStatus.COMPLETED) and
+        exists(Tracks.selectAll().where { Tracks.sessionId eq Sessions.id }) and
+        not(exists(Segments.selectAll().where { Segments.sessionId eq Sessions.id }))
 
 /** The complement of [stuckCondition]; written out because NOT NULL would drop running recordings. */
 private fun notStuckCondition(cutoff: Instant): Op<Boolean> =

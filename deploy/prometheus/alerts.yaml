@@ -61,6 +61,15 @@ groups:
           summary: 処理中のまま止まった録音がある
           description: FINALIZING/PROCESSING のまま PENDING/RUNNING のジョブが無いセッションがある。recording_sessions と processing_jobs を確認し、必要なら録音詳細の「処理を再投入」で再投入する。
 
+      - alert: VorelisSilentRecording
+        expr: max(vorelis_sessions_silent) > 0
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: 音声が残っていない完了録音がある
+          description: トラックはあるのにセグメントが無い COMPLETED。受信はできたが保存に失敗した取りこぼしで、自然回復しない。Web の録音一覧の「無音」フィルタで該当を確認し、bot の spool 書き込みと processing_jobs を見る（AsyncSegmentSink の Could not store a segment）。
+
       - alert: VorelisOrphanedRecording
         expr: max(vorelis_sessions_orphaned) > 0
         for: 15m

@@ -86,12 +86,15 @@ internal data class RecordingSummary(
     val stuck: Boolean = false,
     /** True when still marked live but no bot process holds the channel lease — will never resume. */
     val orphaned: Boolean = false,
+    /** True when completed but no audio segment was stored despite received tracks — data loss. */
+    val silent: Boolean = false,
 ) {
     constructor(
         session: RecordingSession, participantCount: Long, stuck: Boolean = false, orphaned: Boolean = false,
+        silent: Boolean = false,
     ) : this(
         session.id.toString(), session.channelId.toString(), session.status,
-        session.startedAt?.toString(), session.endedAt?.toString(), participantCount, stuck, orphaned,
+        session.startedAt?.toString(), session.endedAt?.toString(), participantCount, stuck, orphaned, silent,
     )
 }
 
@@ -112,6 +115,8 @@ internal data class RecordingDetail(
     val jobs: List<JobResponse> = emptyList(),
     /** Still marked live but no bot process holds the channel lease: it will never resume. */
     val orphaned: Boolean = false,
+    /** Completed but no audio segment was stored despite received tracks: the audio was lost. */
+    val silent: Boolean = false,
 )
 
 /** One background job of a recording, reduced to what the UI needs. Errors are summarised, not dumped. */

@@ -212,6 +212,16 @@ export function RecordingDetailPage() {
           <span className="live-updated">最終更新 {new Date(updatedAt).toLocaleTimeString()}</span>
         </div>
       )}
+      {recording.silent && (
+        <div className="live-banner warning" role="alert">
+          <span className="live-dot" aria-hidden="true" />
+          <strong>音声が残っていません</strong>
+          <span>
+            参加者の音声が届いていたのに、セグメントが1件も保存されませんでした。
+            運用手順（docs/operations/monitoring.md）の「無音のまま完了した録音」を参照してください。
+          </span>
+        </div>
+      )}
       {stuck && (
         <div className="live-banner warning" role="alert">
           <span className="live-dot" aria-hidden="true" />

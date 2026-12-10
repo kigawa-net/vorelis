@@ -33,6 +33,8 @@ export interface RecordingSummary {
   stuck?: boolean
   /** Still marked live but no bot process holds the channel lease: it will never resume. */
   orphaned?: boolean
+  /** Completed but no audio segment was stored despite received tracks: the audio was lost. */
+  silent?: boolean
 }
 
 export interface LiveSession {
@@ -256,12 +258,13 @@ export const api = {
     get<RecordingDetail["channel"][]>(`/guilds/${encodeURIComponent(guildId)}/channels`, signal),
   recordings: (
     guildId: string, limit: number, offset: number, signal: AbortSignal,
-    filter: { status?: string[]; hasTranscript?: boolean; stuck?: boolean } = {},
+    filter: { status?: string[]; hasTranscript?: boolean; stuck?: boolean; silent?: boolean } = {},
   ) => {
     const query = new URLSearchParams({ guildId, limit: String(limit), offset: String(offset) })
     if (filter.status?.length) query.set("status", filter.status.join(","))
     if (filter.hasTranscript !== undefined) query.set("hasTranscript", String(filter.hasTranscript))
     if (filter.stuck) query.set("stuck", "true")
+    if (filter.silent) query.set("silent", "true")
     return get<RecordingSummary[]>(`/recordings?${query}`, signal)
   },
   search: (guildId: string, q: string, limit: number, offset: number, signal: AbortSignal) => {

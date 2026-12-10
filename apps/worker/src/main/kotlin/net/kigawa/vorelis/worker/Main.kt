@@ -38,6 +38,7 @@ fun main() {
             metrics.registerPendingJobs { persistence.jobs.countPending() }
             metrics.registerStaleRunningJobs { persistence.jobs.countStaleRunning(Duration.ofMinutes(60)) }
             metrics.registerStuckProcessing { persistence.sessions.countStuckProcessing() }
+            metrics.registerSilentSessions { persistence.sessions.countSilentSessions() }
             metrics.registerOrphanedSessions {
                 persistence.sessions.countOrphanedSessions(
                     setOf(RecordingStatus.RECORDING, RecordingStatus.RECONNECTING, RecordingStatus.CONNECTING),

@@ -258,12 +258,15 @@ internal fun Application.apiModule(
                 val stuck = query["stuck"]?.let {
                     when (it.lowercase()) { "true" -> true; "false" -> false; else -> throw badRequest() }
                 }
+                val silent = query["silent"]?.let {
+                    when (it.lowercase()) { "true" -> true; "false" -> false; else -> throw badRequest() }
+                }
                 val summaries = withContext(Dispatchers.IO) {
                     val cutoff = Instant.now().minus(stuckProcessingMillis)
-                    val recordings = if (statuses == null && hasTranscript == null && stuck == null) {
+                    val recordings = if (statuses == null && hasTranscript == null && stuck == null && silent == null) {
                         reads.recordings(guildId, limit, offset)
                     } else {
-                        reads.recordings(guildId, limit, offset, statuses, hasTranscript, stuck, cutoff)
+                        reads.recordings(guildId, limit, offset, statuses, hasTranscript, stuck, cutoff, silent)
                     }
                     val counts = reads.participantCounts(recordings.map { it.id })
                     // Flag the rest too, so a stuck row is visible without switching to the filter.
@@ -283,8 +286,21 @@ internal fun Application.apiModule(
                     } else {
                         emptySet()
                     }
+                    // Completed rows with tracks but no stored audio lost their capture; flag them
+                    // even without the filter so the data loss is visible in the normal list.
+                    val silentIds = if (silent == true) {
+                        recordings.mapTo(mutableSetOf()) { it.id }
+                    } else if (recordings.any { it.status == RecordingStatus.COMPLETED }) {
+                        val completed = recordings.filter { it.status == RecordingStatus.COMPLETED }.map { it.id }
+                        val segments = reads.segmentCounts(completed)
+                        val tracks = reads.trackCounts(completed)
+                        completed.filterTo(mutableSetOf()) { (segments[it] ?: 0) == 0L && (tracks[it] ?: 0) > 0 }
+                    } else {
+                        emptySet()
+                    }
                     recordings.map {
-                        RecordingSummary(it, counts[it.id] ?: 0, it.id in stuckIds, it.id in orphanedIds)
+                        RecordingSummary(it, counts[it.id] ?: 0, it.id in stuckIds, it.id in orphanedIds,
+                            it.id in silentIds)
                     }
                 }
                 call.respond(summaries)
@@ -323,13 +339,18 @@ internal fun Application.apiModule(
                     // Live rows show 保持なし so the detail can offer 後処理を開始 (same rule as the list).
                     val orphaned = recording.status in liveStatuses &&
                         id in reads.orphanedSessions(listOf(id), Instant.now())
+                    val tracks = reads.tracks(id).map(::TrackResponse)
+                    val segmentCount = reads.segmentCount(id)
+                    // Completed with received tracks but no stored audio: the capture was lost.
+                    val silent = recording.status == RecordingStatus.COMPLETED &&
+                        segmentCount == 0L && tracks.isNotEmpty()
                     RecordingDetail(
                         id.toString(), ChannelResponse(channel), recording.status,
                         recording.startedAt?.toString(), recording.endedAt?.toString(),
-                        reads.participants(id).map(::ParticipantResponse), reads.tracks(id).map(::TrackResponse),
-                        reads.segmentCount(id), reads.exports(id).map(::ExportResponse),
+                        reads.participants(id).map(::ParticipantResponse), tracks,
+                        segmentCount, reads.exports(id).map(::ExportResponse),
                         gaps.map(::GapResponse), GapSummaryResponse(gaps.summarize()),
-                        reads.jobs(id).map(::JobResponse), orphaned,
+                        reads.jobs(id).map(::JobResponse), orphaned, silent,
                     )
                 }
                 call.respond(detail)

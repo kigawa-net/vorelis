@@ -665,6 +665,39 @@ class MariaDbPersistenceTest {
     }
 
     @Test
+    fun `countSilentSessions picks completed sessions with tracks but no segments`() {
+        val before = persistence.sessions.countSilentSessions()
+        // Tracks without any stored audio: the capture was lost.
+        val silent = session(247u)
+        assertTrue(persistence.sessions.transition(silent.id, RecordingStatus.IDLE, RecordingStatus.COMPLETED))
+        val track = persistence.tracks.upsert(silent.id, 7u, 1u)
+        assertEquals(before + 1, persistence.sessions.countSilentSessions())
+
+        // A stored segment clears the flag …
+        persistence.segments.register(
+            SegmentMetadata(silent.id, track.id, 0, "obj", 10, 100, 0, 1000),
+        )
+        assertEquals(before, persistence.sessions.countSilentSessions())
+
+        // … as do a missing track and a non-terminal status.
+        val trackless = session(248u)
+        assertTrue(persistence.sessions.transition(trackless.id, RecordingStatus.IDLE, RecordingStatus.COMPLETED))
+        assertEquals(before, persistence.sessions.countSilentSessions())
+        val processing = session(249u)
+        assertTrue(persistence.sessions.transition(processing.id, RecordingStatus.IDLE, RecordingStatus.PROCESSING))
+        persistence.tracks.upsert(processing.id, 7u, 1u)
+        assertEquals(before, persistence.sessions.countSilentSessions())
+
+        // Batch counts back the list flags.
+        assertEquals(mapOf(silent.id to 1L), persistence.segments.countBySessions(listOf(silent.id, trackless.id)))
+        assertEquals(
+            mapOf(silent.id to 1L, processing.id to 1L),
+            persistence.tracks.countBySessions(listOf(silent.id, trackless.id, processing.id)),
+        )
+        assertEquals(emptyMap<UUID, Long>(), persistence.segments.countBySessions(emptyList()))
+    }
+
+    @Test
     fun `stuckProcessing picks only sessions past the cutoff with no job left to run`() {
         val cutoff = Instant.parse("2026-11-27T09:00:00Z")
         fun processing(endedAt: Instant?): RecordingSession {
