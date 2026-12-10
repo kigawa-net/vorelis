@@ -62,7 +62,11 @@ internal class AsyncSegmentSink(
     }
 
     override fun flush() {
-        if (!worker.isAlive) return
+        if (!worker.isAlive) {
+            LoggerFactory.getLogger(AsyncSegmentSink::class.java)
+                .warn("Segment sink worker is dead; dropping all buffered segments")
+            return
+        }
         val barrier = Barrier()
         queue.put(barrier)
         barrier.done.await()

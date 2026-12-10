@@ -23,6 +23,8 @@ internal class BotMetrics(
         .description("Packets dropped because the recording buffer was full").register(registry)
     private val lost = Counter.builder(MetricNames.AUDIO_PACKET_LOSS)
         .description("Packets missing from the RTP sequence").register(registry)
+    private val skipped = Counter.builder(MetricNames.SEGMENTS_SKIPPED)
+        .description("Finished segments dropped because storing them failed").register(registry)
 
     init {
         Gauge.builder(MetricNames.ACTIVE_SESSIONS, activeSessions) { it.get().toDouble() }
@@ -44,6 +46,7 @@ internal class BotMetrics(
     fun voiceDisconnected() = voiceConnections.decrementAndGet()
     fun packetReceived() = packets.increment()
     fun packetDropped() = dropped.increment()
+    fun segmentSkipped() = skipped.increment()
     fun packetsLost(count: Int) = lost.increment(count.toDouble())
     fun packetBuffered() = buffered.incrementAndGet()
     fun packetUnbuffered() = buffered.decrementAndGet()

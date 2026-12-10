@@ -41,3 +41,7 @@
 - 根本原因（2026-12-09 の 9 件）は spool/DB のどちらが詰まったか確定していない。
   再発時はアラート発火中に bot Pod のログ（`Could not store a segment`）と
   spool マウント・DB プールの状態を残すこと。
+- 切り分け用に `vorelis_segments_skipped_total`（保存に失敗して捨てたセグメント数）を
+  bot が出す。0 のまま無音ならパケットが `append` に届いていない側、
+  増えていれば spool 書き込み／DB 投入の側が壊れている。
+  sink スレッド死亡時の `flush()` は警告ログを出す（以前は無言で捨てていた）。

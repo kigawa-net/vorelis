@@ -22,6 +22,7 @@ object MetricNames {
     const val AUDIO_PACKET_LOSS = "vorelis.audio.packet.loss"
     const val RECORDING_BUFFER_USAGE_RATIO = "vorelis.recording.buffer.usage.ratio"
     const val SPOOL_BYTES = "vorelis.spool.bytes"
+    const val SEGMENTS_SKIPPED = "vorelis.segments.skipped"
     const val UPLOAD_FAILURES = "vorelis.upload.failures"
     const val JOBS_PENDING = "vorelis.jobs.pending"
     const val JOBS_RUNNING_STALE = "vorelis.jobs.running.stale"

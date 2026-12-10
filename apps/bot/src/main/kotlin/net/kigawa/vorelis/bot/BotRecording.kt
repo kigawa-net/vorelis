@@ -10,6 +10,7 @@ import net.kigawa.vorelis.persistence.JobTypes
 import net.kigawa.vorelis.persistence.MariaDbPersistence
 import net.kigawa.vorelis.persistence.RecordingStatus
 import net.kigawa.vorelis.storage.local.LocalSpool
+import org.slf4j.LoggerFactory
 import java.time.Instant
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -63,7 +64,11 @@ internal fun prepareRecording(
                     persistence.jobs.enqueue(JobTypes.UPLOAD_SEGMENT, payload, idempotencyKey, sessionId = session.id)
                 }
             }
-        }, sinkCapacity),
+        }, sinkCapacity, { _, failure ->
+            LoggerFactory.getLogger("net.kigawa.vorelis.bot.BotRecording")
+                .error("Could not store a segment ({})", failure.javaClass.simpleName)
+            metrics.segmentSkipped()
+        }),
     )
     val recordGap = { startMillis: Long, endMillis: Long ->
         persistence.gaps.recordSessionGap(session.id, startMillis, endMillis, VOICE_DISCONNECTED_GAP)

@@ -27,7 +27,7 @@ class BotMetricsTest {
             setOf(
                 "vorelis.active.sessions", "vorelis.voice.connections", "vorelis.audio.packets",
                 "vorelis.audio.packets.dropped", "vorelis.audio.packet.loss", "vorelis.recording.buffer.usage.ratio",
-                "vorelis.spool.bytes", "vorelis.voice.reconnects",
+                "vorelis.segments.skipped", "vorelis.spool.bytes", "vorelis.voice.reconnects",
             ),
             names,
         )
@@ -112,5 +112,13 @@ class BotMetricsTest {
         }
         assertEquals(0.0, gauge("vorelis.active.sessions"))
         assertEquals(0.0, gauge("vorelis.voice.connections"))
+    }
+
+    @Test
+    fun `skipped segments are counted for triage`() {
+        assertEquals(0.0, counter("vorelis.segments.skipped"))
+        metrics.segmentSkipped()
+        metrics.segmentSkipped()
+        assertEquals(2.0, counter("vorelis.segments.skipped"))
     }
 }
