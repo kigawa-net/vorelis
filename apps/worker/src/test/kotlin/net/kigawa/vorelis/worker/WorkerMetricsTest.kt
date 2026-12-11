@@ -119,6 +119,10 @@ class WorkerMetricsTest {
             override suspend fun handle(job: Job) = kotlinx.coroutines.delay(200)
         }
         loop = WorkerLoop(queue, listOf(handler), short, WorkerMetrics(registry))
+        assertEquals(
+            0.0,
+            registry.get("vorelis.jobs.lease.lost").tag("type", JobTypes.UPLOAD_SEGMENT).counter().count(),
+        )
         withTimeout(10_000) { loop.run() }
         assertEquals(
             1.0,

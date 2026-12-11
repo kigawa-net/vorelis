@@ -25,6 +25,9 @@ class WorkerMetrics(private val registry: MeterRegistry = SimpleMeterRegistry())
             Counter.builder(MetricNames.PERMANENT_JOB_FAILURES)
                 .description("Jobs that failed permanently and will not be retried")
                 .tag("type", type).register(registry)
+            Counter.builder(MetricNames.JOBS_LEASE_LOST)
+                .description("Running jobs that lost their lease and were cancelled mid-run")
+                .tag("type", type).register(registry)
         }
     }
 
