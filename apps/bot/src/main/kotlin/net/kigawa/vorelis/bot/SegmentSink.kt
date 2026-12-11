@@ -74,6 +74,14 @@ internal class AsyncSegmentSink(
 
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
+        if (!worker.isAlive) {
+            // A dead worker never drains the queue: blocking on it would hang finalization
+            // forever, leaving a RECORDING session no detector can flag. Drop and let the
+            // session complete so the silent-session gauge picks it up instead.
+            LoggerFactory.getLogger(AsyncSegmentSink::class.java)
+                .warn("Segment sink worker is dead; skipping drain on close")
+            return
+        }
         queue.put(Stop)
         worker.join()
     }

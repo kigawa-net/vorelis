@@ -12,6 +12,8 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
+import org.junit.jupiter.api.Assertions.assertTimeoutPreemptively
+import java.time.Duration
 
 class AsyncSegmentSinkTest {
     private val session = UUID.randomUUID()
@@ -72,6 +74,21 @@ class AsyncSegmentSinkTest {
         sink.close()
         assertEquals(listOf(1, 3, 4), handled)
         assertEquals(listOf(2), failed)
+    }
+
+    @Test
+    fun `close returns promptly when the worker is already dead and the queue is full`() {
+        val before = Thread.getAllStackTraces().keys.mapTo(mutableSetOf()) { it.id }
+        val sink = AsyncSegmentSink({ }, capacity = 2)
+        val worker = Thread.getAllStackTraces().keys
+            .single { it.name == "segment-sink" && it.id !in before }
+        worker.interrupt()
+        worker.join(5_000)
+        assertFalse(worker.isAlive)
+        // The dead worker never drains these; without the guard, close() would block on them forever.
+        sink.submit(segment(1))
+        sink.submit(segment(2))
+        assertTimeoutPreemptively(Duration.ofSeconds(5)) { sink.close() }
     }
 
     @Test
