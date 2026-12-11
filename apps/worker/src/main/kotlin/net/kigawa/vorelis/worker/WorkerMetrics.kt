@@ -55,6 +55,13 @@ class WorkerMetrics(private val registry: MeterRegistry = SimpleMeterRegistry())
             .tag("type", tag(type)).register(registry).increment()
     }
 
+    /** 実行中のジョブがリースを失い中断した回数。再試行されるが、頻発は DB 逼迫か横取りの合図。 */
+    fun jobLeaseLost(type: String) {
+        Counter.builder(MetricNames.JOBS_LEASE_LOST)
+            .description("Running jobs that lost their lease and were cancelled mid-run")
+            .tag("type", tag(type)).register(registry).increment()
+    }
+
     /** 録音中のまま、チャンネルリースを持つ bot がいないセッション数。死んだ recorder の置き土産を検知する。 */
     fun registerOrphanedSessions(ttl: Duration = Duration.ofSeconds(30), count: () -> Long) {
         registry.cachedGauge(

@@ -64,6 +64,7 @@ scrape_configs:
 | `VorelisIncompleteRecording` | 終端状態＋恒久失敗ジョブ > 0（15 分） | 処理は終わったが工程の恒久失敗が残り、成果物（ミックス・文字起こし・議事録）が欠けている可能性。再投入しないと直らない。Web の録音一覧で「工程失敗」を選び、該当の `last_error` と依存サービス（S3/DB/STT/LLM）を直してから録音詳細の「処理を再投入」で再実行する（[ADR 0053](../adr/0053-incomplete-sessions.md)） |
 | `VorelisJobRunningTooLong` | 1 時間超 RUNNING のジョブ > 0（15 分） | LLM/STT の上流が無応答でハンドラが返っていない。LiteLLM(vLLM)・STT の稼働と `last_error` / `attempts` を確認。上流復旧後に再試行で完了するが、必要なら新キーで再投入する（同一キーは再実行されない） |
 | `VorelisUploadFailures` | 失敗 > 0.2/s（10 分） | バケット・認証・エンドポイント・ネットワーク。スプールは消えないのでデータは残る |
+| `VorelisJobLeaseLost` | 実行中ジョブのリース喪失 > 0.01/s（10 分） | ハンドラ実行中にリース更新が失敗/横取りされ中断・再試行されている。再試行で直るが無駄と遅延が出る。DB（プール枯渇・フェイルオーバー直後の旧 primary 固定）を疑い、直らなければワーカーを再起動する。長時間ハンドラと短いリースの組み合わせも見直す |
 | `VorelisJobDurationSlow` | p95 > 300 秒（15 分） | ffmpeg・STT の待ち・DB 遅延 |
 | `VorelisApi5xx` | 5xx 率 > 1%（10 分） | 依存と直近デプロイ。ログの trace_id で追う |
 | `VorelisApiLatencyHigh` | p95 > 500ms（15 分） | 設計目標の超過。DB のインデックスと N+1 を確認 |

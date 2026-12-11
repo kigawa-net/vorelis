@@ -142,6 +142,7 @@ class WorkerLoop(
                     }
                     if (!renewed) {
                         logger.warn("Lost lease for job {}", job.id)
+                        metrics.jobLeaseLost(job.type)
                         processing.cancel()
                         return@launch
                     }

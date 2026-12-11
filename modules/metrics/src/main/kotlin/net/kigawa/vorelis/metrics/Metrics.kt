@@ -32,6 +32,7 @@ object MetricNames {
     const val SESSIONS_SILENT = "vorelis.sessions.silent"
     const val SESSIONS_INCOMPLETE = "vorelis.sessions.incomplete"
     const val JOBS = "vorelis.jobs"
+    const val JOBS_LEASE_LOST = "vorelis.jobs.lease.lost"
     const val PERMANENT_JOB_FAILURES = "vorelis.jobs.permanent.failures"
     const val JOB_DURATION = "vorelis.job.duration"
     const val VOICE_RECONNECTS = "vorelis.voice.reconnects"

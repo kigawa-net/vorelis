@@ -124,6 +124,15 @@ groups:
           summary: 再試行されないジョブ失敗がある ({{ $labels.type }})
           description: ミックス・文字起こし・議事録が欠ける可能性がある。last_error を確認し、恒久失敗の原因（長すぎる録音・設定不備）を直してから再実行する。
 
+      - alert: VorelisJobLeaseLost
+        expr: sum(rate(vorelis_jobs_lease_lost_total[10m])) > 0.01
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: 実行中のジョブがリースを失っている
+          description: ハンドラ実行中にリース更新が失敗/横取りされ、処理が中断・再試行されている（再試行で直るが重複実行の無駄と遅延が出る）。processing_jobs の attempts と DB（MariaDB プール・フェイルオーバー）を確認する。長時間ハンドラ（LLM 要約など）と短いリース（VORELIS_WORKER_LEASE_MS）の組み合わせも疑う。
+
       - alert: VorelisUploadFailures
         expr: sum(rate(vorelis_upload_failures_total[10m])) > 0.2
         for: 10m

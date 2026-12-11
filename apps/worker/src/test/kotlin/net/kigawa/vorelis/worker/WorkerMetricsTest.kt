@@ -100,6 +100,33 @@ class WorkerMetricsTest {
     }
 
     @Test
+    fun `lost leases are counted by type`() = runBlocking {
+        lateinit var loop: WorkerLoop
+        val short = config.copy(leaseDuration = Duration.ofMillis(30))
+        val queue = object : JobLeaseQueue {
+            private val claims = AtomicInteger()
+            override fun claim(owner: String, leaseDuration: Duration, limit: Int): List<Job> {
+                loop.requestShutdown()
+                return if (claims.incrementAndGet() == 1) listOf(job(JobTypes.UPLOAD_SEGMENT)) else emptyList()
+            }
+            override fun renewLease(job: Job, duration: Duration) = false
+            override fun complete(job: Job) = true
+            override fun fail(job: Job, error: String) = true
+            override fun failPermanently(job: Job, error: String) = true
+        }
+        val handler = object : JobHandler {
+            override val type = JobTypes.UPLOAD_SEGMENT
+            override suspend fun handle(job: Job) = kotlinx.coroutines.delay(200)
+        }
+        loop = WorkerLoop(queue, listOf(handler), short, WorkerMetrics(registry))
+        withTimeout(10_000) { loop.run() }
+        assertEquals(
+            1.0,
+            registry.get("vorelis.jobs.lease.lost").tag("type", JobTypes.UPLOAD_SEGMENT).counter().count(),
+        )
+    }
+
+    @Test
     fun `stuck processing gauge is cached between reads`() {
         var calls = 0
         WorkerMetrics(registry).registerStuckProcessing(Duration.ofMinutes(1)) { ++calls * 2L }
