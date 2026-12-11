@@ -38,9 +38,13 @@
   15 分＋スクレイプ間隔で検知できる。失われた音声自体は戻らない。
 - 空チャンネルの完了録音（トラック無し）は数えないため、誤検知で起こされることは無い。
   該当セッションを削除すればゲージは下がる。
-- 根本原因（2026-12-09 の 9 件）は spool/DB のどちらが詰まったか確定していない。
   再発時はアラート発火中に bot Pod のログ（`Could not store a segment`）と
   spool マウント・DB プールの状態を残すこと。
+- 2026-12-11 に orphaned セッション（bot Pod 作り直しで recorder 喪失）の
+  force-finish を実践し、RECORDING→FINALIZING→PROCESSING と監査
+  `recording.finish_requested` を確認。実行中ジョブがある間は `409 jobs_running`
+  で正しく拒否された。完了はプラットフォーム DB 劣化（ExposedSQLException 連発）
+  の回復待ち。
   増えていれば spool 書き込み／DB 投入の側が壊れている。
 - sink スレッド死亡時は `flush()` に加え `close()` も待たずに返す（キューが詰まったまま
   `close()` が止まると finalize まで届かず、どの検知にも掛からない `RECORDING` ゾンビに
