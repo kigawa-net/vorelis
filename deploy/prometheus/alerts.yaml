@@ -30,6 +30,15 @@ groups:
           summary: VC 再接続が頻発している
           description: 15 分あたり 1.5 回以上。Discord 側の障害かネットワークを確認する（ADR 0022）。
 
+      - alert: VorelisLeaseRenewFailures
+        expr: sum(rate(vorelis_lease_renew_failures_total[10m])) > 0.03
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: チャンネルリースの更新が失敗している
+          description: bot が DB にリースを更新できない。DB プール枯渇やフェイルオーバー直後の旧 primary 固定が疑わしい（ADR 0051）。更新できないまま TTL を過ぎると録音が止まり orphaned になる。
+
       - alert: VorelisVoiceConnectionLost
         expr: |
           sum(vorelis_active_sessions) > 0

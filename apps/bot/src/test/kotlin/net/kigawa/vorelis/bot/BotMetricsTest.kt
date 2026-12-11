@@ -27,7 +27,7 @@ class BotMetricsTest {
             setOf(
                 "vorelis.active.sessions", "vorelis.voice.connections", "vorelis.audio.packets",
                 "vorelis.audio.packets.dropped", "vorelis.audio.packet.loss", "vorelis.recording.buffer.usage.ratio",
-                "vorelis.segments.skipped", "vorelis.spool.bytes", "vorelis.voice.reconnects",
+                "vorelis.segments.skipped", "vorelis.lease.renew.failures", "vorelis.spool.bytes", "vorelis.voice.reconnects",
             ),
             names,
         )
@@ -112,6 +112,13 @@ class BotMetricsTest {
         }
         assertEquals(0.0, gauge("vorelis.active.sessions"))
         assertEquals(0.0, gauge("vorelis.voice.connections"))
+    }
+
+    @Test
+    fun `failed lease renewals are counted for triage`() {
+        assertEquals(0.0, counter("vorelis.lease.renew.failures"))
+        metrics.leaseRenewFailed()
+        assertEquals(1.0, counter("vorelis.lease.renew.failures"))
     }
 
     @Test

@@ -67,6 +67,7 @@ internal class RecordingControl(
     private val statusOf: (UUID) -> RecordingStatus?,
     private val stopTimeoutMillis: Long = 30_000,
     private val leases: LeaseGate = LeaseGate.None,
+    private val onLeaseRenewFailed: () -> Unit = {},
 ) {
     private val log = LoggerFactory.getLogger(RecordingControl::class.java)
 
@@ -190,6 +191,7 @@ internal class RecordingControl(
             } catch (failure: Exception) {
                 if (failure is kotlinx.coroutines.CancellationException) throw failure
                 log.warn("Could not renew the recording lease ({})", failure.javaClass.simpleName)
+                onLeaseRenewFailed()
                 if (System.nanoTime() - lastOkNanos < leases.ttlMillis * 1_000_000L) continue
                 false
             }

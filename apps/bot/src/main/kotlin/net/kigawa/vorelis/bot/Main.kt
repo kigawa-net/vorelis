@@ -292,6 +292,7 @@ private suspend fun startGuild(
         controlScope, config.channelId, consent, ::prepare,
         { persistence.sessions.find(it)?.status },
         leases = PersistenceLeaseGate(persistence, config.instanceId, Duration.ofSeconds(config.leaseTtlSeconds)),
+        onLeaseRenewFailed = { metrics.leaseRenewFailed() },
     )
     val policyRepo = persistence.recordingPolicies
     if (config.autoStart) {

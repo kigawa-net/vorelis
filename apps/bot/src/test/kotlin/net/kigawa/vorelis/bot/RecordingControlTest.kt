@@ -5,6 +5,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import net.kigawa.vorelis.persistence.RecordingStatus
@@ -192,5 +193,24 @@ internal class RecordingControlTest {
         ran.await()
         control.shutdown()
         assertEquals(RecordingStatus.FINALIZING, statuses[started.sessionId])
+    }
+
+    @Test
+    fun `failed lease renewals are reported through the hook`() = runBlocking<Unit> {
+        val renewFailed = AtomicInteger()
+        val failingGate = object : LeaseGate {
+            override val ttlMillis = 60L
+            override fun acquire(sessionId: UUID) = true
+            override fun renew(sessionId: UUID): Boolean = throw IllegalStateException("db down")
+            override fun release(sessionId: UUID) = Unit
+            override fun heldElsewhere(channelIds: Collection<ULong>) = emptySet<ULong>()
+        }
+        val control = RecordingControl(scope, 55u, consent, ::fake, { statuses[it] }, 5_000,
+            failingGate) { renewFailed.incrementAndGet() }
+        control.start(admin)
+        ran.await()
+        withTimeout(5_000) {
+            while (renewFailed.get() == 0) delay(10)
+        }
     }
 }

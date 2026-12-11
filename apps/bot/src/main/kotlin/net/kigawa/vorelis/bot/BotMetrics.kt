@@ -25,6 +25,8 @@ internal class BotMetrics(
         .description("Packets missing from the RTP sequence").register(registry)
     private val skipped = Counter.builder(MetricNames.SEGMENTS_SKIPPED)
         .description("Finished segments dropped because storing them failed").register(registry)
+    private val leaseRenewFailures = Counter.builder(MetricNames.LEASE_RENEW_FAILURES)
+        .description("Channel lease renewals rejected by an exception").register(registry)
 
     init {
         Gauge.builder(MetricNames.ACTIVE_SESSIONS, activeSessions) { it.get().toDouble() }
@@ -47,6 +49,7 @@ internal class BotMetrics(
     fun packetReceived() = packets.increment()
     fun packetDropped() = dropped.increment()
     fun segmentSkipped() = skipped.increment()
+    fun leaseRenewFailed() = leaseRenewFailures.increment()
     fun packetsLost(count: Int) = lost.increment(count.toDouble())
     fun packetBuffered() = buffered.incrementAndGet()
     fun packetUnbuffered() = buffered.decrementAndGet()

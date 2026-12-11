@@ -59,6 +59,7 @@ scrape_configs:
 | `VorelisJobPermanentlyFailed{type="MIX_AUDIO"}` | ミックスだけが極端に短い | 話者ごとの無音区間が詰められ、録音の一部しか保存されない（ADR 0002）。`RecordingTruncatedException` は再試行で直らないので、保存は行わず FAILED にする |
 | `VorelisSessionsStuckProcessing` | FINALIZING/PROCESSING で処理ジョブ無し > 0（15 分） | ワーカー停止や finalize 失敗で取り残されたセッション。Web の録音一覧で「処理が止まった」を選び、録音詳細の「処理を再投入」ボタンを押す（[ADR 0049](../adr/0049-requeue-processing.md)）。直らなければ `processing_jobs` を確認する |
 | `VorelisOrphanedRecording` | 保持者なし RECORDING > 0（15 分） | 録音中なのにチャンネルリースを持つ bot がいない。プロセス消失で取り残され、自然回復しない。Web の Live sessions で停止＋保持なしを確認し、`recording_sessions` と `recording_leases` を突き合わせる（[ADR 0051](../adr/0051-orphaned-live-sessions.md)）。録音詳細の「後処理を開始」で仕上げに進められる（保持なしのままの `RECORDING` のみ受付、監査 `recording.finish_requested`）。UI からの削除はできない（409）まま |
+| `VorelisLeaseRenewFailures` | リース更新失敗 > 0.03/s（10 分） | bot が DB にリースを更新できない。プール枯渇やフェイルオーバー直後の旧 primary 固定を疑う。更新できないまま TTL（60 秒）を過ぎると録音が止まり orphaned になる。直らなければ bot を再起動する |
 | `VorelisSilentRecording` | トラック有・セグメント無の COMPLETED > 0（15 分） | パケットは届いたのに音声が保存されなかった取りこぼしで、自然回復しない。Web の録音一覧で「無音」を選び、該当を確認する。原因は bot の spool 書き込み失敗か DB 投入失敗（AsyncSegmentSink の Could not store a segment が手がかり。`vorelis_segments_skipped_total` が増えていれば保存側、0 のままなら受信側）。直っても失われた音声は戻らない（[ADR 0052](../adr/0052-silent-recordings.md)） |
 | `VorelisJobRunningTooLong` | 1 時間超 RUNNING のジョブ > 0（15 分） | LLM/STT の上流が無応答でハンドラが返っていない。LiteLLM(vLLM)・STT の稼働と `last_error` / `attempts` を確認。上流復旧後に再試行で完了するが、必要なら新キーで再投入する（同一キーは再実行されない） |
 | `VorelisUploadFailures` | 失敗 > 0.2/s（10 分） | バケット・認証・エンドポイント・ネットワーク。スプールは消えないのでデータは残る |
