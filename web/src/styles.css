@@ -381,6 +381,7 @@ td { font-variant-numeric: tabular-nums; }
   font-size: .85rem;
 }
 .live-banner-sessions a { color: inherit; }
+.live-banner-link { color: inherit; font-weight: 700; }
 .live-note { margin-top: .75rem; color: var(--muted); font-size: .82rem; }
 .live-dot {
   width: .55rem;

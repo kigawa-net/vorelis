@@ -183,6 +183,35 @@ describe("Recordings", () => {
     await waitFor(() => expect(document.title).toContain("1 処理停止・1 保持なし"))
   })
 
+  it("links guild managers from the stuck and orphaned banners to Grafana", async () => {
+    vi.mocked(api.me).mockResolvedValue({ userId: "user-1", guilds, manageGuildIds: [guilds[0].id] })
+    vi.mocked(api.stuck).mockResolvedValue([{
+      id: "r9", guildId: "guild-two", guildName: "Guild 2", channelId: "ch-b", channelName: "voice-b",
+      status: "PROCESSING", endedAt: "2026-11-27T08:00:00Z",
+    }])
+    vi.mocked(api.live).mockResolvedValue([{
+      id: "r1", guildId: "guild-one", guildName: "Guild 1", channelId: "ch-a", channelName: "voice-a",
+      status: "RECORDING", startedAt: "2026-11-27T09:00:00Z", orphaned: true,
+    }])
+    open("/transcripts")
+    const stuckBanner = (await screen.findByText(/処理が止まった録音が/)).closest(".live-banner") as HTMLElement
+    const orphanBanner = (await screen.findByText(/保持者のいない録音中セッションが/)).closest(".live-banner") as HTMLElement
+    for (const banner of [stuckBanner, orphanBanner]) {
+      expect(within(banner).getByRole("link", { name: "Dashboard で確認" }).getAttribute("href"))
+        .toBe("/grafana/d/vorelis-overview")
+    }
+  })
+
+  it("hides the Grafana banner links from non-managers", async () => {
+    vi.mocked(api.stuck).mockResolvedValue([{
+      id: "r9", guildId: "guild-two", guildName: "Guild 2", channelId: "ch-b", channelName: "voice-b",
+      status: "PROCESSING", endedAt: "2026-11-27T08:00:00Z",
+    }])
+    open("/transcripts")
+    await screen.findByText(/処理が止まった録音が/)
+    expect(screen.queryByRole("link", { name: "Dashboard で確認" })).toBeNull()
+  })
+
   it("keeps navigation working when the stalled overview cannot be loaded", async () => {
     vi.mocked(api.stuck).mockRejectedValue(new ApiError(500, "request_failed", "Server error"))
     open("/")

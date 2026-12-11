@@ -125,6 +125,9 @@ function Shell() {
   }, [pathname])
 
   // Guild 別の件数（初出順）。停滞が複数 Guild にまたがっても 1 件目だけに誘導しない。
+  // Grafana dashboard for the anomaly row (stuck/orphaned panels). Managers only, like the nav link.
+  const dashboardHref = "/grafana/d/vorelis-overview"
+
   const stuckByGuild = (() => {
     const groups = new Map<string, { guildId: string; guildName: string; count: number }>()
     for (const session of stuckSessions) {
@@ -218,6 +221,9 @@ function Shell() {
                 <li>ほか {formatNumber(stuckByGuild.length - 3)} Guild</li>
               )}
             </ul>
+            {canManage && (
+              <a className="live-banner-link" href={dashboardHref}>Dashboard で確認</a>
+            )}
           </div>
         )}
         {orphanedLive.length > 0 && (
@@ -240,6 +246,9 @@ function Shell() {
                 <li>ほか {formatNumber(orphanedByGuild.length - 3)} Guild</li>
               )}
             </ul>
+            {canManage && (
+              <a className="live-banner-link" href={dashboardHref}>Dashboard で確認</a>
+            )}
           </div>
         )}
         <Outlet />
