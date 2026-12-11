@@ -261,12 +261,15 @@ internal fun Application.apiModule(
                 val silent = query["silent"]?.let {
                     when (it.lowercase()) { "true" -> true; "false" -> false; else -> throw badRequest() }
                 }
+                val failedJobs = query["failedJobs"]?.let {
+                    when (it.lowercase()) { "true" -> true; "false" -> false; else -> throw badRequest() }
+                }
                 val summaries = withContext(Dispatchers.IO) {
                     val cutoff = Instant.now().minus(stuckProcessingMillis)
-                    val recordings = if (statuses == null && hasTranscript == null && stuck == null && silent == null) {
+                    val recordings = if (statuses == null && hasTranscript == null && stuck == null && silent == null && failedJobs == null) {
                         reads.recordings(guildId, limit, offset)
                     } else {
-                        reads.recordings(guildId, limit, offset, statuses, hasTranscript, stuck, cutoff, silent)
+                        reads.recordings(guildId, limit, offset, statuses, hasTranscript, stuck, cutoff, silent, failedJobs)
                     }
                     val counts = reads.participantCounts(recordings.map { it.id })
                     // Flag the rest too, so a stuck row is visible without switching to the filter.
@@ -298,9 +301,18 @@ internal fun Application.apiModule(
                     } else {
                         emptySet()
                     }
+                    // Terminal rows with a permanently failed job are missing an artifact; flag them
+                    // even without the filter so the loss is visible in the normal list.
+                    val failedJobIds = if (failedJobs == true) {
+                        recordings.mapTo(mutableSetOf()) { it.id }
+                    } else if (recordings.any { it.status == RecordingStatus.COMPLETED || it.status == RecordingStatus.FAILED }) {
+                        reads.failedJobs(recordings.map { it.id })
+                    } else {
+                        emptySet()
+                    }
                     recordings.map {
                         RecordingSummary(it, counts[it.id] ?: 0, it.id in stuckIds, it.id in orphanedIds,
-                            it.id in silentIds)
+                            it.id in silentIds, it.id in failedJobIds)
                     }
                 }
                 call.respond(summaries)

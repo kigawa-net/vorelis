@@ -81,11 +81,13 @@ class RecordingSessionRepository internal constructor(private val database: Data
     /**
      * [statuses] null = any status; [hasTranscript] null = any, true = only sessions with a transcript,
      * false = only without. [stuck] null = any, true = only post-processing that stopped progressing,
-     * false = only the rest; it needs [stuckCutoff] (the age threshold).
+     * false = only the rest; it needs [stuckCutoff] (the age threshold). [failedJobs] null = any,
+     * true = only sessions with a permanently failed job, false = only the rest.
      */
     fun listByGuild(
         guildId: UUID, limit: Int, offset: Long, statuses: Set<RecordingStatus>?, hasTranscript: Boolean?,
         stuck: Boolean? = null, stuckCutoff: Instant? = null, silent: Boolean? = null,
+        failedJobs: Boolean? = null,
     ): List<RecordingSession> {
         require(stuck == null || stuckCutoff != null) { "A stuck cutoff is required to filter by it" }
         if (statuses != null && statuses.isEmpty()) return emptyList()
@@ -101,6 +103,9 @@ class RecordingSessionRepository internal constructor(private val database: Data
             }
             if (silent != null) {
                 condition = condition and (if (silent) silentCondition() else not(silentCondition()))
+            }
+            if (failedJobs != null) {
+                condition = condition and (if (failedJobs) failedJobsCondition() else not(failedJobsCondition()))
             }
             Sessions.selectAll().where { condition }
                 .orderBy(Sessions.startedAt to SortOrder.DESC, Sessions.id to SortOrder.DESC)
@@ -152,6 +157,32 @@ class RecordingSessionRepository internal constructor(private val database: Data
                 ),
             )
         }.count()
+    }
+
+    /**
+     * 終端状態（COMPLETED/FAILED）なのに恒久失敗ジョブが残っている件数。パイプラインは止まったが
+     * 成果物（ミックス・文字起こし・議事録）が欠けている可能性があり、再投入しないと直らない。
+     * 処理中のセッションは数えない（stuck 側の守備範囲で、そちらはジョブが尽きたら検知する）。
+     */
+    fun countIncompleteSessions(): Long = transaction(database) {
+        Sessions.selectAll().where {
+            (Sessions.status inList listOf(RecordingStatus.COMPLETED, RecordingStatus.FAILED)) and
+                failedJobsCondition()
+        }.count()
+    }
+
+    /**
+     * Among [sessionIds] those with a permanently failed job: the pipeline reached a dead end for
+     * at least one stage (mix, transcript, summary), so an artifact may be missing even when the
+     * session reads COMPLETED. Mirrors [stuckProcessing] so the list can flag them without N queries.
+     */
+    fun failedJobs(sessionIds: Collection<UUID>): Set<UUID> {
+        if (sessionIds.isEmpty()) return emptySet()
+        return transaction(database) {
+            Sessions.select(Sessions.id).where {
+                (Sessions.id inList sessionIds) and failedJobsCondition()
+            }.map { it[Sessions.id] }.toSet()
+        }
     }
 
     /**
@@ -498,6 +529,13 @@ private fun silentCondition(): Op<Boolean> =
     (Sessions.status eq RecordingStatus.COMPLETED) and
         exists(Tracks.selectAll().where { Tracks.sessionId eq Sessions.id }) and
         not(exists(Segments.selectAll().where { Segments.sessionId eq Sessions.id }))
+
+/** At least one job for this session failed permanently (attempts exhausted, no retry left). */
+private fun failedJobsCondition(): Op<Boolean> = exists(
+    Jobs.selectAll().where {
+        (Jobs.sessionId eq Sessions.id) and (Jobs.status eq JobStatus.FAILED)
+    },
+)
 
 /** The complement of [stuckCondition]; written out because NOT NULL would drop running recordings. */
 private fun notStuckCondition(cutoff: Instant): Op<Boolean> =

@@ -12,7 +12,7 @@ const activeStatuses = new Set(["RECORDING", "RECONNECTING", "CONNECTING"])
 // status and computed duration stay current without a manual reload.
 const pendingStatuses = new Set([...activeStatuses, "FINALIZING", "PROCESSING"])
 
-type RecordingFilter = { label: string; status?: string[]; stuck?: boolean; silent?: boolean }
+type RecordingFilter = { label: string; status?: string[]; stuck?: boolean; silent?: boolean; failedJobs?: boolean }
 
 // Status groups exposed as filter chips. "all" must stay first so it is the default.
 const recordingFilters = {
@@ -24,6 +24,8 @@ const recordingFilters = {
   stuck: { label: "処理が止まった", stuck: true },
   // Completed but no audio was stored despite received tracks: the capture was lost.
   silent: { label: "無音", silent: true },
+  // Terminal but a pipeline job failed permanently: an artifact may be missing.
+  failedJobs: { label: "工程失敗", failedJobs: true },
   failed: { label: "失敗", status: ["FAILED"] },
 } satisfies Record<string, RecordingFilter>
 
@@ -49,8 +51,8 @@ export async function loadRecordings({ request }: LoaderFunctionArgs) {
 
   const [recordings, channels] = guildId
     ? await Promise.all([
-        filter.status || filter.stuck || filter.silent
-          ? api.recordings(guildId, pageSize + 1, offset, request.signal, { status: filter.status, stuck: filter.stuck, silent: filter.silent })
+        filter.status || filter.stuck || filter.silent || filter.failedJobs
+          ? api.recordings(guildId, pageSize + 1, offset, request.signal, { status: filter.status, stuck: filter.stuck, silent: filter.silent, failedJobs: filter.failedJobs })
           : api.recordings(guildId, pageSize + 1, offset, request.signal),
         api.channels(guildId, request.signal),
       ])
@@ -143,7 +145,7 @@ export function Recordings() {
               </thead>
               <tbody>
                 {page.map((recording) => (
-                  <tr key={recording.id} className={recording.stuck ? "live-row-warning" : undefined}>
+                  <tr key={recording.id} className={recording.stuck || recording.failedJobs ? "live-row-warning" : undefined}>
                     <th scope="row">
                       <Link to={{ pathname: `/recordings/${encodeURIComponent(recording.id)}`, search: recordingSearch(guildId, offset, filterKey).toString() }}>
                         {channelNames.get(recording.channelId) || "不明なチャンネル"}
@@ -162,6 +164,9 @@ export function Recordings() {
                       )}
                       {recording.silent && (
                         <span className="stuck-badge" title="音声セグメントが保存されませんでした">無音</span>
+                      )}
+                      {recording.failedJobs && (
+                        <span className="stuck-badge" title="恒久失敗した工程があります">工程失敗</span>
                       )}
                     </td>
                     <td data-label="参加者数">{formatNumber(recording.participantCount)}</td>

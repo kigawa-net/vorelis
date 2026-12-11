@@ -88,13 +88,16 @@ internal data class RecordingSummary(
     val orphaned: Boolean = false,
     /** True when completed but no audio segment was stored despite received tracks — data loss. */
     val silent: Boolean = false,
+    /** True when a pipeline job failed permanently — an artifact (mix/transcript/summary) may be missing. */
+    val failedJobs: Boolean = false,
 ) {
     constructor(
         session: RecordingSession, participantCount: Long, stuck: Boolean = false, orphaned: Boolean = false,
-        silent: Boolean = false,
+        silent: Boolean = false, failedJobs: Boolean = false,
     ) : this(
         session.id.toString(), session.channelId.toString(), session.status,
         session.startedAt?.toString(), session.endedAt?.toString(), participantCount, stuck, orphaned, silent,
+        failedJobs,
     )
 }
 

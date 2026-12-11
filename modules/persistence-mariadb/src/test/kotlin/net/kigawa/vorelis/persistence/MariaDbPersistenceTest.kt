@@ -698,6 +698,55 @@ class MariaDbPersistenceTest {
     }
 
     @Test
+    fun `countIncompleteSessions picks terminal sessions with permanently failed jobs`() {
+        val before = persistence.sessions.countIncompleteSessions()
+        // A completed session whose summary job died: the artifact is missing.
+        val incomplete = session(250u)
+        assertTrue(persistence.sessions.transition(incomplete.id, RecordingStatus.IDLE, RecordingStatus.COMPLETED))
+        val enqueued = queue.enqueue(
+            JobTypes.GENERATE_SUMMARY, JsonPrimitive("incomplete"), "incomplete-summary",
+            sessionId = incomplete.id,
+        )
+        val claimed = queue.claim("worker-a", lease, 10).single { it.id == enqueued.id }
+        assertTrue(queue.failPermanently(claimed, "LLM 500"))
+        assertEquals(before + 1, persistence.sessions.countIncompleteSessions())
+
+        // The batch backs the list flag, and the filter narrows the list …
+        assertEquals(setOf(incomplete.id), persistence.sessions.failedJobs(listOf(incomplete.id)))
+        assertEquals(emptySet<UUID>(), persistence.sessions.failedJobs(emptyList()))
+        val guildId = incomplete.guildId
+        val filtered = persistence.sessions.listByGuild(guildId, 100, 0, null, null, failedJobs = true)
+        assertTrue(filtered.any { it.id == incomplete.id })
+        val rest = persistence.sessions.listByGuild(guildId, 100, 0, null, null, failedJobs = false)
+        assertTrue(rest.none { it.id == incomplete.id })
+
+        // … while a FAILED status session with a dead job counts too …
+        val failed = session(251u)
+        assertTrue(persistence.sessions.transition(failed.id, RecordingStatus.IDLE, RecordingStatus.FAILED))
+        val enqueuedFailed = queue.enqueue(
+            JobTypes.MIX_AUDIO, JsonPrimitive("failed"), "failed-mix", sessionId = failed.id,
+        )
+        val claimedFailed = queue.claim("worker-a", lease, 10).single { it.id == enqueuedFailed.id }
+        assertTrue(queue.failPermanently(claimedFailed, "ffmpeg"))
+        assertEquals(before + 2, persistence.sessions.countIncompleteSessions())
+
+        // … but a still-processing session does not: stuck owns that range.
+        val processing = session(252u)
+        assertTrue(persistence.sessions.transition(processing.id, RecordingStatus.IDLE, RecordingStatus.PROCESSING))
+        val enqueuedProcessing = queue.enqueue(
+            JobTypes.TRANSCRIBE_AUDIO, JsonPrimitive("processing"), "processing-stt", sessionId = processing.id,
+        )
+        val claimedProcessing = queue.claim("worker-a", lease, 10).single { it.id == enqueuedProcessing.id }
+        assertTrue(queue.failPermanently(claimedProcessing, "STT 500"))
+        assertEquals(before + 2, persistence.sessions.countIncompleteSessions())
+        // The batch still reports it, so the list row can warn while it drains.
+        assertEquals(
+            setOf(incomplete.id, failed.id, processing.id),
+            persistence.sessions.failedJobs(listOf(incomplete.id, failed.id, processing.id)),
+        )
+    }
+
+    @Test
     fun `stuckProcessing picks only sessions past the cutoff with no job left to run`() {
         val cutoff = Instant.parse("2026-11-27T09:00:00Z")
         fun processing(endedAt: Instant?): RecordingSession {

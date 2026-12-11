@@ -379,6 +379,22 @@ describe("Recordings", () => {
     expect(within(row).getByText("処理中").getAttribute("data-status")).toBe("PROCESSING")
   })
 
+  it("filters to recordings with permanently failed jobs and marks them in the list", async () => {
+    vi.mocked(api.recordings).mockResolvedValue([
+      { ...summary, id: "incomplete-1", failedJobs: true },
+    ])
+    open("/recordings?guildId=guild-one&status=failedJobs")
+    const chip = await screen.findByRole("button", { name: "工程失敗" })
+    expect(chip.getAttribute("aria-pressed")).toBe("true")
+    expect(api.recordings).toHaveBeenLastCalledWith(
+      guilds[0].id, 21, 0, expect.any(AbortSignal), { status: undefined, stuck: undefined, failedJobs: true },
+    )
+    const row = screen.getByRole("row", { name: /音声会議/ })
+    expect(row.className).toBe("live-row-warning")
+    expect(within(row).getByText("工程失敗").getAttribute("title"))
+      .toBe("恒久失敗した工程があります")
+  })
+
   it("offers to clear the status filter when no recording matches", async () => {
     vi.mocked(api.recordings).mockResolvedValueOnce([])
     open("/recordings?guildId=guild-one&status=failed")

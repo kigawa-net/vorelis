@@ -79,6 +79,15 @@ groups:
           summary: 音声が残っていない完了録音がある
           description: トラックはあるのにセグメントが無い COMPLETED。受信はできたが保存に失敗した取りこぼしで、自然回復しない。Web の録音一覧の「無音」フィルタで該当を確認し、bot の spool 書き込みと processing_jobs を見る（AsyncSegmentSink の Could not store a segment）。
 
+      - alert: VorelisIncompleteRecording
+        expr: max(vorelis_sessions_incomplete) > 0
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: 成果物が欠けたままの終端録音がある
+          description: COMPLETED/FAILED なのに恒久失敗ジョブが残っている。ミックス・文字起こし・議事録のいずれかが欠けている可能性。Web の録音一覧の「工程失敗」フィルタで該当を確認し、last_error と依存サービス（S3/DB/STT/LLM）を直してから録音詳細の「処理を再投入」で再実行する（ADR 0053）。
+
       - alert: VorelisOrphanedRecording
         expr: max(vorelis_sessions_orphaned) > 0
         for: 15m

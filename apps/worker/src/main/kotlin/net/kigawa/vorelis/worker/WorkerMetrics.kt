@@ -65,6 +65,16 @@ class WorkerMetrics(private val registry: MeterRegistry = SimpleMeterRegistry())
         )
     }
 
+    /** 終端状態なのに恒久失敗ジョブが残っているセッション数。成果物欠けは再投入しないと直らない。 */
+    fun registerIncompleteSessions(ttl: Duration = Duration.ofSeconds(30), count: () -> Long) {
+        registry.cachedGauge(
+            MetricNames.SESSIONS_INCOMPLETE,
+            "Terminal sessions with a permanently failed job and possibly missing artifacts",
+            ttl,
+            count,
+        )
+    }
+
     /** 完了済みなのに音声セグメントが無く、トラックはあるセッション数。取りこぼしは自然回復しない。 */
     fun registerSilentSessions(ttl: Duration = Duration.ofSeconds(30), count: () -> Long) {
         registry.cachedGauge(

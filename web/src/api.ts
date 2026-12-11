@@ -35,6 +35,8 @@ export interface RecordingSummary {
   orphaned?: boolean
   /** Completed but no audio segment was stored despite received tracks: the audio was lost. */
   silent?: boolean
+  /** Terminal but a pipeline job failed permanently: an artifact may be missing. */
+  failedJobs?: boolean
 }
 
 export interface LiveSession {
@@ -258,13 +260,14 @@ export const api = {
     get<RecordingDetail["channel"][]>(`/guilds/${encodeURIComponent(guildId)}/channels`, signal),
   recordings: (
     guildId: string, limit: number, offset: number, signal: AbortSignal,
-    filter: { status?: string[]; hasTranscript?: boolean; stuck?: boolean; silent?: boolean } = {},
+    filter: { status?: string[]; hasTranscript?: boolean; stuck?: boolean; silent?: boolean; failedJobs?: boolean } = {},
   ) => {
     const query = new URLSearchParams({ guildId, limit: String(limit), offset: String(offset) })
     if (filter.status?.length) query.set("status", filter.status.join(","))
     if (filter.hasTranscript !== undefined) query.set("hasTranscript", String(filter.hasTranscript))
     if (filter.stuck) query.set("stuck", "true")
     if (filter.silent) query.set("silent", "true")
+    if (filter.failedJobs) query.set("failedJobs", "true")
     return get<RecordingSummary[]>(`/recordings?${query}`, signal)
   },
   search: (guildId: string, q: string, limit: number, offset: number, signal: AbortSignal) => {
