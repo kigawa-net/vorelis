@@ -80,6 +80,15 @@ class OpenAiCompatibleChatClient internal constructor(
         val temperature: Double,
         @SerialName("max_tokens") val maxTokens: Int,
         val messages: List<Message>,
+        // 上流(qwen4 via llama-server --jinja)は thinking モデル。max_tokens を
+        // reasoning で消費しきって content が空になり、HTTP 200 のまま失敗する
+        // (2026-12-17 の GENERATE_SUMMARY 大量失敗)。要約では thinking を無効化する。
+        @SerialName("chat_template_kwargs") val chatTemplateKwargs: ChatTemplateKwargs = ChatTemplateKwargs(),
+    )
+
+    @Serializable
+    private data class ChatTemplateKwargs(
+        @SerialName("enable_thinking") val enableThinking: Boolean = false,
     )
 
     @Serializable
