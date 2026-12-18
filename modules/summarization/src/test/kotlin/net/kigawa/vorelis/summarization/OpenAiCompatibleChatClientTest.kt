@@ -39,7 +39,7 @@ class OpenAiCompatibleChatClientTest {
             assertEquals(ContentType.Application.Json, request.body.contentType?.withoutParameters())
             assertEquals(
                 Json.parseToJsonElement("""
-                    {"model":"test-chat","temperature":0.2,"max_tokens":2048,
+                    {"model":"test-chat","temperature":0.2,"max_tokens":4096,
                      "messages":[{"role":"system","content":"指示"},{"role":"user","content":"会話"}]}
                 """.trimIndent()),
                 Json.parseToJsonElement(request.body.toByteArray().decodeToString()),
