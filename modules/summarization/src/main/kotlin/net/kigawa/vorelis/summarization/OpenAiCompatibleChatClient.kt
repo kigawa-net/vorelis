@@ -58,8 +58,16 @@ class OpenAiCompatibleChatClient internal constructor(
                 status = response.status.value
                 if (response.status.value !in 200..299) throw ChatException(status)
                 val body = json.decodeFromString<ChatResponse>(response.bodyAsText())
-                val markdown = body.choices.firstOrNull()?.message?.content?.trim()
-                if (markdown.isNullOrEmpty()) throw ChatException(status)
+                val choice = body.choices.firstOrNull()
+                val markdown = choice?.message?.content?.trim()
+                // 200 でも content が空のことがある(qwen4 thinking 残存・上流異常)。
+                // 原文や応答本文は載せず、構造だけを例外メッセージに出す。
+                if (markdown.isNullOrEmpty()) {
+                    throw ChatException(
+                        status,
+                        "empty content (choices=${body.choices.size}, finishReason=${choice?.finishReason})",
+                    )
+                }
                 SummaryResult(markdown, body.model?.takeIf(String::isNotBlank) ?: config.model)
             }
         } catch (cancelled: CancellationException) {
@@ -98,7 +106,7 @@ class OpenAiCompatibleChatClient internal constructor(
     private data class ChatResponse(val choices: List<Choice>, val model: String? = null)
 
     @Serializable
-    private data class Choice(val message: Completion)
+    private data class Choice(val message: Completion, @SerialName("finish_reason") val finishReason: String? = null)
 
     @Serializable
     private data class Completion(val content: String? = null)
@@ -108,8 +116,8 @@ class OpenAiCompatibleChatClient internal constructor(
     }
 }
 
-class ChatException(val status: Int?) :
-    Exception("LLM request failed (HTTP status ${status ?: "unavailable"})") {
+class ChatException(val status: Int?, detail: String? = null) :
+    Exception("LLM request failed (HTTP status ${status ?: "unavailable"}${detail?.let { ", $it" } ?: ""})") {
     internal val retryableHttpStatus: Boolean get() = status == 429 || status in 500..599
     val isConfigurationError: Boolean get() = status in 400..499 && status != 429
 }
