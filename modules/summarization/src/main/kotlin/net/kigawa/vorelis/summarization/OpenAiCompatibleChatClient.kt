@@ -35,7 +35,10 @@ class OpenAiCompatibleChatClient internal constructor(
     }
 
     override suspend fun complete(system: String, user: String): SummaryResult {
-        val request = ChatRequest(config.model, 0.2, 2048, listOf(Message("system", system), Message("user", user)))
+        // 4096: enable_thinking=false でも難しい録音ではモデルが reasoning を
+        // 生成するので、2048 だと思考のみで消費され content が空になる
+        // (finish_reason=length で失敗。2026-12-18 の切り分けで判明)。
+        val request = ChatRequest(config.model, 0.2, 4096, listOf(Message("system", system), Message("user", user)))
         repeat(3) { attempt ->
             try {
                 return send(request)
