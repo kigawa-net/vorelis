@@ -172,9 +172,9 @@ class RecordingSessionRepository internal constructor(private val database: Data
     }
 
     /**
-     * Among [sessionIds] those with a permanently failed job: the pipeline reached a dead end for
-     * at least one stage (mix, transcript, summary), so an artifact may be missing even when the
-     * session reads COMPLETED. Mirrors [stuckProcessing] so the list can flag them without N queries.
+     * Among [sessionIds] those with a permanently failed pipeline job (finalize/mix/transcribe/
+     * summary): the artifact for that stage may be missing even when the session reads COMPLETED.
+     * Mirrors [stuckProcessing] so the list can flag them without N queries.
      */
     fun failedJobs(sessionIds: Collection<UUID>): Set<UUID> {
         if (sessionIds.isEmpty()) return emptySet()
@@ -530,10 +530,19 @@ private fun silentCondition(): Op<Boolean> =
         exists(Tracks.selectAll().where { Tracks.sessionId eq Sessions.id }) and
         not(exists(Segments.selectAll().where { Segments.sessionId eq Sessions.id }))
 
-/** At least one job for this session failed permanently (attempts exhausted, no retry left). */
+/**
+ * 工程（finalize/mix/transcribe/summary）の恒久失敗。成果物（ミックス・文字起こし・議事録）が
+ * 欠けている可能性を示す。per-segment（TRANSCRIBE_SEGMENT/UPLOAD_SEGMENT）の失敗は
+ * 最終工程が成功していれば成果物は完成するので対象外（ADR 0053）。
+ */
+private val pipelineJobTypes = listOf(
+    JobTypes.FINALIZE_RECORDING, JobTypes.MIX_AUDIO, JobTypes.TRANSCRIBE_AUDIO, JobTypes.GENERATE_SUMMARY,
+)
+
 private fun failedJobsCondition(): Op<Boolean> = exists(
     Jobs.selectAll().where {
-        (Jobs.sessionId eq Sessions.id) and (Jobs.status eq JobStatus.FAILED)
+        (Jobs.sessionId eq Sessions.id) and (Jobs.status eq JobStatus.FAILED) and
+            (Jobs.type inList pipelineJobTypes)
     },
 )
 

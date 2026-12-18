@@ -744,6 +744,21 @@ class MariaDbPersistenceTest {
             setOf(incomplete.id, failed.id, processing.id),
             persistence.sessions.failedJobs(listOf(incomplete.id, failed.id, processing.id)),
         )
+
+        // A per-segment failure does not count: when the final pipeline succeeded, the artifacts
+        // are complete (the 2026-12-05..08 sessions with live-transcription failures).
+        val segmentOnly = session(253u)
+        assertTrue(persistence.sessions.transition(segmentOnly.id, RecordingStatus.IDLE, RecordingStatus.COMPLETED))
+        val enqueuedSegment = queue.enqueue(
+            JobTypes.TRANSCRIBE_SEGMENT, JsonPrimitive("segment"), "segment-stt", sessionId = segmentOnly.id,
+        )
+        val claimedSegment = queue.claim("worker-a", lease, 10).single { it.id == enqueuedSegment.id }
+        assertTrue(queue.failPermanently(claimedSegment, "Lease expired on the final attempt"))
+        assertEquals(before + 2, persistence.sessions.countIncompleteSessions())
+        assertEquals(
+            setOf(incomplete.id, failed.id, processing.id),
+            persistence.sessions.failedJobs(listOf(incomplete.id, failed.id, processing.id, segmentOnly.id)),
+        )
     }
 
     @Test

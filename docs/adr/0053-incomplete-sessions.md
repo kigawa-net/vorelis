@@ -26,6 +26,14 @@
   アラート `VorelisIncompleteRecording`（`max > 0`、`for: 15m`、
   stuck/silent と同じ状態型で消火後も残存を追う）。
 
+## 限定 (2026-12-18)
+
+実運用で 12/05-08 の録音 5 件が「成果物（transcript/summary）完成済み」なのに
+per-segment ジョブ（TRANSCRIBE_SEGMENT/UPLOAD_SEGMENT）の履歴失敗で incomplete 扱いに
+なった。flag/gauge/filter を工程ジョブ（FINALIZE_RECORDING/MIX_AUDIO/TRANSCRIBE_AUDIO/
+GENERATE_SUMMARY）の恒久失敗のみに限定する。per-segment の失敗は最終工程が成功していれば
+成果物は完成しており、requeue も対象外（ADR 0049 の 409 と整合）。
+
 ## 影響
 
 - `requeue`（ADR 0049）は終端録音の FAILED ジョブを同キーで復活できるため、
