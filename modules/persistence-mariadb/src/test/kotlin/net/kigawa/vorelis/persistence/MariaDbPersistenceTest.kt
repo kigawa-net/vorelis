@@ -759,6 +759,25 @@ class MariaDbPersistenceTest {
             setOf(incomplete.id, failed.id, processing.id),
             persistence.sessions.failedJobs(listOf(incomplete.id, failed.id, processing.id, segmentOnly.id)),
         )
+
+        // 成果物が揃っているなら incomplete ではない: FAILED 行だけ残った false positive
+        // （2026-12-20 の d5f22472 — 議事録は生成済みで GENERATE_SUMMARY の 1 行だけ FAILED）。
+        val artifactReady = session(254u)
+        assertTrue(persistence.sessions.transition(artifactReady.id, RecordingStatus.IDLE, RecordingStatus.COMPLETED))
+        val readyTranscript = persistence.transcripts.save(
+            artifactReady.id, "ja", "model", "text", 1.0, listOf(TranscriptSegment(0, 1, "hello")),
+        )
+        persistence.summaries.upsert(readyTranscript, "# summary", "model")
+        val enqueuedReady = queue.enqueue(
+            JobTypes.GENERATE_SUMMARY, JsonPrimitive("ready"), "ready-summary", sessionId = artifactReady.id,
+        )
+        val claimedReady = queue.claim("worker-a", lease, 10).single { it.id == enqueuedReady.id }
+        assertTrue(queue.failPermanently(claimedReady, "LLM 500"))
+        assertEquals(before + 2, persistence.sessions.countIncompleteSessions())
+        assertEquals(
+            emptySet<UUID>(),
+            persistence.sessions.failedJobs(listOf(artifactReady.id)),
+        )
     }
 
     @Test

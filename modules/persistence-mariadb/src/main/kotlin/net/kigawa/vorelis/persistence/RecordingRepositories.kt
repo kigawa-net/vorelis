@@ -531,20 +531,34 @@ private fun silentCondition(): Op<Boolean> =
         not(exists(Segments.selectAll().where { Segments.sessionId eq Sessions.id }))
 
 /**
- * 工程（finalize/mix/transcribe/summary）の恒久失敗。成果物（ミックス・文字起こし・議事録）が
- * 欠けている可能性を示す。per-segment（TRANSCRIBE_SEGMENT/UPLOAD_SEGMENT）の失敗は
- * 最終工程が成功していれば成果物は完成するので対象外（ADR 0053）。
+ * 工程（finalize/mix/transcribe/summary）の恒久失敗のうち、その工程の成果物が実際に欠いている
+ * ものだけを示す（ADR 0053）。per-segment（TRANSCRIBE_SEGMENT/UPLOAD_SEGMENT）の失敗は
+ * 最終工程が成功していれば成果物は完成するので対象外。
+ *
+ * 成果物ベースにしないと、同キーの再実行が成功して成果物が揃った後も、
+ * 古い FAILED 行が残って false positive になる（2026-12-20 の d5f22472:
+ * GENERATE_SUMMARY が 1 本 FAILED で残る一方、議事録は生成済みだった）。
  */
-private val pipelineJobTypes = listOf(
-    JobTypes.FINALIZE_RECORDING, JobTypes.MIX_AUDIO, JobTypes.TRANSCRIBE_AUDIO, JobTypes.GENERATE_SUMMARY,
-)
-
-private fun failedJobsCondition(): Op<Boolean> = exists(
+private fun failedJobCondition(type: String): Op<Boolean> = exists(
     Jobs.selectAll().where {
-        (Jobs.sessionId eq Sessions.id) and (Jobs.status eq JobStatus.FAILED) and
-            (Jobs.type inList pipelineJobTypes)
+        (Jobs.sessionId eq Sessions.id) and (Jobs.status eq JobStatus.FAILED) and (Jobs.type eq type)
     },
 )
+
+private fun transcriptExists(): Op<Boolean> =
+    exists(Transcripts.selectAll().where { Transcripts.sessionId eq Sessions.id })
+
+private fun summaryExists(): Op<Boolean> =
+    exists((Summaries innerJoin Transcripts).selectAll().where { Transcripts.sessionId eq Sessions.id })
+
+private fun exportExists(): Op<Boolean> =
+    exists(Exports.selectAll().where { Exports.sessionId eq Sessions.id })
+
+private fun failedJobsCondition(): Op<Boolean> =
+    (failedJobCondition(JobTypes.GENERATE_SUMMARY) and not(summaryExists())) or
+        (failedJobCondition(JobTypes.TRANSCRIBE_AUDIO) and not(transcriptExists())) or
+        ((failedJobCondition(JobTypes.MIX_AUDIO) or failedJobCondition(JobTypes.FINALIZE_RECORDING)) and
+            not(exportExists()))
 
 /** The complement of [stuckCondition]; written out because NOT NULL would drop running recordings. */
 private fun notStuckCondition(cutoff: Instant): Op<Boolean> =

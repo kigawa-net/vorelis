@@ -34,6 +34,19 @@ per-segment ジョブ（TRANSCRIBE_SEGMENT/UPLOAD_SEGMENT）の履歴失敗で i
 GENERATE_SUMMARY）の恒久失敗のみに限定する。per-segment の失敗は最終工程が成功していれば
 成果物は完成しており、requeue も対象外（ADR 0049 の 409 と整合）。
 
+## 限定 (2026-12-21)
+
+さらに「FAILED 行の存在」だけでは false positive が出る。2026-12-20 の d5f22472 は
+議事録（summary）が DB に生成済みだったが、同キーの GENERATE_SUMMARY の 1 行が
+FAILED のまま残り、incomplete に数えられていた。失敗した工程の**成果物が実際に欠いている**
+場合だけ incomplete とする:
+
+- `GENERATE_SUMMARY` FAILED → summary が無い
+- `TRANSCRIBE_AUDIO` FAILED → transcript が無い
+- `MIX_AUDIO` / `FINALIZE_RECORDING` FAILED → export（ミックス ogg）が無い
+
+成果物が揃っていれば、古い FAILED 行は requeue 履歴（ADR 0049 の詳細表示）としてのみ残る。
+
 ## 影響
 
 - `requeue`（ADR 0049）は終端録音の FAILED ジョブを同キーで復活できるため、
