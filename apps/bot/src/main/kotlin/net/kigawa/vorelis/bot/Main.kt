@@ -349,6 +349,7 @@ private fun voiceListener(
     private var armed = !requireConnecting
 
     override fun onStatusChange(status: ConnectionStatus) {
+        log.info("Voice connection status: {}", status)
         when (status) {
             ConnectionStatus.CONNECTED -> connected.complete(Unit)
             ConnectionStatus.CONNECTING_AWAITING_ENDPOINT,
