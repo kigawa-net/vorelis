@@ -54,12 +54,17 @@ internal class RecordingRun(
             metrics.sessionStarted()
             sessionCounted = true
             if (!stop.isCompleted) connect()
-            val joined = withTimeout(30_000) {
-                select {
-                    stop.onAwait { false }
-                    disconnected.onAwait { error("Voice connection failed") }
-                    connected.onAwait { true }
+            val joined = try {
+                withTimeout(30_000) {
+                    select<Boolean> {
+                        stop.onAwait { false }
+                        disconnected.onAwait { error("Voice connection failed") }
+                        connected.onAwait { true }
+                    }
                 }
+            } catch (timeout: kotlinx.coroutines.TimeoutCancellationException) {
+                log.error("Voice connection timed out for session {} after 30s", sessionId)
+                throw timeout
             }
             if (!joined) {
                 moveTo(FAILED)
