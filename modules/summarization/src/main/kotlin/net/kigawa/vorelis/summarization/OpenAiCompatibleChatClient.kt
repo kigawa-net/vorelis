@@ -115,7 +115,12 @@ class OpenAiCompatibleChatClient internal constructor(
     private data class Completion(val content: String? = null)
 
     private companion object {
-        val json = Json { ignoreUnknownKeys = true }
+        // encodeDefaults = true が無いと、既定値と同じ chat_template_kwargs が
+        // リクエストから丸ごと省略され、上流の thinking 無効化が効かない。
+        val json = Json {
+            ignoreUnknownKeys = true
+            encodeDefaults = true
+        }
     }
 }
 
