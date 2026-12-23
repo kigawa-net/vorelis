@@ -146,6 +146,7 @@ internal class RecordingRun(
             moveTo(FINALIZING)
             log.info("Queued finalization for session {}", sessionId)
         } catch (failure: Exception) {
+            if (sessionCounted && !voiceCounted) metrics.voiceConnectFailed()
             try {
                 moveTo(FAILED)
             } catch (transitionFailure: Exception) {

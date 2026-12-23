@@ -50,6 +50,15 @@ groups:
           summary: セッションはあるが VC 接続が無い
           description: 録音セッションが残っているのに音声接続が無い。bot の状態を確認する。
 
+      - alert: VorelisVoiceConnectFailures
+        expr: sum(increase(vorelis_voice_connect_failures_total[15m])) > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: VC への接続に失敗した録音がある
+          description: セッションは作られたが音声接続が確立しないまま終了した（30 秒タイムアウトまたは切断）。録音は保存されていない。bot ログの Voice connection status とタイムアウトを確認する。
+
   - name: vorelis-jobs
     rules:
       - alert: VorelisJobBacklog
