@@ -28,6 +28,7 @@ class BotMetricsTest {
                 "vorelis.active.sessions", "vorelis.voice.connections", "vorelis.audio.packets",
                 "vorelis.audio.packets.dropped", "vorelis.audio.packet.loss", "vorelis.recording.buffer.usage.ratio",
                 "vorelis.segments.skipped", "vorelis.lease.renew.failures", "vorelis.spool.bytes", "vorelis.voice.reconnects",
+                "vorelis.voice.connect.failures",
             ),
             names,
         )
@@ -112,6 +113,7 @@ class BotMetricsTest {
         }
         assertEquals(0.0, gauge("vorelis.active.sessions"))
         assertEquals(0.0, gauge("vorelis.voice.connections"))
+        assertEquals(1.0, counter("vorelis.voice.connect.failures"))
     }
 
     @Test

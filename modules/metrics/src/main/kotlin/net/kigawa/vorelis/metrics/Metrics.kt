@@ -36,6 +36,7 @@ object MetricNames {
     const val PERMANENT_JOB_FAILURES = "vorelis.jobs.permanent.failures"
     const val JOB_DURATION = "vorelis.job.duration"
     const val VOICE_RECONNECTS = "vorelis.voice.reconnects"
+    const val VOICE_CONNECT_FAILURES = "vorelis.voice.connect.failures"
 }
 
 /** A Prometheus registry that also exports basic JVM and process metrics. */

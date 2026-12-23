@@ -48,6 +48,7 @@ Prometheus 出力では `.` が `_` になり、Counter は `_total`、Timer は
 | `vorelis_recording_buffer_usage_ratio` | Gauge | なし | bot | 受信バッファ使用率（0–1）。送受信で増減するカウンターを容量 1024 で割った近似値 |
 | `vorelis_spool_bytes` | Gauge | なし | bot | スプールへ書き込んだバイト数の累積（プロセス起動からの単調増加。削除では減らない） |
 | `vorelis_voice_reconnects_total` | Counter | なし | bot | VC の再接続回数。再接続は未実装のため常に 0 |
+| `vorelis_voice_connect_failures_total` | Counter | なし | bot | VC に接続できないまま終了した録音セッション数（タイムアウト・切断） |
 | `vorelis_jobs_pending` | Gauge | なし | API、worker | `PENDING` のジョブ数（リトライ待ちを含む）。DB 集計を 10 秒 TTL でキャッシュ |
 | `vorelis_jobs_total` | Counter | `type`, `result`（`success`/`failure`） | worker | 終了したジョブ数 |
 | `vorelis_job_duration_seconds` | Timer（count/sum/max） | `type` | worker | ハンドラーの実行時間 |

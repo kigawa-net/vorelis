@@ -53,6 +53,7 @@ scrape_configs:
 | `VorelisBufferSaturated` | バッファ使用率 > 80%（2 分） | 消費が追いついていない。スプール I/O と CPU を確認（ADR 0031） |
 | `VorelisReconnectStorm` | 15 分で 1.5 回超の再接続 | Discord 側障害かネットワーク。`voice_reconnects_total` を確認 |
 | `VorelisVoiceConnectionLost` | セッションあり・VC 接続なし（5 分） | bot の状態を確認。再接続の上限に達した可能性 |
+| `VorelisVoiceConnectFailures` | 15 分で接続失敗 > 0 | セッションは作られたが VC に繋がらないまま終了（タイムアウト・切断）し、録音が残っていない。bot ログの `Voice connection status` と 30 秒タイムアウトを確認する |
 | `VorelisJobBacklog` | 待機ジョブ > 50（10 分） | ワーカー不足か失敗の滞留。種別ごとの失敗を確認 |
 | `VorelisJobFailures` | 種別ごとの失敗 > 0.1/s（10 分） | `last_error` と依存サービスを確認 |
 | `VorelisJobPermanentlyFailed` | 恒久失敗 > 0（1 時間） | 再試行で直らない失敗。録音の出力が欠けるため `last_error` を確認して原因を直す。原因が直ったら録音詳細の「処理を再投入」で再実行する |

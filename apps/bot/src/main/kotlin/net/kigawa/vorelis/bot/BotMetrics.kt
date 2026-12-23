@@ -40,11 +40,14 @@ internal class BotMetrics(
     }
 
     private val reconnects = Counter.builder(MetricNames.VOICE_RECONNECTS).description("Voice reconnects").register(registry)
+    private val voiceConnectFailures = Counter.builder(MetricNames.VOICE_CONNECT_FAILURES)
+        .description("Voice connection attempts that ended before connecting").register(registry)
 
     fun sessionStarted() = activeSessions.incrementAndGet()
     fun sessionEnded() = activeSessions.decrementAndGet()
     fun voiceConnected() = voiceConnections.incrementAndGet()
     fun voiceReconnected() = reconnects.increment()
+    fun voiceConnectFailed() = voiceConnectFailures.increment()
     fun voiceDisconnected() = voiceConnections.decrementAndGet()
     fun packetReceived() = packets.increment()
     fun packetDropped() = dropped.increment()
